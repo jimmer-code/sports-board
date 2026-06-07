@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.Python
+.venv/
+venv/
+env/
+cache/
+.pytest_cache/
+.mypy_cache/
+.playwright-mcp/
+.coverage
+dist/
+build/
+node_modules/
+*.log

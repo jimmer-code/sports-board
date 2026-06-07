@@ -1,0 +1,224 @@
+/* ============================================
+   Sports Kanban — Global Theme
+   Light / Dark theme via [data-theme] on root
+   ============================================ */
+
+:root {
+  /* Surfaces (dark default — sports media vibe) */
+  --bg-canvas: #07090F;
+  --bg-base: #0B0E16;
+  --bg-elevated: #131826;
+  --bg-card: #161B2C;
+  --bg-card-hover: #1C2238;
+  --bg-input: #0E1220;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  /* Text */
+  --text-primary: rgba(255, 255, 255, 0.96);
+  --text-secondary: rgba(255, 255, 255, 0.68);
+  --text-tertiary: rgba(255, 255, 255, 0.45);
+  --text-quaternary: rgba(255, 255, 255, 0.28);
+
+  /* Accents */
+  --accent: #E11D48;
+  --accent-soft: rgba(225, 29, 72, 0.16);
+  --live: #EF4444;
+  --live-soft: rgba(239, 68, 68, 0.18);
+  --success: #10B981;
+  --success-soft: rgba(16, 185, 129, 0.18);
+  --warning: #F59E0B;
+
+  /* Shadows */
+  --shadow-card: 0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-hover: 0 1px 0 rgba(255,255,255,0.06) inset, 0 12px 32px rgba(0, 0, 0, 0.48);
+
+  /* Sport colors (sport-specific, theme-stable) */
+  --sport-nba: #C8102E;
+  --sport-mlb: #002D72;
+  --sport-wc: #8B1538;
+  --sport-f1: #E10600;
+  --sport-tennis-ao: #0095D5;
+  --sport-tennis-fo: #C5413A;
+  --sport-tennis-wim: #006633;
+  --sport-tennis-uso: #0033A0;
+}
+
+/* Light theme override */
+[data-theme="light"] {
+  --bg-canvas: #F4F1EA;
+  --bg-base: #FAF8F2;
+  --bg-elevated: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #F7F4EC;
+  --bg-input: #F0EDE5;
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --border-default: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.18);
+
+  --text-primary: rgba(15, 18, 25, 0.96);
+  --text-secondary: rgba(15, 18, 25, 0.66);
+  --text-tertiary: rgba(15, 18, 25, 0.50);
+  --text-quaternary: rgba(15, 18, 25, 0.32);
+
+  --accent: #BE123C;
+  --accent-soft: rgba(190, 18, 60, 0.10);
+  --live: #DC2626;
+  --live-soft: rgba(220, 38, 38, 0.10);
+  --success: #059669;
+  --success-soft: rgba(5, 150, 105, 0.10);
+
+  --shadow-card: 0 1px 2px rgba(0,0,0,0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --shadow-hover: 0 2px 4px rgba(0,0,0,0.06), 0 8px 28px rgba(0, 0, 0, 0.10);
+}
+
+/* ============================================
+   Skeleton — wraps the entire kanban
+   ============================================ */
+.kanban-root {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Helvetica Neue", system-ui, sans-serif;
+  font-feature-settings: "tnum" 1, "ss01" 1;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.kanban-root * {
+  box-sizing: border-box;
+}
+
+.kanban-root a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ============================================
+   Shared utility primitives
+   ============================================ */
+
+/* Status badge — LIVE | UPCOMING | FINAL */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 7px 3px 6px;
+  border-radius: 3px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+
+.status-live {
+  background: var(--live-soft);
+  color: var(--live);
+}
+
+.status-live::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: var(--live);
+  border-radius: 50%;
+  animation: live-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+.status-upcoming {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.status-final {
+  background: var(--border-subtle);
+  color: var(--text-tertiary);
+}
+
+/* Sport chip — small color square + name */
+.sport-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.sport-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* Team pill — code + name */
+.team-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.team-pill-code {
+  font-family: "SF Mono", "JetBrains Mono", "Roboto Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+}
+
+/* Section eyebrow — small caps label */
+.eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* Divider */
+.divider {
+  height: 1px;
+  background: var(--border-subtle);
+  border: 0;
+  margin: 0;
+}
+
+/* No scrollbars for inner content */
+.scroll-hide::-webkit-scrollbar { display: none; }
+.scroll-hide { scrollbar-width: none; }
+
+/* Detail panel animations */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes slide-in-right {
+  from { transform: translateX(40px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* Subtle paper texture (very faint dot pattern over surface) */
+.kanban-root {
+  background-image:
+    radial-gradient(circle at 1px 1px, var(--border-subtle) 0.5px, transparent 0);
+  background-size: 24px 24px;
+  background-attachment: fixed;
+}
+[data-theme="light"] .kanban-root {
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(0,0,0,0.04) 0.5px, transparent 0);
+}
