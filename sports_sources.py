@@ -54,7 +54,7 @@ def fetch_schedule(
     slate_today = _sports_slate_date(datetime.now(tz))
     start_date = _parse_start_date(start, slate_today)
     end_date = start_date + timedelta(days=days - 1)
-    requested_sports = sports or ["nba", "mlb", "wc", "tennis", "f1", "nhl"]
+    requested_sports = sports or ["nba", "mlb", "wc", "tennis", "f1"]
 
     events: list[dict[str, Any]] = []
     sources: dict[str, dict[str, Any]] = {}

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Flask, jsonify, redirect, request, send_from_directory
 
 
-DEFAULT_SPORTS = ("nba", "mlb", "wc", "tennis", "f1", "nhl")
+DEFAULT_SPORTS = ("nba", "mlb", "wc", "tennis", "f1")
 MAX_DAYS = 7
 
 app = Flask(__name__, static_folder="public", static_url_path="")

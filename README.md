@@ -32,7 +32,7 @@ Supported query parameters:
 - `start`: optional `YYYY-MM-DD`; defaults to today in the requested timezone
 - `days`: `1` to `7`; defaults to `3`
 - `tz`: IANA timezone; defaults to `Asia/Shanghai`
-- `sports`: comma-separated list; defaults to `nba,mlb,wc,tennis,f1,nhl`
+- `sports`: comma-separated list; defaults to `nba,mlb,wc,tennis,f1`
 
 The response includes `days`, `events`, `eventsByDay`, `sources`, `warnings`, and
 `hasLive`. Events include both the public API names (`homeTeam`, `awayTeam`) and the

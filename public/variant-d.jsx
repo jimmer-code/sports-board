@@ -4,7 +4,7 @@
 // 暗色运动风 · 响应式 (桌面 + 移动)
 // =============================================================
 
-const SPORT_FILTER_ORDER = ['nba', 'mlb', 'wc', 'tennis', 'f1', 'nhl'];
+const SPORT_FILTER_ORDER = ['nba', 'mlb', 'wc', 'tennis', 'f1'];
 
 // =============================================================
 // 根组件
@@ -574,18 +574,9 @@ function MatchupHeroBody({ event, color }) {
 }
 
 function HeroTeam({ team, score, color, live, position }) {
-  const isFlag = team.flag !== undefined;
   return (
     <div className={'vd-hero-team vd-hero-team-' + position}>
-      <div
-        className="vd-hero-team-mark"
-        style={{
-          background: isFlag ? 'var(--bg-elevated)' : color,
-          borderColor: color,
-        }}
-      >
-        {isFlag ? team.flag : team.code}
-      </div>
+      <TeamLogo team={team} className="vd-hero-team-mark" color={color} />
       <div className="vd-hero-team-info">
         <div className="vd-hero-team-name">{team.name}</div>
         <div className="vd-hero-team-sub">
@@ -635,15 +626,9 @@ function TennisHeroBody({ event, color }) {
   );
 }
 
-function TennisHeroPlayer({ player, color }) {
+function TennisHeroPlayer({ player }) {
   return (
     <div className="vd-hero-tennis-player">
-      <div
-        className="vd-hero-team-mark"
-        style={{ background: 'var(--bg-elevated)', borderColor: color, fontSize: 32 }}
-      >
-        {playerBadge(player)}
-      </div>
       <div className="vd-hero-team-name" style={{ fontSize: 20 }}>{player.name}</div>
       <div className="vd-hero-team-sub">#{player.rank} · {player.tour === 'wta' ? 'WTA' : 'ATP'}</div>
     </div>
@@ -845,9 +830,7 @@ function MatchupCardMid({ event }) {
   return (
     <div className="vd-card-matchup">
       <div className="vd-card-team">
-        <span className="vd-card-team-mark" style={{ background: 'var(--bg-input)' }}>
-          {event.away.code || event.away.flag}
-        </span>
+        <TeamLogo team={event.away} className="vd-card-team-mark" />
         <span className="vd-card-team-name">{awayLabel}</span>
       </div>
       <div className="vd-card-score">
@@ -863,12 +846,7 @@ function MatchupCardMid({ event }) {
       </div>
       <div className="vd-card-team vd-card-team-right">
         <span className="vd-card-team-name">{homeLabel}</span>
-        <span
-          className="vd-card-team-mark vd-card-team-mark-home"
-          style={{ background: 'var(--sport-color)' }}
-        >
-          {event.home.code || event.home.flag}
-        </span>
+        <TeamLogo team={event.home} className="vd-card-team-mark vd-card-team-mark-home" />
       </div>
       {showLines && (
         <div
@@ -897,13 +875,11 @@ function TennisCardMid({ event }) {
     return (
       <div className="vd-card-tennis">
         <div className="vd-card-tennis-player">
-          <span className="vd-card-tennis-flag">{playerBadge(event.away)}</span>
           <span className="vd-card-tennis-name">{event.away.name}</span>
         </div>
         <span className="vd-card-vs">VS</span>
         <div className="vd-card-tennis-player vd-card-tennis-right">
           <span className="vd-card-tennis-name">{event.home.name}</span>
-          <span className="vd-card-tennis-flag">{playerBadge(event.home)}</span>
         </div>
       </div>
     );
@@ -932,7 +908,6 @@ function TennisCardMid({ event }) {
   return (
     <div className="vd-card-tennis">
       <div className="vd-card-tennis-head">
-        <span className="vd-card-tennis-flag">{playerBadge(event.away)}</span>
         <span className="vd-card-tennis-name">{event.away.name}</span>
         <span className="vd-card-tennis-sets-won">{setsWon.away}</span>
       </div>
@@ -942,7 +917,6 @@ function TennisCardMid({ event }) {
       <div className="vd-card-tennis-head vd-card-tennis-head-right">
         <span className="vd-card-tennis-sets-won">{setsWon.home}</span>
         <span className="vd-card-tennis-name">{event.home.name}</span>
-        <span className="vd-card-tennis-flag">{playerBadge(event.home)}</span>
       </div>
     </div>
   );
@@ -1114,9 +1088,7 @@ function DetailMatchup({ event, color }) {
   return (
     <div className="vd-dp-matchup">
       <div className="vd-dp-team">
-        <div className="vd-dp-team-mark" style={{ background: 'var(--bg-input)' }}>
-          {event.away.code || event.away.flag}
-        </div>
+        <TeamLogo team={event.away} className="vd-dp-team-mark" />
         <div className="vd-dp-team-info">
           <div className="vd-dp-team-name">{event.away.name}</div>
           <div className="vd-dp-team-sub">{event.away.city}{event.away.record && ` · ${event.away.record}`}{event.away.rank && ` · #${event.away.rank}`}</div>
@@ -1129,9 +1101,7 @@ function DetailMatchup({ event, color }) {
       </div>
       <div className="vd-dp-matchup-sep" />
       <div className="vd-dp-team">
-        <div className="vd-dp-team-mark" style={{ background: color }}>
-          {event.home.code || event.home.flag}
-        </div>
+        <TeamLogo team={event.home} className="vd-dp-team-mark" color={color} />
         <div className="vd-dp-team-info">
           <div className="vd-dp-team-name">{event.home.name}</div>
           <div className="vd-dp-team-sub">{event.home.city}{event.home.record && ` · ${event.home.record}`}{event.home.rank && ` · #${event.home.rank}`}</div>
@@ -1174,13 +1144,11 @@ function DetailTennis({ event, color }) {
     return (
       <div className="vd-dp-tennis">
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-tennis-flag" style={{ borderColor: color }}>{playerBadge(event.away)}</div>
           <div className="vd-dp-team-name">{event.away.name}</div>
           <div className="vd-dp-team-sub">#{event.away.rank} · {event.away.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
         <span className="vd-dp-vs">VS</span>
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-tennis-flag" style={{ borderColor: color }}>{playerBadge(event.home)}</div>
           <div className="vd-dp-team-name">{event.home.name}</div>
           <div className="vd-dp-team-sub">#{event.home.rank} · {event.home.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
@@ -1192,13 +1160,11 @@ function DetailTennis({ event, color }) {
     <div className="vd-dp-tennis vd-dp-tennis-with-score">
       <div className="vd-dp-tennis-players">
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-tennis-flag" style={{ borderColor: color }}>{playerBadge(event.away)}</div>
           <div className="vd-dp-team-name">{event.away.name}</div>
           <div className="vd-dp-team-sub">#{event.away.rank} · {event.away.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
         <div className="vd-dp-tennis-sep" />
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-tennis-flag" style={{ borderColor: color }}>{playerBadge(event.home)}</div>
           <div className="vd-dp-team-name">{event.home.name}</div>
           <div className="vd-dp-team-sub">#{event.home.rank} · {event.home.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
@@ -1334,6 +1300,31 @@ function ThemeToggle() {
 // =============================================================
 // Helpers
 // =============================================================
+function TeamLogo({ team, className, color }) {
+  const label = team?.name || team?.code || 'Team';
+  const fallback = team?.flag || team?.code || 'TBD';
+  const logo = team?.logo;
+  const [failedLogo, setFailedLogo] = React.useState(null);
+  const style = { borderColor: color || 'var(--border-default)' };
+  if (logo && failedLogo !== logo) {
+    return (
+      <span className={className} style={style}>
+        <img
+          src={logo}
+          alt={`${label} logo`}
+          loading="lazy"
+          onError={() => setFailedLogo(logo)}
+        />
+      </span>
+    );
+  }
+  return (
+    <span className={className + ' vd-team-mark-fallback'} style={style}>
+      {fallback}
+    </span>
+  );
+}
+
 function getSportColor(event) {
   if (event.sport === 'tennis') {
     if (event.slam && SPORTS.tennis.slams[event.slam]) return SPORTS.tennis.slams[event.slam].color;
@@ -1349,20 +1340,6 @@ function getSportName(event) {
     return SPORTS.tennis.name;
   }
   return SPORTS[event.sport].name;
-}
-function playerBadge(player) {
-  if (!player) return 'TBD';
-  if (player.country && player.country.length <= 4) return player.country;
-  // Tennis players get a 1-2 letter initial badge rather than the full "F. Cobolli" code
-  if (player.tour) {
-    const name = player.name || '';
-    const parts = name.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-    }
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  }
-  return player.code || 'TBD';
 }
 function formatTime(value) {
   if (!value) return '-';
