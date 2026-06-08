@@ -63,8 +63,9 @@ that refresh instead of starting more external ESPN/F1 fetches.
 - F1 uses `f1api.dev` first. The original plan's `sportstimes/f1` and
   `f1calendar.com` JSON URLs are still documented as fallbacks, but the plan URL
   currently returns `404`.
-- File cache lives under `cache/` and is ignored by git.
-- Whole schedule response cache also lives under `cache/` and is ignored by git.
+- File cache lives under `cache/`, is ignored by git, and is pruned after 7 days.
+- Whole schedule response cache also lives under `cache/` and follows the same
+  7-day retention.
 - Before 05:00 in the selected timezone, the dashboard still treats the previous
   calendar date as today's sports slate.
 

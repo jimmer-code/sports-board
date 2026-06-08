@@ -6,13 +6,27 @@ import './variant-d.css';
 import VariantD from './variant-d.jsx';
 
 
-function initTheme() {
+const THEME_COOKIE = 'sk-theme-d';
+
+
+function readThemeCookie() {
   try {
-    const saved = localStorage.getItem('sk-theme-d') || 'dark';
-    document.documentElement.setAttribute('data-theme', saved);
+    const value = document.cookie
+      .split('; ')
+      .find((item) => item.startsWith(`${THEME_COOKIE}=`))
+      ?.split('=')
+      .slice(1)
+      .join('=');
+    const theme = value ? decodeURIComponent(value) : '';
+    return theme === 'dark' || theme === 'light' ? theme : 'light';
   } catch {
-    // localStorage may be unavailable in constrained browser contexts.
+    return 'light';
   }
+}
+
+
+function initTheme() {
+  document.documentElement.setAttribute('data-theme', readThemeCookie());
 }
 
 

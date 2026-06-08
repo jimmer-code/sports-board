@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from cache_maintenance import prune_cache_dir
+
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
 CACHE_GRACE_PERIOD = 600
@@ -769,6 +771,7 @@ def _cache_set(
     source: str | None = None,
 ) -> None:
     CACHE_DIR.mkdir(exist_ok=True)
+    prune_cache_dir(CACHE_DIR)
     payload = {
         "createdAt": time.time(),
         "fetchedAt": fetched_at,

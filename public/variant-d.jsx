@@ -1091,6 +1091,10 @@ function DetailMatchup({ event, color }) {
     && event.home.score !== undefined && event.home.score !== null;
   const showLines = (isLive || isFinal) && event.linescores
     && event.linescores.away && event.linescores.away.length > 0;
+  const awayLines = showLines ? event.linescores.away : [];
+  const homeLines = showLines ? event.linescores.home || [] : [];
+  const lineCount = Math.max(awayLines.length, homeLines.length);
+  const padLines = (values) => Array.from({ length: lineCount }, (_, index) => values[index]);
   return (
     <div className="vd-dp-matchup">
       <div className="vd-dp-team">
@@ -1119,7 +1123,7 @@ function DetailMatchup({ event, color }) {
         )}
       </div>
       {showLines && (
-        <div className="vd-dp-matchup-lines">
+        <div className="vd-dp-matchup-lines" style={{ '--vd-dp-line-cols': lineCount }}>
           <div className="vd-dp-matchup-lines-head">
             <span className="vd-dp-matchup-lines-label">{isLive ? '实时 · 各节比分' : '各节比分'}</span>
             {isLive && event.clock && <span className="vd-dp-matchup-lines-clock">{event.clock}</span>}
@@ -1127,13 +1131,21 @@ function DetailMatchup({ event, color }) {
           <div className="vd-dp-matchup-lines-row">
             <span className="vd-dp-matchup-lines-name">{event.away.code || '客'}</span>
             <div className="vd-dp-matchup-lines-cells">
-              {event.linescores.away.map((v, i) => <span key={i}>{v}</span>)}
+              {padLines(awayLines).map((v, i) => (
+                <span key={i} className={v === undefined ? 'vd-dp-matchup-lines-empty' : undefined}>
+                  {v ?? ''}
+                </span>
+              ))}
             </div>
           </div>
           <div className="vd-dp-matchup-lines-row">
             <span className="vd-dp-matchup-lines-name">{event.home.code || '主'}</span>
             <div className="vd-dp-matchup-lines-cells">
-              {event.linescores.home.map((v, i) => <span key={i}>{v}</span>)}
+              {padLines(homeLines).map((v, i) => (
+                <span key={i} className={v === undefined ? 'vd-dp-matchup-lines-empty' : undefined}>
+                  {v ?? ''}
+                </span>
+              ))}
             </div>
           </div>
         </div>
@@ -1284,13 +1296,32 @@ function ArrowIcon() {
 // =============================================================
 // Theme Toggle
 // =============================================================
+const THEME_COOKIE = 'sk-theme-d';
+
+function readThemeCookie() {
+  try {
+    const value = document.cookie
+      .split('; ')
+      .find((item) => item.startsWith(`${THEME_COOKIE}=`))
+      ?.split('=')
+      .slice(1)
+      .join('=');
+    const theme = value ? decodeURIComponent(value) : '';
+    return theme === 'dark' || theme === 'light' ? theme : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+function writeThemeCookie(theme) {
+  document.cookie = `${THEME_COOKIE}=${encodeURIComponent(theme)}; Max-Age=31536000; Path=/; SameSite=Lax`;
+}
+
 function ThemeToggle() {
-  const [theme, setTheme] = React.useState(() => {
-    try { return localStorage.getItem('sk-theme-d') || 'dark'; } catch { return 'dark'; }
-  });
+  const [theme, setTheme] = React.useState(readThemeCookie);
   React.useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    try { localStorage.setItem('sk-theme-d', theme); } catch {}
+    writeThemeCookie(theme);
   }, [theme]);
   return (
     <button

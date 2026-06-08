@@ -1810,8 +1810,7 @@ a { color: inherit; text-decoration: none; }
 .vd-dp-matchup-lines-cells {
   flex: 1;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-template-columns: repeat(var(--vd-dp-line-cols, 9), minmax(0, 1fr));
   gap: 6px;
 }
 .vd-dp-matchup-lines-cells span {
@@ -1825,6 +1824,10 @@ a { color: inherit; text-decoration: none; }
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   letter-spacing: -0.2px;
+}
+.vd-dp-matchup-lines-cells span.vd-dp-matchup-lines-empty {
+  color: transparent;
+  background: color-mix(in srgb, var(--bg-input) 55%, transparent);
 }
 .vd-dp-tennis {
   display: flex;

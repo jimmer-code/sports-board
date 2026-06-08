@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from cache_maintenance import prune_cache_dir
 from sports_sources import fetch_schedule, normalize_schedule_request
 
 
@@ -175,6 +176,7 @@ def _cache_get(key: str) -> dict[str, Any] | None:
 
 def _cache_set(key: str, data: dict[str, Any], ttl: int, refreshed_at: str) -> None:
     CACHE_DIR.mkdir(exist_ok=True)
+    prune_cache_dir(CACHE_DIR)
     payload = {
         "createdAt": time.time(),
         "refreshedAt": refreshed_at,
