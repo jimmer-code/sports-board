@@ -95,11 +95,9 @@ const VariantD = function VariantD() {
     return 0;
   });
 
-  const hero = sorted.find((e) => e.status === 'live' && e.tier === 'hero')
-    || sorted.find((e) => e.status === 'live')
-    || sorted.find((e) => e.tier === 'hero')
-    || sorted[0];
-  const rest = sorted.filter((e) => e.id !== hero?.id);
+  const heroEvents = sorted.filter((e) => e.heroEligible || e.tier === 'hero');
+  const heroIds = new Set(heroEvents.map((e) => e.id));
+  const rest = sorted.filter((e) => !heroIds.has(e.id));
 
   const toggleSport = (key) => {
     setFilter((f) => {
@@ -161,12 +159,20 @@ const VariantD = function VariantD() {
             <EmptyState onClear={clearAll} />
           ) : (
             <>
-              {hero && <HeroCard event={hero} onClick={() => setSelected(hero)} />}
+              {heroEvents.length > 0 && (
+                <section className="vd-hero-stack">
+                  {heroEvents.map((e) => (
+                    <HeroCard key={e.id} event={e} onClick={() => setSelected(e)} />
+                  ))}
+                </section>
+              )}
 
               {rest.length > 0 && (
                 <section className="vd-grid-section">
                   <div className="vd-grid-head">
-                    <span className="vd-eyebrow">同日其他 · {rest.length} 场</span>
+                    <span className="vd-eyebrow">
+                      {heroEvents.length > 0 ? '同日其他' : '赛事列表'} · {rest.length} 场
+                    </span>
                     <span className="vd-eyebrow vd-eyebrow-muted">按状态排序</span>
                   </div>
                   <div className="vd-grid">

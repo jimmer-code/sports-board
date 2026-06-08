@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +25,9 @@ CACHE_TTL = {
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "SportsBoard/1.0 (+local dashboard)"
+SOURCE_FETCH_WORKERS = 6
+ESPN_DAY_FETCH_WORKERS = 8
+DEFAULT_SPORTS = ("nba", "mlb", "wc", "tennis", "f1")
 
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
 ESPN_ENDPOINTS = {
@@ -42,6 +48,7 @@ WEEKDAYS_ZH = ["星期一", "星期二", "星期三", "星期四", "星期五", 
 STATUS_RANK = {"live": 0, "upcoming": 1, "final": 2}
 LIVE_STATUS_NAMES = {"STATUS_IN_PROGRESS", "STATUS_HALFTIME", "STATUS_END_OF_PERIOD"}
 FINAL_STATUS_NAMES = {"STATUS_FINAL", "STATUS_FULL_TIME", "STATUS_FINAL_PEN"}
+HERO_IMPORTANCE_THRESHOLD = 70
 
 
 def fetch_schedule(
@@ -50,35 +57,52 @@ def fetch_schedule(
     timezone_name: str = "Asia/Shanghai",
     sports: list[str] | None = None,
 ) -> dict[str, Any]:
+    normalized = normalize_schedule_request(start, days, timezone_name, sports)
+    days = int(normalized["days"])
+    timezone_name = normalized["timezone"]
     tz = ZoneInfo(timezone_name)
     slate_today = _sports_slate_date(datetime.now(tz))
-    start_date = _parse_start_date(start, slate_today)
+    start_date = date.fromisoformat(normalized["start"])
     end_date = start_date + timedelta(days=days - 1)
-    requested_sports = sports or ["nba", "mlb", "wc", "tennis", "f1"]
+    requested_sports = normalized["sports"]
 
     events: list[dict[str, Any]] = []
     sources: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
     errors: dict[str, str] = {}
 
-    with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
-        for sport in requested_sports:
-            if sport in ESPN_ENDPOINTS:
-                result = _fetch_espn_sport(sport, start_date, end_date, tz, client)
-            elif sport == "f1":
-                result = _fetch_f1_schedule(start_date, end_date, tz, client)
-            else:
-                message = f"unsupported sport: {sport}"
-                sources[sport] = _source_info("unsupported", "error", message)
-                warnings.append(message)
-                errors[sport] = message
-                continue
+    sport_results: dict[int, tuple[str, dict[str, Any]]] = {}
+    with ThreadPoolExecutor(max_workers=min(len(requested_sports), SOURCE_FETCH_WORKERS) or 1) as executor:
+        futures = {
+            executor.submit(_fetch_requested_sport, sport, start_date, end_date, tz): (index, sport)
+            for index, sport in enumerate(requested_sports)
+        }
+        for future in as_completed(futures):
+            index, sport = futures[future]
+            try:
+                sport_results[index] = (sport, future.result())
+            except Exception as exc:
+                message = f"{sport} source failed: {exc}"
+                sport_results[index] = (sport, {
+                    "events": [],
+                    "warnings": [message],
+                    "source": _source_info("source-worker", "error", message),
+                })
 
+    for index in range(len(requested_sports)):
+        sport, result = sport_results[index]
+        if result["source"]["status"] == "unsupported":
+            message = result["source"].get("message", f"unsupported sport: {sport}")
             sources[sport] = result["source"]
-            events.extend(result["events"])
-            warnings.extend(result["warnings"])
-            if result["source"]["status"] == "error":
-                errors[sport] = result["source"].get("message", "source failed")
+            warnings.append(message)
+            errors[sport] = message
+            continue
+        sources[sport] = result["source"]
+        events.extend(result["events"])
+        warnings.extend(result["warnings"])
+        if result["source"]["status"] == "error":
+            errors[sport] = result["source"].get("message", "source failed")
+
 
     events = _dedupe_events(events)
     events = [
@@ -94,7 +118,7 @@ def fetch_schedule(
 
     for item in day_meta:
         day_events = events_by_day.get(item["key"], [])
-        _mark_hero(day_events)
+        _mark_heroes(day_events)
         item["dateline"] = _build_dateline(day_events)
 
     ok_sources = [
@@ -126,6 +150,49 @@ def fetch_schedule(
     }
 
 
+def normalize_schedule_request(
+    start: str | None = None,
+    days: int = 3,
+    timezone_name: str = "Asia/Shanghai",
+    sports: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    tz = ZoneInfo(timezone_name)
+    slate_today = _sports_slate_date(datetime.now(tz))
+    start_date = _parse_start_date(start, slate_today)
+    normalized_sports = []
+    seen: set[str] = set()
+    for sport in sports or DEFAULT_SPORTS:
+        key = str(sport).strip().lower()
+        if key and key not in seen:
+            normalized_sports.append(key)
+            seen.add(key)
+    return {
+        "start": start_date.isoformat(),
+        "days": int(days),
+        "timezone": timezone_name,
+        "sports": normalized_sports,
+    }
+
+
+def _fetch_requested_sport(
+    sport: str,
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+) -> dict[str, Any]:
+    if sport not in ESPN_ENDPOINTS and sport != "f1":
+        message = f"unsupported sport: {sport}"
+        return {
+            "events": [],
+            "warnings": [message],
+            "source": _source_info("unsupported", "unsupported", message),
+        }
+    with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
+        if sport in ESPN_ENDPOINTS:
+            return _fetch_espn_sport(sport, start_date, end_date, tz, client)
+        return _fetch_f1_schedule(start_date, end_date, tz, client)
+
+
 def _fetch_espn_sport(
     sport: str,
     start_date: date,
@@ -140,22 +207,42 @@ def _fetch_espn_sport(
     stale_count = 0
     error_messages: list[str] = []
 
+    queries: list[tuple[str, str, date]] = []
     for sport_name, league in ESPN_ENDPOINTS[sport]:
         for query_date in _inclusive_dates(start_date - timedelta(days=1), end_date + timedelta(days=1)):
-            day_result = _fetch_espn_day(sport, sport_name, league, query_date, tz, client)
-            source = day_result["source"]
-            if source["status"] in {"ok", "empty"}:
-                ok_count += 1
-                fetched_at = source.get("fetchedAt") or fetched_at
-            elif source["status"] == "stale":
-                stale_count += 1
-                fetched_at = source.get("fetchedAt") or fetched_at
-                warnings.append(
-                    f"{sport}:{query_date.isoformat()} using stale ESPN cache: {source.get('message', '')}"
-                )
-            else:
-                error_messages.append(f"{league} {query_date.isoformat()}: {source.get('message', 'failed')}")
-            all_events.extend(day_result["events"])
+            queries.append((sport_name, league, query_date))
+
+    day_results: dict[int, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=min(len(queries), ESPN_DAY_FETCH_WORKERS) or 1) as executor:
+        futures = {
+            executor.submit(_fetch_espn_day_for_worker, sport, sport_name, league, query_date, tz): (index, league, query_date)
+            for index, (sport_name, league, query_date) in enumerate(queries)
+        }
+        for future in as_completed(futures):
+            index, league, query_date = futures[future]
+            try:
+                day_results[index] = future.result()
+            except Exception as exc:
+                day_results[index] = {
+                    "events": [],
+                    "source": _source_info("espn-api", "error", str(exc)),
+                }
+
+    for index, (_, league, query_date) in enumerate(queries):
+        day_result = day_results[index]
+        source = day_result["source"]
+        if source["status"] in {"ok", "empty"}:
+            ok_count += 1
+            fetched_at = source.get("fetchedAt") or fetched_at
+        elif source["status"] == "stale":
+            stale_count += 1
+            fetched_at = source.get("fetchedAt") or fetched_at
+            warnings.append(
+                f"{sport}:{query_date.isoformat()} using stale ESPN cache: {source.get('message', '')}"
+            )
+        else:
+            error_messages.append(f"{league} {query_date.isoformat()}: {source.get('message', 'failed')}")
+        all_events.extend(day_result["events"])
 
     if ok_count:
         status = "ok"
@@ -174,6 +261,17 @@ def _fetch_espn_sport(
     }
 
 
+def _fetch_espn_day_for_worker(
+    sport: str,
+    sport_name: str,
+    league: str,
+    query_date: date,
+    tz: ZoneInfo,
+) -> dict[str, Any]:
+    with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
+        return _fetch_espn_day(sport, sport_name, league, query_date, tz, client)
+
+
 def _fetch_espn_day(
     sport: str,
     sport_name: str,
@@ -182,7 +280,7 @@ def _fetch_espn_day(
     tz: ZoneInfo,
     client: httpx.Client,
 ) -> dict[str, Any]:
-    cache_key = f"espn_v3_{sport}_{league}_{query_date.strftime('%Y%m%d')}_{tz.key}"
+    cache_key = f"espn_v6_{sport}_{league}_{query_date.strftime('%Y%m%d')}_{tz.key}"
     cached = _cache_get(cache_key)
     if cached and _cache_age(cached) <= cached.get("ttl", CACHE_TTL["upcoming"]):
         return {
@@ -345,12 +443,11 @@ def _normalize_match_event(raw: dict[str, Any], sport: str, root: dict[str, Any]
         "byline": "ESPN",
         "story": _extract_story(raw, competition),
     }
+    event["importance"] = _match_importance(event, raw, competition)
     # Period/quarter/inning linescores for live & final games
     lines = _extract_linescores(home, away)
     if lines:
         event["linescores"] = lines
-    if status == "live":
-        event["tier"] = "hero"
     return event
 
 
@@ -377,8 +474,9 @@ def _extract_linescores(home: dict[str, Any], away: dict[str, Any]) -> dict[str,
 def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     for tournament in raw.get("events", []):
-        slam_key = _tennis_slam_key(tournament.get("name", ""))
-        if not slam_key:
+        tournament_name = tournament.get("name", "")
+        category = _tennis_category(tournament_name, league)
+        if not category:
             continue
         for grouping in tournament.get("groupings", []):
             for competition in grouping.get("competitions", []):
@@ -416,8 +514,9 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                 event = {
                     "id": f"tennis-{tournament.get('id')}-{competition.get('id')}",
                     "sport": "tennis",
-                    "tour": None,
-                    "slam": slam_key,
+                    "tour": category.get("tour"),
+                    "slam": category.get("slam"),
+                    "tennisCategory": category["key"],
                     "dateKey": start_dt.date().isoformat(),
                     "stage": stage,
                     "status": status,
@@ -431,10 +530,11 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                     "broadcast": _extract_broadcasts(competition),
                     "clock": _display_clock(competition.get("status"), "tennis"),
                     "period": (competition.get("status") or {}).get("period"),
-                    "kicker": f"{tournament.get('name', league.upper())} · {league.upper()}",
+                    "kicker": f"{tournament.get('name', league.upper())} · {category['label']}",
                     "headline": f"{away_player['name']} vs {home_player['name']}",
                     "byline": "ESPN Tennis",
                     "story": notes_text,
+                    "importance": _tennis_importance(category, round_name),
                     "sets": {
                         "away": away_sets,
                         "home": home_sets,
@@ -442,8 +542,6 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                     "setsWon": sets_won,
                     "currentSet": current_set,
                 }
-                if status == "live":
-                    event["tier"] = "hero"
                 events.append(event)
     return events
 
@@ -553,9 +651,8 @@ def _normalize_f1_events(
                 "headline": f"{race.get('raceName', 'Formula 1')} · {label}",
                 "byline": "f1api.dev",
                 "story": _f1_story(race, label),
+                "importance": _f1_importance(session_key),
             }
-            if session_key in {"race", "gp"}:
-                event["tier"] = "hero"
             events.append(event)
     return events
 
@@ -680,7 +777,10 @@ def _cache_set(
     }
     if source:
         payload["source"] = source
-    _cache_path(key).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    path = _cache_path(key)
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _cache_age(cached: dict[str, Any]) -> float:
@@ -744,11 +844,24 @@ def _build_dateline(events: list[dict[str, Any]]) -> str:
     return " · ".join(places) if places else "全球赛事"
 
 
-def _mark_hero(events: list[dict[str, Any]]) -> None:
-    if not events or any(item.get("tier") == "hero" for item in events):
+def _mark_heroes(events: list[dict[str, Any]]) -> None:
+    if not events:
         return
-    preferred = next((item for item in events if item["status"] != "final"), events[0])
-    preferred["tier"] = "hero"
+    for event in events:
+        event.pop("tier", None)
+        event["heroEligible"] = False
+    top_importance = max(int(event.get("importance") or 0) for event in events)
+    if top_importance < HERO_IMPORTANCE_THRESHOLD:
+        return
+    hero_sports: set[str] = set()
+    for event in events:
+        sport = event.get("sport") or ""
+        if sport in hero_sports:
+            continue
+        if int(event.get("importance") or 0) == top_importance:
+            event["heroEligible"] = True
+            event["tier"] = "hero"
+            hero_sports.add(sport)
 
 
 def _dedupe_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -771,7 +884,12 @@ def _event_date(event: dict[str, Any], tz: ZoneInfo) -> date:
 
 
 def _event_sort_key(event: dict[str, Any]) -> tuple[int, str, str]:
-    return (STATUS_RANK.get(event.get("status"), 9), event.get("startTime", ""), event.get("id", ""))
+    return (
+        STATUS_RANK.get(event.get("status"), 9),
+        -int(event.get("importance") or 0),
+        event.get("startTime", ""),
+        event.get("id", ""),
+    )
 
 
 def _inclusive_dates(start_date: date, end_date: date) -> list[date]:
@@ -857,6 +975,46 @@ def _title_for_stage(season: dict[str, Any] | None, fallback: str | None) -> str
     return fallback or "Schedule"
 
 
+def _match_importance(event: dict[str, Any], raw: dict[str, Any], competition: dict[str, Any]) -> int:
+    note_text = " ".join(
+        str(note.get("headline") or note.get("text") or "")
+        for note in competition.get("notes") or []
+        if isinstance(note, dict)
+    )
+    sport = event.get("sport")
+    text = " ".join([
+        str(event.get("stage") or ""),
+        str(event.get("headline") or ""),
+        str(_extract_story(raw, competition) or ""),
+        note_text,
+    ]).lower()
+    if sport == "nba":
+        if "finals" in text:
+            return 100
+        if "post" in text or "playoff" in text or "play-in" in text:
+            return 85
+        return 35
+    if sport == "mlb":
+        if "world series" in text:
+            return 100
+        if "post" in text or "playoff" in text:
+            return 80
+        return 25
+    if sport == "wc":
+        if "final" in text:
+            return 100
+        if any(term in text for term in ["semifinal", "semi-final", "quarterfinal", "quarter-final", "knockout"]):
+            return 90
+        return 75
+    if sport == "nhl":
+        if "stanley cup" in text or "final" in text:
+            return 95
+        if "post" in text or "playoff" in text:
+            return 80
+        return 30
+    return 20
+
+
 def _extract_story(raw: dict[str, Any], competition: dict[str, Any]) -> str | None:
     headline = _first(raw.get("headlines")) or _first(competition.get("headlines"))
     if isinstance(headline, dict):
@@ -901,6 +1059,62 @@ def _tennis_slam_key(name: str) -> str | None:
     if "us open" in lower:
         return "uso"
     return None
+
+
+ATP_1000_TOURNAMENTS = {
+    "bnp paribas open",
+    "indian wells",
+    "miami open",
+    "monte-carlo",
+    "monte carlo",
+    "mutua madrid open",
+    "madrid open",
+    "internazionali bnl d'italia",
+    "italian open",
+    "national bank open",
+    "canadian open",
+    "cincinnati open",
+    "shanghai masters",
+    "paris masters",
+}
+
+def _tennis_category(name: str, league: str) -> dict[str, Any] | None:
+    slam = _tennis_slam_key(name)
+    if slam:
+        return {"key": "grand_slam", "label": "Grand Slam", "slam": slam, "tour": None}
+    if league != "atp":
+        return None
+    lower = name.lower()
+    if "1000" in lower or any(item in lower for item in ATP_1000_TOURNAMENTS):
+        return {"key": "atp1000", "label": "ATP 1000", "slam": None, "tour": "atp1000"}
+    return None
+
+
+def _tennis_importance(category: dict[str, Any], round_name: str) -> int:
+    base = {
+        "grand_slam": 90,
+        "atp1000": 80,
+    }.get(category["key"], 30)
+    lower = (round_name or "").lower()
+    if "qualifying" in lower:
+        return max(base - 10, 0)
+    if category["key"] == "grand_slam" and "final" in lower:
+        return 100
+    if "final" in lower:
+        return min(base + 10, 100)
+    if "semifinal" in lower or "semi-final" in lower:
+        return min(base + 4, 100)
+    return base
+
+
+def _f1_importance(session_key: str) -> int:
+    if session_key in {"race", "gp"}:
+        return 100
+    if session_key == "sprintRace":
+        return 60
+    if session_key in {"qualy", "sprintQualy"}:
+        return 55
+    return 20
 
 
 def _format_circuit_length(value: Any) -> str | None:

@@ -1,5 +1,6 @@
 import os
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, jsonify, redirect, request, send_from_directory
@@ -7,13 +8,16 @@ from flask import Flask, jsonify, redirect, request, send_from_directory
 
 DEFAULT_SPORTS = ("nba", "mlb", "wc", "tennis", "f1")
 MAX_DAYS = 7
+ROOT_DIR = Path(__file__).resolve().parent
+DIST_DIR = ROOT_DIR / "dist"
+PUBLIC_DIR = ROOT_DIR / "public"
 
-app = Flask(__name__, static_folder="public", static_url_path="")
+app = Flask(__name__, static_folder=None)
 
 
 @app.route("/")
 def index():
-    return send_from_directory("public", "index.html")
+    return send_from_directory(_static_root(), "index.html")
 
 
 @app.route("/sports-kanban/")
@@ -28,7 +32,7 @@ def health():
 
 @app.route("/api/schedule")
 def api_schedule():
-    from sports_sources import fetch_schedule
+    from schedule_response_cache import get_schedule_response
 
     try:
         days = int(request.args.get("days", 3))
@@ -56,7 +60,7 @@ def api_schedule():
     if not sports:
         return _error("sports must include at least one sport key", 400)
 
-    result = fetch_schedule(
+    result = get_schedule_response(
         start=start,
         days=days,
         timezone_name=timezone_name,
@@ -69,7 +73,18 @@ def api_schedule():
 
 @app.route("/<path:filename>")
 def static_files(filename):
-    return send_from_directory("public", filename)
+    root = _static_root()
+    if (root / filename).is_file():
+        return send_from_directory(root, filename)
+    if (PUBLIC_DIR / filename).is_file():
+        return send_from_directory(PUBLIC_DIR, filename)
+    return send_from_directory(root, filename)
+
+
+def _static_root():
+    if (DIST_DIR / "index.html").is_file():
+        return DIST_DIR
+    return PUBLIC_DIR
 
 
 def _error(message, status):

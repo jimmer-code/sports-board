@@ -14,7 +14,7 @@ const SPORTS = {
     color: '#8B1538', accent: '#D4AF37', icon: '⚽', surface: '草地',
   },
   tennis: {
-    key: 'tennis', name: 'Grand Slam', fullName: '网球巡回赛',
+    key: 'tennis', name: 'Tennis', fullName: '网球巡回赛',
     color: '#2A7F62', accent: '#D4AF37', icon: '🎾', surface: '草地',
     slams: {
       ao: { name: 'Australian Open', short: 'AO', color: '#0095D5', surface: '硬地' },
@@ -23,9 +23,7 @@ const SPORTS = {
       uso: { name: 'US Open', short: 'USO', color: '#0033A0', surface: '硬地' },
     },
     tour: {
-      stu: { name: 'Stuttgart Open', short: 'STU', color: '#FFC72C', surface: '草地室内', tour: 'ATP 250' },
-      lib: { name: "Libema Open", short: 'LIB', color: '#2E7D32', surface: '草地', tour: 'ATP/WTA' },
-      not: { name: 'Nottingham Open', short: 'NOT', color: '#7B2D8E', surface: '草地', tour: 'WTA 250' },
+      atp1000: { name: 'ATP 1000', short: '1000', color: '#126E82', surface: '巡回赛' },
     },
   },
   f1: {
