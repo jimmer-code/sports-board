@@ -8,6 +8,7 @@ from typing import Any
 
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "wc" / "team_profiles.json"
+COVERAGE_PATH = Path(__file__).resolve().parent / "data" / "wc" / "team_profile_coverage.json"
 
 
 def build_team_context(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -16,15 +17,22 @@ def build_team_context(event: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
     for side in ("home", "away"):
         team = event.get(side) or event.get(f"{side}Team") or {}
         profile = find_team_profile(team)
+        coverage = find_team_coverage(team, profile)
         if not profile:
-            notices.append({
-                "code": "history_missing",
-                "severity": "info",
-                "message": f"{team.get('name') or team.get('code') or side} 的球队背景暂时不可用。",
-                "source": "curated-world-cup-seed",
-            })
+            if coverage:
+                contexts.append(_context_from_coverage(side, team, coverage))
+                notices.append(_profile_gap_notice(team, coverage))
+            else:
+                notices.append({
+                    "code": "history_missing",
+                    "severity": "info",
+                    "message": f"{team.get('name') or team.get('code') or side} 的球队背景暂时不可用。",
+                    "source": "curated-world-cup-seed",
+                })
             continue
-        contexts.append(_context_from_profile(side, team, profile))
+        contexts.append(_context_from_profile(side, team, profile, coverage))
+        if coverage and coverage.get("missingFields"):
+            notices.append(_profile_gap_notice(team, coverage))
     if len(contexts) == 1:
         notices.append({
             "code": "history_missing",
@@ -49,6 +57,27 @@ def find_team_profile(team: dict[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
+def find_team_coverage(
+    team: dict[str, Any] | None,
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    if not team and not profile:
+        return None
+    code = _norm((profile or {}).get("teamId") or (team or {}).get("code"))
+    name = _norm((profile or {}).get("displayName") or (team or {}).get("name"))
+    city = _norm((team or {}).get("city"))
+    short = _norm((profile or {}).get("shortName"))
+    aliases = {code, name, city, short}
+    aliases.update(_norm(alias) for alias in (profile or {}).get("aliases") or [])
+    aliases.update(_norm(alias) for alias in (team or {}).get("aliases") or [])
+    aliases.discard("")
+    for item in load_profile_coverage():
+        keys = {_norm(item.get("teamId")), _norm(item.get("displayName"))}
+        if aliases & keys:
+            return item
+    return None
+
+
 @lru_cache(maxsize=1)
 def load_team_profiles() -> list[dict[str, Any]]:
     try:
@@ -59,6 +88,18 @@ def load_team_profiles() -> list[dict[str, Any]]:
     if not isinstance(profiles, list):
         return []
     return [item for item in profiles if isinstance(item, dict) and item.get("teamId")]
+
+
+@lru_cache(maxsize=1)
+def load_profile_coverage() -> list[dict[str, Any]]:
+    try:
+        payload = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    teams = payload.get("teams")
+    if not isinstance(teams, list):
+        return []
+    return [item for item in teams if isinstance(item, dict) and item.get("teamId")]
 
 
 def ranking_confidence(profile: dict[str, Any]) -> str:
@@ -86,7 +127,12 @@ def history_confidence(profile: dict[str, Any]) -> str:
     return "low"
 
 
-def _context_from_profile(side: str, team: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
+def _context_from_profile(
+    side: str,
+    team: dict[str, Any],
+    profile: dict[str, Any],
+    coverage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     history = profile.get("worldCupHistory") or {}
     rank = profile.get("fifaRank")
     rank_label = "暂无 FIFA 排名背景"
@@ -107,6 +153,7 @@ def _context_from_profile(side: str, team: dict[str, Any], profile: dict[str, An
         limitations.append("排名种子需要刷新后再当作当前实力信号。")
     if history_confidence(profile) == "low":
         limitations.append("世界杯历史样本较少。")
+    limitations.extend(_coverage_limitations(coverage))
 
     return {
         "side": side,
@@ -121,8 +168,16 @@ def _context_from_profile(side: str, team: dict[str, Any], profile: dict[str, An
             "fifaPoints": profile.get("fifaPoints"),
             "rankingFetchedAt": profile.get("rankingFetchedAt"),
             "worldCupHistory": history,
+            "corePlayers": profile.get("corePlayers") or [],
+            "injuries": profile.get("injuries") or [],
+            "styleTags": profile.get("styleTags") or [],
+            "coverage": _public_coverage(coverage),
             "sources": profile.get("sources") or [],
         },
+        "profileCoverage": _public_coverage(coverage),
+        "corePlayers": profile.get("corePlayers") or [],
+        "injuries": profile.get("injuries") or [],
+        "styleTags": profile.get("styleTags") or [],
         "strengthSignals": [
             {
                 "type": "ranking",
@@ -144,6 +199,117 @@ def _context_from_profile(side: str, team: dict[str, Any], profile: dict[str, An
         ],
         "limitations": limitations,
     }
+
+
+def _context_from_coverage(side: str, team: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]:
+    display_name = coverage.get("displayName") or team.get("name") or team.get("code") or side
+    team_id = coverage.get("teamId") or team.get("code")
+    rank_label = _status_label("FIFA 排名", coverage.get("rankingStatus"))
+    history_label = _status_label("世界杯历史", coverage.get("historyStatus"))
+    form_label = _status_label("近期状态", coverage.get("recentFormStatus"))
+    limitations = _coverage_limitations(coverage) or ["这支球队仍在资料库补全计划中。"]
+    return {
+        "side": side,
+        "teamId": team_id,
+        "rankLabel": rank_label,
+        "formLabel": form_label,
+        "historyLabel": history_label,
+        "profile": {
+            "displayName": display_name,
+            "shortName": display_name,
+            "group": coverage.get("group"),
+            "coverage": _public_coverage(coverage),
+            "sources": ["world-cup-profile-coverage"],
+        },
+        "profileCoverage": _public_coverage(coverage),
+        "corePlayers": [],
+        "injuries": [],
+        "styleTags": [],
+        "strengthSignals": [],
+        "limitations": limitations,
+    }
+
+
+def _profile_gap_notice(team: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]:
+    missing = coverage.get("missingFields") or []
+    display_name = coverage.get("displayName") or team.get("name") or team.get("code") or "球队"
+    if missing:
+        fields = "、".join(_field_label(item) for item in missing[:4])
+        message = f"{display_name} 的资料库已覆盖参赛席位，但仍缺 {fields}。"
+    else:
+        message = f"{display_name} 的资料库已有覆盖清单，仍需赛前复核。"
+    return {
+        "code": "profile_gap",
+        "severity": "info",
+        "message": message,
+        "source": "world-cup-profile-coverage",
+        "updatedAt": coverage.get("lastReviewedAt"),
+    }
+
+
+def _coverage_limitations(coverage: dict[str, Any] | None) -> list[str]:
+    if not coverage:
+        return []
+    missing = coverage.get("missingFields") or []
+    limitations: list[str] = []
+    if missing:
+        fields = "、".join(_field_label(item) for item in missing[:4])
+        limitations.append(f"资料库仍缺 {fields}。")
+    planned = [
+        label
+        for key, label in (
+            ("rankingStatus", "FIFA 排名"),
+            ("recentFormStatus", "近期状态"),
+            ("historyStatus", "世界杯历史"),
+            ("corePlayersStatus", "核心球员"),
+            ("injuryStatus", "伤停"),
+            ("styleStatus", "风格标签"),
+        )
+        if coverage.get(key) == "planned"
+    ]
+    if planned:
+        limitations.append(f"{'、'.join(planned[:4])} 仍在补全计划中。")
+    return limitations
+
+
+def _public_coverage(coverage: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not coverage:
+        return None
+    keys = (
+        "teamId",
+        "displayName",
+        "group",
+        "qualifiedStatus",
+        "rankingStatus",
+        "recentFormStatus",
+        "historyStatus",
+        "corePlayersStatus",
+        "injuryStatus",
+        "styleStatus",
+        "missingFields",
+        "lastReviewedAt",
+    )
+    return {key: coverage.get(key) for key in keys if coverage.get(key) is not None}
+
+
+def _status_label(label: str, status: Any) -> str:
+    return {
+        "fresh": f"{label}：已接入种子数据",
+        "complete": f"{label}：已接入基础资料",
+        "partial": f"{label}：已有部分资料",
+        "planned": f"{label}：补全计划中",
+    }.get(str(status or ""), f"{label}：资料待补全")
+
+
+def _field_label(value: Any) -> str:
+    return {
+        "fifaRank": "FIFA 排名",
+        "recentForm": "近期状态",
+        "worldCupHistory": "世界杯历史",
+        "corePlayers": "核心球员",
+        "injuries": "伤停",
+        "styleTags": "风格标签",
+    }.get(str(value), str(value))
 
 
 def _parse_datetime(value: str | None) -> datetime | None:

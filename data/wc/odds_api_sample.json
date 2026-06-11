@@ -1,0 +1,148 @@
+{
+  "version": "wc_odds_api_sample_v1",
+  "fetchedAt": "2026-06-11T18:00:00Z",
+  "quota": {
+    "remaining": "fixture",
+    "used": "fixture",
+    "last": "fixture"
+  },
+  "data": [
+    {
+      "id": "fixture-mex-rsa",
+      "sport_key": "soccer_fifa_world_cup",
+      "sport_title": "FIFA World Cup",
+      "commence_time": "2026-06-11T19:00:00Z",
+      "home_team": "Mexico",
+      "away_team": "South Africa",
+      "bookmakers": [
+        {
+          "key": "draftkings",
+          "title": "DraftKings",
+          "last_update": "2026-06-11T17:55:00Z",
+          "markets": [
+            {
+              "key": "h2h",
+              "last_update": "2026-06-11T17:55:00Z",
+              "outcomes": [
+                {"name": "Mexico", "price": -235},
+                {"name": "Draw", "price": 340},
+                {"name": "South Africa", "price": 750}
+              ]
+            },
+            {
+              "key": "spreads",
+              "last_update": "2026-06-11T17:55:00Z",
+              "outcomes": [
+                {"name": "Mexico", "price": 125, "point": -1.5},
+                {"name": "South Africa", "price": -145, "point": 1.5}
+              ]
+            },
+            {
+              "key": "totals",
+              "last_update": "2026-06-11T17:55:00Z",
+              "outcomes": [
+                {"name": "Over", "price": -105, "point": 2.5},
+                {"name": "Under", "price": -115, "point": 2.5}
+              ]
+            }
+          ]
+        },
+        {
+          "key": "fanduel",
+          "title": "FanDuel",
+          "last_update": "2026-06-11T17:56:00Z",
+          "markets": [
+            {
+              "key": "h2h",
+              "last_update": "2026-06-11T17:56:00Z",
+              "outcomes": [
+                {"name": "Mexico", "price": -220},
+                {"name": "Draw", "price": 330},
+                {"name": "South Africa", "price": 680}
+              ]
+            },
+            {
+              "key": "totals",
+              "last_update": "2026-06-11T17:56:00Z",
+              "outcomes": [
+                {"name": "Over", "price": 100, "point": 2.5},
+                {"name": "Under", "price": -120, "point": 2.5}
+              ]
+            }
+          ]
+        },
+        {
+          "key": "betmgm",
+          "title": "BetMGM",
+          "last_update": "2026-06-11T17:54:00Z",
+          "markets": [
+            {
+              "key": "h2h",
+              "last_update": "2026-06-11T17:54:00Z",
+              "outcomes": [
+                {"name": "Mexico", "price": -205},
+                {"name": "Draw", "price": 315},
+                {"name": "South Africa", "price": 620}
+              ]
+            },
+            {
+              "key": "spreads",
+              "last_update": "2026-06-11T17:54:00Z",
+              "outcomes": [
+                {"name": "Mexico", "price": 105, "point": -1.5},
+                {"name": "South Africa", "price": -125, "point": 1.5}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fixture-usa-par",
+      "sport_key": "soccer_fifa_world_cup",
+      "sport_title": "FIFA World Cup",
+      "commence_time": "2026-06-13T01:00:00Z",
+      "home_team": "United States",
+      "away_team": "Paraguay",
+      "bookmakers": [
+        {
+          "key": "draftkings",
+          "title": "DraftKings",
+          "last_update": "2026-06-11T17:50:00Z",
+          "markets": [
+            {
+              "key": "h2h",
+              "outcomes": [
+                {"name": "United States", "price": -110},
+                {"name": "Draw", "price": 245},
+                {"name": "Paraguay", "price": 270}
+              ]
+            },
+            {
+              "key": "totals",
+              "outcomes": [
+                {"name": "Over", "price": -110, "point": 2.5},
+                {"name": "Under", "price": -110, "point": 2.5}
+              ]
+            }
+          ]
+        },
+        {
+          "key": "caesars",
+          "title": "Caesars",
+          "last_update": "2026-06-11T17:51:00Z",
+          "markets": [
+            {
+              "key": "h2h",
+              "outcomes": [
+                {"name": "United States", "price": -105},
+                {"name": "Draw", "price": 240},
+                {"name": "Paraguay", "price": 255}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

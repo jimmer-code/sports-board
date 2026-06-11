@@ -16,7 +16,7 @@ import httpx
 
 from cache_maintenance import prune_cache_dir
 from wc_match_analysis import enrich_event_analysis
-from wc_odds import normalize_espn_odds
+from wc_odds import enrich_events_with_the_odds_api, normalize_espn_odds
 from wc_profiles import build_team_context
 
 
@@ -106,6 +106,8 @@ def fetch_schedule(
         sources[sport] = result["source"]
         if sport == "wc" and result.get("oddsSource"):
             sources["wcOdds"] = result["oddsSource"]
+        if sport == "wc" and result.get("extraSources"):
+            sources.update(result["extraSources"])
         events.extend(result["events"])
         warnings.extend(result["warnings"])
         if result["source"]["status"] == "error":
@@ -257,6 +259,12 @@ def _fetch_espn_sport(
             error_messages.append(f"{league} {query_date.isoformat()}: {source.get('message', 'failed')}")
         all_events.extend(day_result["events"])
 
+    extra_sources: dict[str, dict[str, Any]] = {}
+    if sport == "wc":
+        odds_api_source = _apply_world_cup_multi_market_odds(all_events, start_date, end_date, tz, client)
+        if odds_api_source and odds_api_source.get("status") != "disabled":
+            extra_sources["wcOddsApi"] = odds_api_source
+
     if ok_count:
         status = "ok"
         message = None
@@ -272,7 +280,65 @@ def _fetch_espn_sport(
         "warnings": warnings,
         "source": _source_info("espn-api", status, message, fetched_at=fetched_at),
         "oddsSource": _world_cup_odds_source(all_events, fetched_at) if sport == "wc" else None,
+        "extraSources": extra_sources,
     }
+
+
+def _apply_world_cup_multi_market_odds(
+    events: list[dict[str, Any]],
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+    client: httpx.Client,
+) -> dict[str, Any] | None:
+    try:
+        source = enrich_events_with_the_odds_api(events, start_date, end_date, tz, client)
+        matched_ids = set(source.get("matchedEventIds") or [])
+        if matched_ids:
+            for event in events:
+                if event.get("id") in matched_ids:
+                    enrich_event_analysis(event)
+        else:
+            _attach_world_cup_provider_notice(events, source)
+        return source
+    except Exception as exc:
+        source = _source_info("the-odds-api", "error", f"multi-bookmaker odds enrichment failed: {exc}")
+        source["code"] = "provider_error"
+        _attach_world_cup_provider_notice(events, source)
+        return source
+
+
+def _attach_world_cup_provider_notice(events: list[dict[str, Any]], source: dict[str, Any] | None) -> None:
+    if not source or source.get("status") == "disabled":
+        return
+    status = source.get("status")
+    if status not in {"error", "empty"}:
+        return
+    code = source.get("code") or ("provider_empty" if status == "empty" else "provider_error")
+    severity = "warning" if status == "error" else "info"
+    message = _world_cup_provider_notice_message(code, source.get("message"))
+    for event in events:
+        if event.get("sport") != "wc":
+            continue
+        notices = event.setdefault("dataQuality", [])
+        if not any(item.get("code") == code and item.get("source") == "the-odds-api" for item in notices):
+            notices.append({
+                "code": code,
+                "severity": severity,
+                "message": message,
+                "source": "the-odds-api",
+                "updatedAt": source.get("fetchedAt"),
+            })
+        enrich_event_analysis(event)
+
+
+def _world_cup_provider_notice_message(code: str, fallback: Any) -> str:
+    return {
+        "provider_quota_limited": "配置的多 bookmaker 赔率来源达到额度限制，本场仅保留备用赔率或缺失状态。",
+        "provider_auth_error": "配置的多 bookmaker 赔率来源认证失败，本场仅保留备用赔率或缺失状态。",
+        "provider_empty": "配置的多 bookmaker 赔率来源当前没有返回本场可匹配盘口。",
+        "provider_error": "配置的多 bookmaker 赔率来源暂时失败，本场仅保留备用赔率或缺失状态。",
+    }.get(code, str(fallback or "多 bookmaker 赔率来源暂时不可用。"))
 
 
 def _fetch_espn_day_for_worker(

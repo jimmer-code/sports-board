@@ -66,7 +66,7 @@ class AIAnalysisError(Exception):
 def deepseek_config() -> dict[str, Any]:
     return {
         "apiKey": os.environ.get("DEEPSEEK_API_KEY", "").strip(),
-        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4-pro").strip() or "deepseek-v4-pro",
+        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat").strip() or "deepseek-chat",
         "baseUrl": os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip().rstrip("/"),
         "cacheTtlSeconds": _env_int("DEEPSEEK_AI_CACHE_TTL_SECONDS", 1800, minimum=30),
         "timeoutSeconds": _env_int("DEEPSEEK_TIMEOUT_SECONDS", 30, minimum=3),
@@ -153,7 +153,20 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
     limitations = [
         item.get("message")
         for item in data_quality
-        if item.get("message") and item.get("code") in {"odds_missing", "odds_stale", "odds_partial", "history_missing", "source_limited"}
+        if item.get("message") and item.get("code") in {
+            "odds_missing",
+            "odds_stale",
+            "odds_partial",
+            "history_missing",
+            "profile_gap",
+            "source_limited",
+            "market_limited",
+            "odds_conflict",
+            "provider_quota_limited",
+            "provider_auth_error",
+            "provider_error",
+            "provider_empty",
+        }
     ]
     context = {
         "promptSchemaVersion": PROMPT_SCHEMA_VERSION,
@@ -167,11 +180,16 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
             "away": _team_summary(match.get("away") or match.get("awayTeam") or {}),
         },
         "odds": {
+            "sourceSummary": odds.get("sourceSummary"),
             "marketType": primary.get("marketType"),
+            "marketKey": primary.get("marketKey"),
             "marketLabel": primary.get("marketLabel"),
             "providerName": primary.get("providerName"),
+            "bookmakerCount": primary.get("bookmakerCount"),
+            "sourceCount": primary.get("sourceCount"),
             "capturedAt": primary.get("capturedAt"),
             "freshness": primary.get("freshness"),
+            "disagreement": primary.get("disagreement"),
             "favoriteLabel": odds.get("favoriteLabel"),
             "confidence": odds.get("confidence"),
             "marketSummary": odds.get("marketSummary"),
@@ -182,9 +200,46 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
                     "americanOdds": item.get("americanOdds"),
                     "rawImpliedProbability": item.get("rawImpliedProbability"),
                     "marginAdjustedProbability": item.get("marginAdjustedProbability"),
+                    "medianNoVigProbability": item.get("medianNoVigProbability"),
+                    "meanNoVigProbability": item.get("meanNoVigProbability"),
+                    "noVigProbabilityRange": item.get("noVigProbabilityRange"),
+                    "bestAmericanOdds": item.get("bestAmericanOdds"),
+                    "worstAmericanOdds": item.get("worstAmericanOdds"),
+                    "bookmakerCount": item.get("bookmakerCount"),
                     "movement": item.get("movement"),
                 }
                 for item in primary.get("outcomes") or []
+            ],
+            "markets": [
+                {
+                    "marketKey": market.get("marketKey"),
+                    "marketId": market.get("marketId"),
+                    "lineSignature": market.get("lineSignature"),
+                    "marketType": market.get("marketType"),
+                    "marketLabel": market.get("marketLabel"),
+                    "bookmakerCount": market.get("bookmakerCount"),
+                    "favoriteOutcomeKey": market.get("favoriteOutcomeKey"),
+                    "favoriteAgreement": market.get("favoriteAgreement"),
+                    "disagreement": market.get("disagreement"),
+                    "lineSummary": market.get("lineSummary"),
+                    "outcomes": [
+                        {
+                            "outcomeKey": outcome.get("outcomeKey"),
+                            "label": outcome.get("label"),
+                            "medianNoVigProbability": outcome.get("medianNoVigProbability"),
+                            "meanNoVigProbability": outcome.get("meanNoVigProbability"),
+                            "noVigProbabilityRange": outcome.get("noVigProbabilityRange"),
+                            "medianAmericanOdds": outcome.get("medianAmericanOdds"),
+                            "bestAmericanOdds": outcome.get("bestAmericanOdds"),
+                            "worstAmericanOdds": outcome.get("worstAmericanOdds"),
+                            "bookmakerCount": outcome.get("bookmakerCount"),
+                            "point": outcome.get("point"),
+                            "pointRange": outcome.get("pointRange"),
+                        }
+                        for outcome in (market.get("outcomes") or [])[:6]
+                    ],
+                }
+                for market in (odds.get("markets") or [])[:5]
             ],
         },
         "teamContext": [
@@ -194,6 +249,10 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 "rankLabel": item.get("rankLabel"),
                 "formLabel": item.get("formLabel"),
                 "historyLabel": item.get("historyLabel"),
+                "profileCoverage": item.get("profileCoverage"),
+                "corePlayers": item.get("corePlayers") or [],
+                "injuries": item.get("injuries") or [],
+                "styleTags": item.get("styleTags") or [],
                 "limitations": item.get("limitations") or [],
             }
             for item in match.get("teamContext") or []
@@ -214,6 +273,12 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 "do not use any prohibited phrase, even in a negative sentence: sure win, guaranteed, must win, must bet, recommended bet, stake, 投注, 押注, 稳胆, 下注, 稳赢, 必胜",
                 "do not invent facts when data is missing",
                 "do not include sportsbook links or calls to action",
+            ],
+            "analysisPriority": [
+                "explain bookmaker consensus and disagreement first",
+                "separate 90-minute result, handicap/spread, total goals, and other market meanings",
+                "call out stale, partial, single-bookmaker, or conflicting source states",
+                "use team history and strength only as supporting context after the market read",
             ],
             "requiredSections": list(REQUIRED_ANALYSIS_FIELDS),
             "responsibleUseText": RESPONSIBLE_USE_TEXT,
@@ -284,7 +349,9 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
                 "content": (
                     "You explain football match odds and team context in Simplified Chinese "
                     "for ordinary football fans. Return only a compact JSON object with the "
-                    "requested English field names and Chinese field values. Avoid action advice, "
+                    "requested English field names and Chinese field values. In marketView, lead with "
+                    "bookmaker consensus, no-vig probability, disagreement, market type differences, "
+                    "and movement/data limitations before mentioning team history. Avoid action advice, "
                     "stake sizing, sure-win language, guaranteed predictions, and prohibited betting "
                     "phrases even when phrased as a warning. Use the supplied responsibleUseText exactly."
                 ),

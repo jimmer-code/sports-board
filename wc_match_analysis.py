@@ -87,9 +87,10 @@ def build_supporting_reasons(event: dict[str, Any]) -> list[dict[str, Any]]:
     odds = event.get("odds") or {}
     favorite_key = odds.get("favoriteOutcomeKey")
     if favorite_key:
+        multi = (odds.get("sourceSummary") or {}).get("mode") == "multi_bookmaker"
         reasons.append({
-            "type": "market_probability",
-            "label": "市场概率",
+            "type": "market_consensus" if multi else "market_probability",
+            "label": "市场共识" if multi else "市场概率",
             "summary": odds.get("marketSummary") or "当前市场有一个相对更被看好的方向。",
             "supports": favorite_key,
             "confidence": _signal_confidence(odds.get("confidence")),
@@ -172,6 +173,37 @@ def build_data_quality_notices(
                 "message": "三项赛果市场不完整，调整后概率有限。",
                 "source": primary.get("sourceKey") or "espn-scoreboard",
             })
+        summary = odds.get("sourceSummary") or {}
+        if summary.get("mode") == "multi_bookmaker":
+            if int(summary.get("bookmakerCount") or 0) < 2:
+                notices.append({
+                    "code": "source_limited",
+                    "severity": "info",
+                    "message": "当前主市场少于两个 bookmaker，不能形成真正多源共识。",
+                    "source": primary.get("sourceKey") or "the-odds-api",
+                })
+            if int(summary.get("marketCount") or 0) < 2:
+                notices.append({
+                    "code": "market_limited",
+                    "severity": "info",
+                    "message": "当前只匹配到一个赔率市场，盘口解读范围有限。",
+                    "source": primary.get("sourceKey") or "the-odds-api",
+                })
+            disagreement = primary.get("disagreement") or {}
+            if disagreement.get("level") == "high":
+                notices.append({
+                    "code": "odds_conflict",
+                    "severity": "warning",
+                    "message": disagreement.get("message") or "不同 bookmaker 对主市场分歧偏大。",
+                    "source": primary.get("sourceKey") or "the-odds-api",
+                })
+            elif disagreement.get("level") == "medium":
+                notices.append({
+                    "code": "odds_conflict",
+                    "severity": "info",
+                    "message": disagreement.get("message") or "不同 bookmaker 有可见价差。",
+                    "source": primary.get("sourceKey") or "the-odds-api",
+                })
     has_history_notice = any(item.get("code") == "history_missing" for item in notices)
     if len(team_context) < 2 and not has_history_notice:
         notices.append({
@@ -265,6 +297,8 @@ def _confidence_from_probabilities(
 ) -> str:
     if (primary.get("freshness") or {}).get("state") == "stale":
         return "stale"
+    if (primary.get("disagreement") or {}).get("level") == "high":
+        return "data_limited"
     top = float(favorite.get("marginAdjustedProbability") or 0)
     gap = top - float((second or {}).get("marginAdjustedProbability") or 0)
     if gap <= 0.05:
@@ -283,6 +317,8 @@ def _summary_for_confidence(label: str, confidence: str, primary: dict[str, Any]
         return f"最近一次赔率更看好 {label}，但这份赔率已经过期。"
     if confidence == "data_limited":
         return "市场数据有限，暂时不能给出明确解读。"
+    if primary.get("sourceKey") == "the-odds-api" and primary.get("bookmakerCount"):
+        return f"{primary.get('bookmakerCount')} 家 bookmaker 的市场共识更看好 {label}，但这仍然只是概率信号。"
     return f"当前市场更看好 {label}，但这只是概率信号，不是结果承诺。"
 
 
@@ -299,6 +335,11 @@ def _market_probability_text(
     leader = max(adjusted, key=lambda item: float(item["marginAdjustedProbability"]))
     percent = float(leader["marginAdjustedProbability"]) * 100
     margin = primary.get("overround")
+    if primary.get("sourceKey") == "the-odds-api" and primary.get("bookmakerCount"):
+        range_text = ""
+        if leader.get("noVigProbabilityRange") is not None:
+            range_text = f"，bookmaker 间范围约 {float(leader['noVigProbabilityRange']) * 100:.1f} 个百分点"
+        return f"{leader.get('label')} 的 median no-vig 共识约为 {percent:.1f}%（{primary.get('bookmakerCount')} 家 bookmaker）{range_text}。"
     margin_text = f"，已扣除约 {margin * 100:.1f}% 的 bookmaker margin" if isinstance(margin, (int, float)) else ""
     return f"{leader.get('label')} 的调整后市场概率约为 {percent:.1f}%{margin_text}。"
 
@@ -345,10 +386,17 @@ def _notice_label(code: str | None) -> str:
         "odds_missing": "暂无赔率",
         "odds_stale": "赔率过期",
         "odds_partial": "赔率不完整",
+        "odds_conflict": "赔率分歧",
         "history_missing": "历史数据缺失",
         "market_ambiguous": "市场类型",
+        "market_limited": "市场有限",
         "source_error": "数据源问题",
         "source_limited": "来源有限",
+        "provider_quota_limited": "额度限制",
+        "provider_auth_error": "来源认证失败",
+        "provider_error": "来源异常",
+        "provider_empty": "来源无盘口",
+        "provider_not_configured": "来源未配置",
     }.get(code or "", "数据质量")
 
 

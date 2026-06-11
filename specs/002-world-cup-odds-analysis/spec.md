@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Research how football beginners can use odds analysis and historical data to judge two World Cup teams, then add a SportsBoard World Cup display that shows real-time odds and analysis. Extend the same feature with an AI analysis button that uses backend-only DeepSeek API access to explain the already available match data in plain language."
+**Input**: User description: "Research how football beginners can use odds analysis and historical data to judge two World Cup teams, then add a SportsBoard World Cup display that shows real-time odds and analysis. Extend the same feature with an AI analysis button that uses backend-only DeepSeek API access to explain the already available match data in plain language. Enhance the detail page with Multi-market Odds Intelligence: use as many bookmaker and market sources as can be configured safely, make source disagreement, mean/median, no-vig probabilities, movement, and AI market interpretation the core experience, and add a durable World Cup national-team profile data plan."
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -39,6 +39,23 @@ As a beginner, I want odds to be translated into percentages and explained in fa
 1. **Given** a match has odds for team A, draw, and team B, **When** the user views the odds panel, **Then** each outcome includes a market-implied probability percentage.
 2. **Given** the odds include bookmaker margin, **When** probabilities are shown, **Then** the system presents a beginner-friendly "market view after margin adjustment" rather than treating raw odds as exact truth.
 3. **Given** odds have changed since the previous snapshot, **When** the user views the panel, **Then** the system shows whether the market moved toward team A, draw, or team B.
+
+---
+
+### User Story 2A - Compare Bookmakers And Markets (Priority: P1)
+
+As a viewer comparing a World Cup match, I want the detail page to show how multiple bookmakers and markets agree or disagree, so that I can understand the market consensus instead of trusting one displayed line.
+
+**Why this priority**: The enhanced feature is explicitly about market intelligence. A single bookmaker row is not enough once a multi-bookmaker data source is available.
+
+**Independent Test**: Can be tested by using a fixture or configured odds API response with at least two bookmakers and two markets, then confirming the match detail page shows consensus probability, mean/median, range, source disagreement, and market coverage.
+
+**Acceptance Scenarios**:
+
+1. **Given** at least two bookmakers provide the same three-way result market, **When** the user opens the match detail page, **Then** the system shows a consensus view with bookmaker count, mean and median no-vig probability, and best/worst available raw odds for each outcome.
+2. **Given** multiple markets are available, **When** the detail page renders, **Then** the system separates 90-minute result, handicap/spread, total goals, and any additional soccer markets rather than mixing their meanings.
+3. **Given** bookmaker prices disagree materially, **When** the user views the market intelligence panel, **Then** the system labels the disagreement and explains that the market signal is less clean.
+4. **Given** only one bookmaker or one market is available, **When** the detail page renders, **Then** the system clearly marks the source as limited while keeping the rest of the match detail usable.
 
 ---
 
@@ -109,7 +126,9 @@ As a product owner, I want the feature to educate viewers without encouraging be
 
 - Odds are available for one bookmaker or source only, making the market signal less robust.
 - Odds differ sharply across sources, indicating a possible stale source or unusual market movement.
-- The match market is ambiguous: regulation-time result, team to advance, outright tournament winner, handicap, or totals.
+- The match market is ambiguous: regulation-time result, team to advance, draw-no-bet, both teams to score, outright tournament winner, handicap, or totals.
+- A credentialed odds API is not configured, is out of quota, returns a 401/403/429, or returns no World Cup events for the requested window.
+- Multiple bookmakers expose different handicap or total-goals lines, so the UI must show line ranges instead of pretending there is one universal number.
 - A match is postponed, abandoned, moved to a different venue, or starts earlier than expected.
 - A team has very limited World Cup history or changed substantially since prior tournaments.
 - Head-to-head results are old, from friendlies, or from non-comparable squads.
@@ -122,6 +141,7 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - The user repeatedly clicks "AI Analysis" while a request is already running.
 - The available match data is incomplete, stale, or contradictory.
 - The AI output includes prohibited betting or guarantee wording and must be rejected or replaced with a safe error state.
+- Team profiles are missing current injuries, core-player notes, or style tags for a qualified nation; the UI must label the profile coverage gap rather than inventing facts.
 
 ## Requirements *(mandatory)*
 
@@ -157,17 +177,28 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - **FR-028**: If match data is incomplete, stale, or contradictory, the AI analysis MUST explicitly describe the limitation and avoid inventing facts.
 - **FR-029**: If the AI provider response is malformed or violates safety wording rules, the system MUST avoid displaying unsafe text and show a safe failure message.
 - **FR-030**: The AI analysis UI MUST reuse the existing World Cup match detail layout and visual language rather than introducing a separate page or unrelated design system.
+- **FR-031**: When a configured multi-bookmaker odds source is available, the system MUST ingest multiple bookmakers for World Cup matches and preserve bookmaker key, display name, market key, last update time, raw odds, and line/point values when present.
+- **FR-032**: The system MUST support multiple market types for a match, at minimum three-way result/head-to-head, handicap/spread, and total goals when supplied by the source, while keeping unknown or soccer-specific markets separate and labeled.
+- **FR-033**: For each complete comparable market, the system MUST compute raw implied probability, bookmaker margin, no-vig probability per bookmaker, and consensus mean, median, minimum, maximum, and range across bookmakers.
+- **FR-034**: The system MUST identify source and bookmaker disagreement using probability range, favorite agreement, and market coverage counts, and show a data-quality notice when disagreement is material.
+- **FR-035**: The system MUST keep all odds-provider API keys backend-only and MUST NOT expose credential values, direct provider requests, or provider query strings in frontend code.
+- **FR-036**: The system MUST cache multi-bookmaker odds responses locally, record source quota headers when available, and gracefully fall back to ESPN single-provider odds or missing-odds states when the configured provider is unavailable.
+- **FR-037**: The system MUST include a World Cup team-profile data store or coverage manifest that can represent all qualified national teams, including ranking, recent form, World Cup history, core players, injuries/availability, style tags, source freshness, and missing-field status.
+- **FR-038**: AI analysis MUST prioritize market consensus, bookmaker disagreement, market-type meaning, movement, and data limitations before historical/team context, and MUST not merely repeat displayed fields.
 
 ### Key Entities *(include if feature involves data)*
 
 - **World Cup Match**: A scheduled or live World Cup fixture with teams, start time, round/stage, venue, status, and available market context.
 - **Team Profile**: A national team with display name, ranking or strength context, recent form, tournament history, and optional head-to-head history against the opponent.
 - **Odds Snapshot**: A time-stamped set of odds for one match, source, market type, and outcomes.
+- **Bookmaker Market Snapshot**: A single bookmaker's market for one match, including raw outcomes, points/lines, last update, implied probabilities, and no-vig probabilities when complete.
+- **Market Consensus**: A cross-bookmaker aggregate for one match and market, including source count, bookmaker count, mean/median probabilities, min/max range, favorite agreement, and disagreement label.
 - **Market Outcome**: A possible result within a market, such as team A win, draw, team B win, team to advance, over/under, or handicap side.
 - **Implied Probability**: A user-facing probability derived from odds, including raw and margin-adjusted forms when possible.
 - **Analysis Signal**: A single evidence item used in the explanation, such as market movement, recent form, team strength, World Cup record, head-to-head, goals trend, or expected chance quality.
 - **Analysis Summary**: The beginner-readable match outlook, confidence level, supporting reasons, caution reasons, and data limitations.
 - **Data Quality Notice**: A visible warning or note for stale, missing, partial, conflicting, or ambiguous data.
+- **Team Profile Coverage Entry**: A national-team profile record with current coverage status for ranking, recent form, tournament history, core-player notes, injuries, style tags, and source freshness.
 - **AI Analysis Request**: A backend-created request for one match, based on the current normalized match, odds, team context, data-quality notices, and analysis summary.
 - **AI Analysis Result**: A structured plain-language explanation returned by the backend after provider validation and safety checks.
 - **AI Analysis Cache Entry**: A cached result keyed by match id and source-data version so repeated clicks can reuse a recent analysis.
@@ -188,12 +219,16 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - **SC-010**: 100% of AI analysis requests are served through backend endpoints and no DeepSeek credential or provider request is visible in frontend code or browser network calls.
 - **SC-011**: Repeated clicks within the cache window do not create duplicate provider calls for the same match and source-data version.
 - **SC-012**: 100% of AI analysis outputs reviewed during validation avoid betting recommendations, wager instructions, and guaranteed-outcome wording.
+- **SC-013**: When a multi-bookmaker fixture or configured provider response includes at least two bookmakers, the detail page shows bookmaker count, at least one consensus mean/median probability, and at least one range/disagreement indicator without horizontal overflow on desktop or mobile.
+- **SC-014**: 100% of frontend network calls for odds and AI analysis go to SportsBoard backend routes only; no DeepSeek key, odds-provider key, or direct provider URL appears in built frontend assets or browser traffic.
+- **SC-015**: Team profile validation can report coverage for every expected World Cup participant and explicitly list missing ranking, form, history, player, injury, and style fields before those gaps reach user-facing copy.
 
 ## Assumptions
 
 - The first version is educational and informational; it does not support placing bets.
-- The primary market for match-level analysis is the soccer three-way result market for regulation time when available.
+- The primary market for match-level analysis is the soccer three-way result market for regulation time when available; other markets support the interpretation but must not be merged into the primary probability.
 - Knockout matches may also show a separate advancement-style interpretation when such a market is available.
+- The Odds API is the preferred configurable multi-bookmaker source because it exposes World Cup sport keys, multiple bookmakers, multiple markets, timestamps, and quota headers; ESPN remains the no-key fallback.
 - Historical data is used as context and explanation, not as a promise that past patterns will repeat.
 - Head-to-head history is treated cautiously because national-team samples are often small and squads change.
 - Data source availability, freshness, and licensing will be confirmed during planning before implementation.

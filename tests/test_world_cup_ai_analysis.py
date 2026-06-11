@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import unittest
+import json
+import tempfile
+from datetime import date
+from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
-from wc_ai_analysis import AIAnalysisError, _coerce_json_object, validate_ai_output
+from wc_ai_analysis import AIAnalysisError, _coerce_json_object, build_prompt_context, validate_ai_output
 from wc_match_analysis import has_prohibited_wording
+from wc_odds import normalize_the_odds_api_odds, parse_odds_price
+from wc_profiles import build_team_context, load_profile_coverage
+import sports_sources
 from sports_sources import find_world_cup_event_by_id
 from server import app
 
@@ -18,6 +26,82 @@ VALID_AI_RESPONSE = {
     "fanTakeaway": "普通球迷可以理解为墨西哥更被看好，但足球仍有不确定性。",
     "responsibleUseText": "这是数据解读，不是操作建议。",
 }
+
+
+FIXTURE_PATH = Path(__file__).resolve().parents[1] / "data" / "wc" / "odds_api_sample.json"
+
+
+def fixture_odds_event(event_id: str) -> dict:
+    payload = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    for item in payload["data"]:
+        if item["id"] == event_id:
+            return item
+    raise AssertionError(f"missing fixture event {event_id}")
+
+
+def mexico_south_africa_event() -> dict:
+    return {
+        "id": "wc-760415",
+        "sport": "wc",
+        "status": "upcoming",
+        "startTime": "2026-06-11T19:00:00+00:00",
+        "home": {"name": "Mexico", "code": "MEX", "aliases": ["Mexico"]},
+        "away": {"name": "South Africa", "code": "RSA", "aliases": ["South Africa"]},
+    }
+
+
+def odds_api_event_with_markets(bookmakers: list[dict]) -> dict:
+    return {
+        "id": "fixture-custom",
+        "sport_key": "soccer_fifa_world_cup",
+        "commence_time": "2026-06-11T19:00:00Z",
+        "home_team": "Mexico",
+        "away_team": "South Africa",
+        "bookmakers": bookmakers,
+    }
+
+
+def bookmaker(key: str, markets: list[dict]) -> dict:
+    return {
+        "key": key,
+        "title": key.title(),
+        "last_update": "2026-06-11T18:00:00Z",
+        "markets": markets,
+    }
+
+
+def h2h_market(home_price, draw_price, away_price) -> dict:
+    return {
+        "key": "h2h",
+        "last_update": "2026-06-11T18:00:00Z",
+        "outcomes": [
+            {"name": "Mexico", "price": home_price},
+            {"name": "Draw", "price": draw_price},
+            {"name": "South Africa", "price": away_price},
+        ],
+    }
+
+
+def spread_market(home_point: float, home_price, away_point: float, away_price) -> dict:
+    return {
+        "key": "spreads",
+        "last_update": "2026-06-11T18:00:00Z",
+        "outcomes": [
+            {"name": "Mexico", "price": home_price, "point": home_point},
+            {"name": "South Africa", "price": away_price, "point": away_point},
+        ],
+    }
+
+
+def total_market(point: float, over_price, under_price) -> dict:
+    return {
+        "key": "totals",
+        "last_update": "2026-06-11T18:00:00Z",
+        "outcomes": [
+            {"name": "Over", "price": over_price, "point": point},
+            {"name": "Under", "price": under_price, "point": point},
+        ],
+    }
 
 
 class WorldCupAISafetyTests(unittest.TestCase):
@@ -99,6 +183,174 @@ class WorldCupAISafetyTests(unittest.TestCase):
             start="2026-07-01",
             days=2,
         )
+
+    def test_odds_api_fixture_normalizes_multi_market_consensus(self) -> None:
+        odds, notices = normalize_the_odds_api_odds(
+            fixture_odds_event("fixture-mex-rsa"),
+            mexico_south_africa_event(),
+            captured_at="2026-06-11T18:00:00+00:00",
+        )
+
+        self.assertEqual(notices, [])
+        self.assertEqual(odds["sourceSummary"]["mode"], "multi_bookmaker")
+        self.assertEqual(odds["sourceSummary"]["bookmakerCount"], 3)
+        self.assertEqual({market["marketKey"] for market in odds["markets"]}, {"h2h", "spreads", "totals"})
+        primary = odds["primaryMarket"]
+        self.assertEqual(primary["marketKey"], "h2h")
+        self.assertEqual(primary["bookmakerCount"], 3)
+        home = next(item for item in primary["outcomes"] if item["outcomeKey"] == "home")
+        self.assertIn("medianNoVigProbability", home)
+        self.assertIn("meanNoVigProbability", home)
+        self.assertIn("noVigProbabilityRange", home)
+        self.assertGreater(home["medianNoVigProbability"], 0.6)
+        self.assertEqual(primary["disagreement"]["level"], "low")
+
+    def test_decimal_odds_parse_without_american_contamination(self) -> None:
+        decimal = parse_odds_price(1.85, "decimal")
+        self.assertIsNotNone(decimal)
+        self.assertEqual(decimal["americanOdds"], -118)
+        self.assertAlmostEqual(decimal["decimalOdds"], 1.85)
+        self.assertAlmostEqual(decimal["rawImpliedProbability"], 1 / 1.85)
+
+        american_negative = parse_odds_price("-120", "american")
+        self.assertIsNotNone(american_negative)
+        self.assertAlmostEqual(american_negative["decimalOdds"], 1.833333, places=6)
+        self.assertAlmostEqual(american_negative["rawImpliedProbability"], 120 / 220)
+
+        american_positive = parse_odds_price("+220", "american")
+        self.assertIsNotNone(american_positive)
+        self.assertAlmostEqual(american_positive["decimalOdds"], 3.2)
+        self.assertAlmostEqual(american_positive["rawImpliedProbability"], 1 / 3.2)
+
+    def test_decimal_odds_feed_no_vig_consensus(self) -> None:
+        raw = odds_api_event_with_markets([
+            bookmaker("decimalbook", [h2h_market(1.85, 3.40, 4.20)]),
+        ])
+        odds, notices = normalize_the_odds_api_odds(
+            raw,
+            mexico_south_africa_event(),
+            captured_at="2026-06-11T18:00:00+00:00",
+            odds_format="decimal",
+        )
+
+        self.assertEqual(notices[0]["code"], "source_limited")
+        primary = odds["primaryMarket"]
+        home = next(item for item in primary["outcomes"] if item["outcomeKey"] == "home")
+        raw_home = 1 / 1.85
+        raw_draw = 1 / 3.40
+        raw_away = 1 / 4.20
+        expected_no_vig = raw_home / (raw_home + raw_draw + raw_away)
+        self.assertAlmostEqual(home["rawImpliedProbability"], raw_home, places=6)
+        self.assertAlmostEqual(home["medianNoVigProbability"], expected_no_vig, delta=1e-6)
+        self.assertEqual(home["americanOdds"], -118)
+
+    def test_line_markets_are_split_by_spread_and_total_points(self) -> None:
+        raw = odds_api_event_with_markets([
+            bookmaker("booka", [
+                spread_market(-1.5, +105, +1.5, -125),
+                total_market(2.5, -105, -115),
+            ]),
+            bookmaker("bookb", [
+                spread_market(-2.5, +150, +2.5, -170),
+                total_market(3.5, +120, -140),
+            ]),
+        ])
+
+        odds, _ = normalize_the_odds_api_odds(
+            raw,
+            mexico_south_africa_event(),
+            captured_at="2026-06-11T18:00:00+00:00",
+        )
+
+        spread_markets = [market for market in odds["markets"] if market["marketKey"] == "spreads"]
+        total_markets = [market for market in odds["markets"] if market["marketKey"] == "totals"]
+        self.assertEqual(len(spread_markets), 2)
+        self.assertEqual(len(total_markets), 2)
+        self.assertEqual({market["bookmakerCount"] for market in spread_markets}, {1})
+        self.assertEqual({market["bookmakerCount"] for market in total_markets}, {1})
+        self.assertEqual(len({market["lineSignature"] for market in spread_markets}), 2)
+        self.assertEqual(len({market["lineSignature"] for market in total_markets}), 2)
+
+    def test_movement_does_not_cross_bookmaker_basket_changes(self) -> None:
+        first = odds_api_event_with_markets([
+            bookmaker("booka", [h2h_market(-220, +320, +700)]),
+            bookmaker("bookb", [h2h_market(-210, +315, +680)]),
+        ])
+        second = odds_api_event_with_markets([
+            bookmaker("booka", [h2h_market(-230, +320, +720)]),
+            bookmaker("bookb", [h2h_market(-215, +315, +700)]),
+            bookmaker("bookc", [h2h_market(-205, +330, +650)]),
+        ])
+        event = mexico_south_africa_event()
+        event["id"] = "wc-movement-basket-test"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("wc_odds.CACHE_DIR", Path(tmp)):
+                normalize_the_odds_api_odds(first, event, captured_at="2026-06-11T18:00:00+00:00")
+                odds, _ = normalize_the_odds_api_odds(second, event, captured_at="2026-06-11T18:05:00+00:00")
+
+        self.assertFalse(any("movement" in outcome for outcome in odds["primaryMarket"]["outcomes"]))
+
+    def test_provider_quota_notice_attaches_to_world_cup_event_with_fallback(self) -> None:
+        event = {
+            **mexico_south_africa_event(),
+            "dataQuality": [],
+            "odds": {"primaryMarket": {"outcomes": []}},
+        }
+        source = {
+            "source": "the-odds-api",
+            "status": "error",
+            "code": "provider_quota_limited",
+            "message": "quota reached",
+            "fetchedAt": "2026-06-11T18:00:00+00:00",
+            "matchedEventIds": [],
+        }
+        with patch("sports_sources.enrich_events_with_the_odds_api", return_value=source):
+            returned = sports_sources._apply_world_cup_multi_market_odds(
+                [event],
+                date(2026, 6, 12),
+                date(2026, 6, 14),
+                ZoneInfo("Asia/Shanghai"),
+                client=None,
+            )
+
+        self.assertEqual(returned["code"], "provider_quota_limited")
+        self.assertTrue(any(item["code"] == "provider_quota_limited" for item in event["dataQuality"]))
+
+    def test_ai_prompt_context_prioritizes_market_consensus(self) -> None:
+        event = mexico_south_africa_event()
+        odds, _ = normalize_the_odds_api_odds(
+            fixture_odds_event("fixture-mex-rsa"),
+            event,
+            captured_at="2026-06-11T18:00:00+00:00",
+        )
+        event["odds"] = odds
+        event["analysis"] = {"headline": "市场更看好 Mexico。"}
+        context, limitations = build_prompt_context(event)
+
+        self.assertEqual(limitations, [])
+        self.assertEqual(context["odds"]["sourceSummary"]["mode"], "multi_bookmaker")
+        self.assertGreaterEqual(len(context["odds"]["markets"]), 3)
+        self.assertEqual(context["odds"]["markets"][0]["marketKey"], "h2h")
+        self.assertIn("disagreement", context["odds"])
+        first_outcome = context["odds"]["outcomes"][0]
+        self.assertIn("medianNoVigProbability", first_outcome)
+        self.assertIn("noVigProbabilityRange", first_outcome)
+
+    def test_world_cup_profile_coverage_tracks_all_qualified_teams(self) -> None:
+        coverage = load_profile_coverage()
+        ids = {item["teamId"] for item in coverage}
+        self.assertEqual(len(coverage), 48)
+        self.assertIn("PAR", ids)
+        contexts, notices = build_team_context({
+            "home": {"name": "United States", "code": "USA"},
+            "away": {"name": "Paraguay", "code": "PAR"},
+        })
+
+        self.assertEqual(len(contexts), 2)
+        paraguay = next(item for item in contexts if item["teamId"] == "PAR")
+        self.assertEqual(paraguay["profileCoverage"]["historyStatus"], "partial")
+        self.assertTrue(any(notice["code"] == "profile_gap" for notice in notices))
 
 
 if __name__ == "__main__":

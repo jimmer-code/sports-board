@@ -34,16 +34,35 @@ Flask with `PORT=4312 python3 server.py` when using that mode.
 
 ## World Cup Odds And AI Configuration
 
-World Cup odds analysis uses the existing no-key ESPN World Cup scoreboard data
-when odds are present. It converts odds into market probabilities for educational
-context only. SportsBoard does not show sportsbook links, betting CTAs, stake
+World Cup odds analysis uses optional multi-bookmaker data from The Odds API when
+`ODDS_API_KEY` is configured on the Flask backend. It falls back to the existing
+no-key ESPN World Cup scoreboard data, or to clear missing-odds states when no
+odds are available. SportsBoard converts odds into market probabilities for
+educational context only. It does not show sportsbook links, betting CTAs, stake
 suggestions, "sure win" language, or guaranteed predictions.
+
+Optional backend-only odds environment variables:
+
+- `ODDS_API_KEY`: enables The Odds API as the primary multi-bookmaker source
+- `ODDS_API_SPORT_KEY`: optional, defaults to `soccer_fifa_world_cup`
+- `ODDS_API_REGIONS`: optional, defaults to `us`
+- `ODDS_API_BOOKMAKERS`: optional comma-separated provider filter; overrides regions
+- `ODDS_API_MARKETS`: optional, defaults to `h2h,spreads,totals`
+- `ODDS_API_ODDS_FORMAT`: optional, defaults to `american`
+- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `90`
+- `ODDS_API_TIMEOUT_SECONDS`: optional, defaults to `10`
+- `ODDS_API_FIXTURE_PATH`: optional local fixture path such as `data/wc/odds_api_sample.json`
+
+When multi-bookmaker odds are available, World Cup match details show bookmaker
+count, market count, median and mean no-vig probabilities, source ranges,
+favorite agreement, disagreement labels, and separate market cards for result,
+spread/handicap, and total-goals markets.
 
 The optional AI analysis button is backend-only. Configure these environment
 variables on the Flask process, never in frontend code:
 
 - `DEEPSEEK_API_KEY`: required for live AI analysis
-- `DEEPSEEK_MODEL`: optional model id, defaults to `deepseek-v4-pro`
+- `DEEPSEEK_MODEL`: optional model id, defaults to `deepseek-chat`
 - `DEEPSEEK_BASE_URL`: optional, defaults to `https://api.deepseek.com`
 - `DEEPSEEK_AI_CACHE_TTL_SECONDS`: optional, defaults to `1800`
 - `DEEPSEEK_TIMEOUT_SECONDS`: optional, defaults to `30`
@@ -80,11 +99,15 @@ that refresh instead of starting more external ESPN/F1 fetches.
 ## Data Sources
 
 - NBA, MLB, NHL, FIFA World Cup, and tennis use ESPN's JSON scoreboard endpoints.
-- World Cup odds, when ESPN exposes them, are normalized into probabilities and
-  cached locally under `cache/`. Missing or stale odds are shown as data-quality
-  states instead of confident predictions.
-- World Cup team context starts from curated local seeds in `data/wc/` and can be
-  refreshed or expanded later without blocking schedule display.
+- World Cup odds use The Odds API when `ODDS_API_KEY` is configured; provider
+  responses are cached locally under `cache/wc_odds_api_*.json` and quota metadata
+  is surfaced in the backend source summary when available.
+- ESPN World Cup odds remain the fallback source. Missing, stale, partial, limited,
+  or conflicting odds are shown as data-quality states instead of confident
+  predictions.
+- World Cup team context starts from curated local seeds in `data/wc/`. The
+  `team_profile_coverage.json` manifest tracks all 48 qualified teams and their
+  ranking, recent-form, history, core-player, injury, and style-tag coverage gaps.
 - Tennis includes Grand Slam singles plus ATP 1000 singles matches.
   Lower-tier ATP/WTA tour events are filtered out.
 - F1 uses `f1api.dev` first. The original plan's `sportstimes/f1` and
@@ -101,13 +124,21 @@ that refresh instead of starting more external ESPN/F1 fetches.
 Useful checks:
 
 ```bash
-python3 -m py_compile server.py sports_sources.py
+python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py wc_odds.py wc_profiles.py wc_match_analysis.py wc_ai_analysis.py
 python3 -c "import flask, httpx, bs4, lxml; print('deps ok')"
+python3 -m unittest discover -s tests
 npm install
 npm run build
 curl http://127.0.0.1:4311/health
 curl "http://127.0.0.1:4311/api/schedule?days=1&sports=mlb,f1"
 curl -s http://127.0.0.1:4311/ | grep -E "assets/.+\\.js"
+```
+
+For local multi-market odds validation, start Flask with the fixture environment:
+
+```bash
+ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json PORT=4311 python3 server.py
+curl "http://127.0.0.1:4311/api/schedule?sports=wc&days=3&tz=Asia/Shanghai"
 ```
 
 The legacy route `/sports-kanban/` redirects to `/`.

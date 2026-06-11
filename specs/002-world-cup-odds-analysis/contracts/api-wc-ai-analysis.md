@@ -14,7 +14,7 @@ Required:
 
 Optional:
 
-- `DEEPSEEK_MODEL`: Model id. Default: `deepseek-v4-pro`.
+- `DEEPSEEK_MODEL`: Model id. Default: `deepseek-chat`.
 - `DEEPSEEK_BASE_URL`: Default: `https://api.deepseek.com`.
 - `DEEPSEEK_AI_CACHE_TTL_SECONDS`: Default: `1800`.
 - `DEEPSEEK_TIMEOUT_SECONDS`: Default: `30`.
@@ -56,21 +56,21 @@ No user prompt is accepted in v1. The backend reconstructs the current match con
   "matchId": "wc-760415",
   "status": "ok",
   "provider": "deepseek",
-  "model": "deepseek-v4-pro",
+  "model": "deepseek-chat",
   "generatedAt": "2026-06-11T12:10:00Z",
   "cacheStatus": "miss",
   "dataVersionHash": "b42bb6c7f8f7",
   "analysis": {
     "summary": "The market leans toward Mexico, but the draw still matters.",
-    "marketView": "The adjusted market probabilities make Mexico the favorite, while South Africa is the underdog and the draw remains a meaningful third outcome.",
-    "historyAndStrengthView": "Ranking and World Cup experience support Mexico's stronger baseline, but historical data should be treated as context rather than a promise.",
+    "marketView": "The median no-vig consensus from four books makes Mexico the favorite, but one book is materially less aggressive and totals markets are not fully aligned.",
+    "historyAndStrengthView": "Ranking and World Cup experience support Mexico's stronger baseline, but this is secondary to the current market signal.",
     "supportingFactors": [
-      "Mexico has the stronger current market signal.",
-      "The ranking and tournament-context signals point in the same direction."
+      "Most bookmakers agree Mexico is the favorite in the 90-minute market.",
+      "The median no-vig probability and ranking context point in the same direction."
     ],
     "riskFactors": [
-      "Only one odds provider is available.",
-      "A 90-minute soccer market includes the draw, so the favorite does not need to lose for the market read to be wrong."
+      "Bookmaker prices are not identical, so the consensus is useful but not perfectly clean.",
+      "A 90-minute soccer market includes the draw, and totals/spread markets describe different questions."
     ],
     "fanTakeaway": "For a casual viewer, this looks like a match where Mexico is expected to have more control, but the safest way to read it is 'favored, not a promise'.",
     "dataLimitations": [
@@ -221,8 +221,9 @@ reconstructs trusted match context.
 Backend prompt inputs:
 
 - Match teams, kickoff, stage, status, venue.
-- Current odds and margin-adjusted probabilities.
+- Current odds, bookmaker count, market count, consensus mean/median no-vig probabilities, probability ranges, and source disagreement labels.
 - Odds movement and freshness.
+- Secondary market context such as handicap/spread, total goals, draw-no-bet, or both-teams-to-score when available.
 - Team ranking, recent form, World Cup history, and head-to-head context when available.
 - Existing deterministic analysis summary and data-quality notices.
 - Explicit instructions to be plain-language, non-professional, non-betting, and honest about missing data.
@@ -242,4 +243,5 @@ Inputs not allowed:
 - The response must be short enough for the match detail panel.
 - The response must not contain betting calls to action, guarantee language, stake sizing, or phrases such as "sure win", "must win", "recommended bet", "投注", "押注", or "稳胆".
 - If data is missing, stale, or contradictory, the response must mention limitations.
+- The market/odds interpretation should discuss consensus and disagreement directly instead of restating one bookmaker's raw odds.
 - Backend should return safe errors instead of showing malformed or unsafe provider output.

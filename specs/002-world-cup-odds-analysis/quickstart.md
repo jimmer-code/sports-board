@@ -7,8 +7,12 @@ This guide is for the future implementation phase. It documents how to validate 
 - Python 3.11+
 - Node.js/npm
 - Network access for no-key schedule/odds source checks
+- Optional `ODDS_API_KEY` for live multi-bookmaker odds validation
+- Optional `ODDS_API_REGIONS`, default should stay quota-conscious
+- Optional `ODDS_API_MARKETS`, recommended `h2h,spreads,totals`
+- Optional `ODDS_API_FIXTURE_PATH` for local multi-market validation without spending provider quota
 - Optional `DEEPSEEK_API_KEY` for live AI analysis validation
-- Optional `DEEPSEEK_MODEL`, default `deepseek-v4-pro`
+- Optional `DEEPSEEK_MODEL`, default `deepseek-chat`
 - Current branch: `002-world-cup-odds-analysis`
 
 ## Source Probe
@@ -37,13 +41,44 @@ Expected outcome:
 - Odds may be present or absent depending on source availability.
 - Absence of odds should be treated as a valid degraded state, not a hard failure.
 
+Confirm the optional multi-bookmaker source with a backend-only key:
+
+```bash
+export ODDS_API_KEY='your_backend_only_odds_key'
+export ODDS_API_MARKETS='h2h,spreads,totals'
+python3 - <<'PY'
+from datetime import date
+from zoneinfo import ZoneInfo
+import httpx
+from wc_odds import fetch_the_odds_api_events
+
+with httpx.Client(timeout=10) as client:
+    events, source = fetch_the_odds_api_events(
+        date.fromisoformat("2026-06-12"),
+        date.fromisoformat("2026-06-14"),
+        ZoneInfo("Asia/Shanghai"),
+        client,
+    )
+print(source)
+print("events", len(events))
+if events:
+    print(events[0].get("home_team"), events[0].get("away_team"), len(events[0].get("bookmakers", [])))
+PY
+```
+
+Expected outcome:
+
+- `source.status` is `ok`, `empty`, or `stale`; provider errors should not expose the key.
+- `source.quota` appears when The Odds API returns quota headers.
+- If a key is unavailable, use `ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json` for local aggregation/UI validation.
+
 ## Backend Validation Scenarios
 
 Run existing baseline checks:
 
 ```bash
 python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py wc_odds.py wc_profiles.py wc_match_analysis.py wc_ai_analysis.py
-python3 -m unittest discover -s tests -p 'test_world_cup_ai_analysis.py'
+python3 -m unittest discover -s tests
 python3 - <<'PY'
 import flask, httpx, bs4, lxml
 print("imports ok")
@@ -57,6 +92,8 @@ After implementation, validate:
 - `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai` returns World Cup events.
 - World Cup events still render when odds are missing.
 - World Cup events with complete odds include `odds.primaryMarket.outcomes` for home, draw, and away.
+- With `ODDS_API_KEY` or `ODDS_API_FIXTURE_PATH`, World Cup events include `odds.markets[]`, `sourceSummary.mode = "multi_bookmaker"`, bookmaker counts, median no-vig probabilities, and disagreement metadata.
+- Without `ODDS_API_KEY`, World Cup events still render via ESPN fallback or missing-odds data-quality states.
 - Normalized responses contain no betting links or sportsbook deep links.
 - Stale odds produce `dataQuality` warnings and avoid strong confidence.
 
@@ -68,6 +105,61 @@ Observed during implementation on 2026-06-11:
 - `fetch_schedule(start="2026-06-12", days=3, sports=["wc"])` returned World Cup events with normalized `odds`, `analysis`, `dataQuality`, and no `link`/`href` inside normalized odds.
 - Flask smoke checks passed for `/health`, `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai`, and the unconfigured AI endpoint.
 - Browser desktop and 390px mobile checks showed the World Cup detail panel without horizontal overflow; frontend network traffic used only SportsBoard endpoints for AI analysis.
+
+Observed during multi-market implementation on 2026-06-12:
+
+- `python3 -m py_compile wc_profiles.py wc_ai_analysis.py schedule_response_cache.py wc_odds.py sports_sources.py wc_match_analysis.py` passed after profile coverage integration.
+- `ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json` schedule probe returned 8 World Cup events, with 2 matched multi-bookmaker events.
+- `wc-760415` returned `sourceSummary.mode = "multi_bookmaker"`, 3 bookmakers, 3 markets (`h2h`, `spreads`, `totals`), low disagreement, and median no-vig home probability around 65.6%.
+- `wc-760417` returned 2 bookmakers and 2 markets while still carrying `profile_gap` notices for incomplete Paraguay profile fields.
+- `python3 -m unittest discover -s tests` passed 10 tests, including multi-market consensus normalization, AI prompt market context, and 48-team profile coverage.
+- `npm run build` passed after the multi-market detail UI and public fallback mirror sync.
+
+Final validation observed on 2026-06-12:
+
+- `python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py wc_odds.py wc_profiles.py wc_match_analysis.py wc_ai_analysis.py` passed.
+- `python3 -m unittest discover -s tests` passed 10 tests.
+- `python3 - <<'PY' ... import flask, httpx, bs4, lxml ... PY` printed `imports ok`.
+- `npm run build` passed after the final frontend wording cleanup.
+- `DEEPSEEK_API_KEY= ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json PORT=4311 python3 server.py` served `/health` with `{"status":"ok"}`.
+- `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai&start=2026-06-12` returned 8 events, 2 multi-bookmaker matches, `wc-760415` with 3 bookmakers, 3 markets, `h2h` low disagreement, and median no-vig home probability `0.655847`.
+- `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai` returned successfully without an explicit start date.
+- `POST /api/wc/matches/wc-760415/ai-analysis` with schedule context returned HTTP 503 and `error.code = "not_configured"` when `DEEPSEEK_API_KEY` was explicitly empty.
+- Browser desktop inspection of the 2026-06-12 World Cup detail panel showed `赔率市场共识`, `Bookmakers`, `Markets`, `90 分钟赛果`, `盘口分市场`, median no-vig probabilities, source ranges, and the manual `AI 分析` button.
+- Browser mobile inspection at 390px width showed `documentElement.scrollWidth = 390`, `body.scrollWidth = 390`, `hasConsensus = true`, `hasMarkets = true`, and `hasAiButton = true`.
+- Browser network after clicking `AI 分析` contained only `GET /api/schedule?days=3` and `POST /api/wc/matches/wc-760415/ai-analysis`; no direct DeepSeek or The Odds API request appeared.
+- `rg -n "DEEPSEEK_API_KEY|ODDS_API_KEY|api\\.deepseek\\.com|api\\.the-odds-api\\.com|the-odds-api\\.com|ODDS_API" src public dist || true` returned no matches.
+- `cmp -s src/variant-d.jsx public/variant-d.jsx` and `cmp -s src/variant-d.css public/variant-d.css` passed.
+- Live DeepSeek validation with a backend-only key and `DEEPSEEK_MODEL=deepseek-chat` returned HTTP 200, `status = "ok"`, provider `deepseek`, model `deepseek-chat`, and all required AI analysis fields. The previous unset-model default was changed to `deepseek-chat` after `deepseek-v4-pro` returned provider failure during live smoke.
+
+## Multi-Market Fixture Validation
+
+Use the local fixture to validate the multi-bookmaker path without provider credentials:
+
+```bash
+export ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json
+python3 - <<'PY'
+from sports_sources import fetch_schedule
+
+data = fetch_schedule(start="2026-06-12", days=3, timezone_name="Asia/Shanghai", sports=["wc"])
+matches = [
+    event for event in data["events"]
+    if event.get("odds", {}).get("sourceSummary", {}).get("mode") == "multi_bookmaker"
+]
+print("multi", len(matches))
+match = matches[0]
+print(match["id"], match["odds"]["sourceSummary"])
+for market in match["odds"].get("markets", []):
+    print(market["marketKey"], market["bookmakerCount"], market.get("disagreement", {}).get("level"))
+PY
+```
+
+Expected outcome:
+
+- At least one fixture-backed match has `multi_bookmaker` odds.
+- `h2h` includes home/draw/away consensus with `medianNoVigProbability`.
+- `totals` or `spreads` appears separately when fixture data includes it.
+- `dataQuality` includes source-limited or disagreement notices only when the computed thresholds require them.
 
 ## AI Analysis Configuration Checks
 
@@ -111,7 +203,7 @@ For live provider validation, set backend-only environment variables:
 
 ```bash
 export DEEPSEEK_API_KEY='your_backend_only_key'
-export DEEPSEEK_MODEL='deepseek-v4-pro'
+export DEEPSEEK_MODEL='deepseek-chat'
 PORT=4311 python3 server.py
 ```
 

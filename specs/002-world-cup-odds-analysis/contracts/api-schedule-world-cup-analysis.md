@@ -4,7 +4,7 @@
 
 `GET /api/schedule`
 
-The existing schedule endpoint remains the only runtime endpoint required for v1. The response is extended additively for `wc` events. Existing clients that ignore unknown fields should continue to work.
+The existing schedule endpoint remains the schedule runtime endpoint. The response is extended additively for `wc` events. Existing clients that ignore unknown fields should continue to work.
 
 AI analysis is not generated as part of the default schedule response. It is requested on demand through [api-wc-ai-analysis.md](./api-wc-ai-analysis.md) after the user opens a World Cup match detail page.
 
@@ -17,7 +17,7 @@ Existing parameters remain unchanged:
 - `tz`: Timezone string, default `Asia/Shanghai`.
 - `sports`: Comma-separated sport keys. Include `wc` to receive World Cup events.
 
-No API key or user credential is required for v1 odds analysis.
+No API key or user credential is accepted in the request. Optional odds-provider credentials, such as `ODDS_API_KEY`, are configured only on the backend process.
 
 ## Response Additions
 
@@ -33,9 +33,10 @@ Each `events[]` item with `sport = "wc"` may include:
     "primaryMarket": {
       "snapshotId": "3123e130b7a70c61",
       "eventId": "wc-760415",
-      "providerName": "DraftKings",
-      "sourceKey": "espn-scoreboard",
+      "providerName": "Consensus (4 bookmakers)",
+      "sourceKey": "the-odds-api",
       "marketType": "three_way_result",
+      "marketKey": "h2h",
       "marketLabel": "90-minute result",
       "capturedAt": "2026-06-11T12:00:00Z",
       "freshness": {
@@ -44,15 +45,30 @@ Each `events[]` item with `sport = "wc"` may include:
         "freshForSeconds": 60,
         "staleAfterSeconds": 180
       },
+      "bookmakerCount": 4,
+      "sourceCount": 1,
       "overround": 0.062,
+      "disagreement": {
+        "level": "medium",
+        "maxProbabilityRange": 0.082,
+        "favoriteAgreement": 0.75,
+        "bookmakerCount": 4,
+        "message": "Most books agree on Mexico, but the price range is visible."
+      },
       "outcomes": [
         {
           "outcomeKey": "home",
           "label": "Mexico win",
-          "americanOdds": -235,
+          "americanOdds": -230,
+          "medianAmericanOdds": -230,
+          "bestAmericanOdds": -205,
+          "worstAmericanOdds": -250,
           "decimalOdds": 1.4255,
           "rawImpliedProbability": 0.7015,
           "marginAdjustedProbability": 0.6605,
+          "medianNoVigProbability": 0.6605,
+          "meanNoVigProbability": 0.6572,
+          "noVigProbabilityRange": 0.082,
           "movement": {
             "baseline": "source_open",
             "deltaProbabilityPoints": 4.8,
@@ -78,6 +94,45 @@ Each `events[]` item with `sport = "wc"` may include:
           "marginAdjustedProbability": 0.1107
         }
       ]
+    },
+    "markets": [
+      {
+        "marketKey": "h2h",
+        "marketType": "three_way_result",
+        "marketLabel": "90-minute result",
+        "bookmakerCount": 4,
+        "favoriteAgreement": 0.75,
+        "disagreement": {
+          "level": "medium",
+          "maxProbabilityRange": 0.082
+        },
+        "outcomes": []
+      },
+      {
+        "marketKey": "totals",
+        "marketType": "total_goals",
+        "marketLabel": "Total goals",
+        "bookmakerCount": 3,
+        "lineSummary": {
+          "pointMedian": 2.5,
+          "pointMin": 2.5,
+          "pointMax": 3.0,
+          "message": "Most books price 2.5 goals, with one book at 3.0."
+        },
+        "outcomes": []
+      }
+    ],
+    "sourceSummary": {
+      "mode": "multi_bookmaker",
+      "sourceKey": "the-odds-api",
+      "bookmakerCount": 4,
+      "marketCount": 2,
+      "fallbackSources": ["espn-scoreboard"],
+      "quota": {
+        "remaining": "490",
+        "used": "10",
+        "last": "3"
+      }
     },
     "beginnerHelp": [
       {
@@ -119,10 +174,10 @@ Each `events[]` item with `sport = "wc"` may include:
   "aiAnalysisAvailable": true,
   "dataQuality": [
     {
-      "code": "source_limited",
-      "severity": "info",
-      "message": "Odds are available from one observed provider.",
-      "source": "espn-scoreboard"
+      "code": "odds_conflict",
+      "severity": "warning",
+      "message": "Bookmakers disagree enough that this market should be read with extra caution.",
+      "source": "the-odds-api"
     }
   ]
 }
@@ -133,6 +188,9 @@ Each `events[]` item with `sport = "wc"` may include:
 - If odds are unavailable, the `odds` field may be omitted or present with `freshness.state = "unavailable"`.
 - If odds are stale, the stale state must be visible in `odds.primaryMarket.freshness` and repeated in `dataQuality`.
 - If a three-way market is incomplete, `marginAdjustedProbability` must be omitted for all outcomes in that market.
+- If multi-bookmaker markets are available, `odds.markets[]` must include bookmaker count, market type, consensus outcome statistics, and disagreement metadata.
+- If only ESPN fallback odds are available, `odds.primaryMarket` keeps the existing single-provider shape and `dataQuality` includes `source_limited`.
+- If The Odds API is configured but fails, the response should keep ESPN/fallback odds when present and add a source warning rather than failing the schedule.
 - Betting links, affiliate links, betslip links, and tracking payloads must not appear in this response.
 - Analysis text must not include betting advice or guarantee language.
 - `aiAnalysisAvailable` may be true for World Cup events with enough normalized detail data to attempt backend AI analysis; it does not imply that DeepSeek is configured.
@@ -154,6 +212,17 @@ The top-level `sources` object may be extended with a World Cup odds entry:
       "status": "ok",
       "fetchedAt": "2026-06-11T12:00:00Z",
       "message": "odds available for 2 of 2 World Cup events"
+    },
+    "wcOddsApi": {
+      "source": "the-odds-api",
+      "status": "ok",
+      "fetchedAt": "2026-06-11T12:00:00Z",
+      "message": "multi-bookmaker odds matched for 2 of 2 World Cup events",
+      "quota": {
+        "remaining": "490",
+        "used": "10",
+        "last": "3"
+      }
     }
   }
 }

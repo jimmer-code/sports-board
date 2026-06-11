@@ -2,7 +2,7 @@
 
 ## Overview
 
-The model extends existing schedule events for `sport = "wc"` with optional analysis fields. The base event remains usable without odds or historical data. All analysis fields must carry source and freshness metadata so the frontend can show missing, partial, or stale states without guessing.
+The model extends existing schedule events for `sport = "wc"` with optional analysis fields. The base event remains usable without odds or historical data. All analysis fields must carry source and freshness metadata so the frontend can show missing, partial, stale, or source-disagreement states without guessing.
 
 ## Entity: WorldCupMatch
 
@@ -54,12 +54,39 @@ Represents reusable national-team context.
 - `worldCupHistory`: `WorldCupHistory` entity.
 - `headToHead`: Optional list of notable matches against the current opponent.
 - `sources`: List of source descriptors.
+- `profileCoverage`: `TeamProfileCoverage` entity describing field-level completeness.
+- `corePlayers`: Optional list of core-player notes with source freshness.
+- `injuries`: Optional list of injury or availability notes with source freshness.
+- `styleTags`: Optional list of tactical or stylistic tags.
 
 **Validation rules**:
 
 - Ranking values must include `rankingFetchedAt`.
 - Historical values must include a source label or be marked as curated.
 - Missing profiles must not prevent odds display.
+- Missing or stale player/injury/style facts must become limitations, not generated prose.
+
+## Entity: TeamProfileCoverage
+
+Represents coverage status for a national-team profile.
+
+**Fields**:
+
+- `teamId`: Related `TeamProfile.teamId`.
+- `qualifiedStatus`: `qualified`, `expected`, `playoff`, `unknown`, or `not_applicable`.
+- `rankingStatus`: `fresh`, `stale`, `missing`, or `planned`.
+- `recentFormStatus`: `fresh`, `stale`, `missing`, or `planned`.
+- `historyStatus`: `complete`, `partial`, `missing`, or `planned`.
+- `corePlayersStatus`: `complete`, `partial`, `missing`, or `planned`.
+- `injuryStatus`: `fresh`, `stale`, `missing`, or `planned`.
+- `styleStatus`: `complete`, `partial`, `missing`, or `planned`.
+- `missingFields`: List of profile fields not safe for user-facing analysis.
+- `lastReviewedAt`: ISO timestamp for the coverage review.
+
+**Validation rules**:
+
+- Every expected or qualified World Cup participant must have a coverage entry before release.
+- A profile field with status `missing`, `planned`, or stale beyond its freshness window must not be treated as a confident team-strength signal.
 
 ## Entity: WorldCupHistory
 
@@ -99,7 +126,7 @@ Represents team context for a specific matchup.
 
 ## Entity: OddsSnapshot
 
-Represents one source observation for one event and market.
+Represents one source observation for one event, bookmaker/source, and market. In the enhanced model this is usually a bookmaker market snapshot; the legacy ESPN fallback is represented as a one-provider snapshot.
 
 **Fields**:
 
@@ -107,14 +134,18 @@ Represents one source observation for one event and market.
 - `eventId`: Related `WorldCupMatch.id`.
 - `providerKey`: Source provider key.
 - `providerName`: Displayable provider name.
-- `sourceKey`: Example: `espn-scoreboard`.
+- `bookmakerKey`: Optional normalized bookmaker key when different from provider key.
+- `bookmakerName`: Optional displayable bookmaker name.
+- `sourceKey`: Example: `the-odds-api` or `espn-scoreboard`.
 - `marketType`: `three_way_result`, `team_to_advance`, `total_goals`, `handicap`, or `unknown`.
+- `marketKey`: Provider market key, such as `h2h`, `spreads`, `totals`, `btts`, or `draw_no_bet`.
 - `marketLabel`: Beginner-readable market label.
 - `capturedAt`: Timestamp when SportsBoard captured the payload.
 - `sourceUpdatedAt`: Timestamp from source when available.
 - `startsAt`: Match kickoff timestamp.
 - `outcomes`: List of `MarketOutcome`.
 - `overround`: Decimal bookmaker margin when complete.
+- `quotaCost`: Optional provider usage cost metadata from source headers.
 - `freshness`: `FreshnessState`.
 - `rawSourceRef`: Cache key or diagnostic reference, not a betting link.
 
@@ -122,7 +153,102 @@ Represents one source observation for one event and market.
 
 - Betting links and betslip tracking fields must not be stored in normalized snapshots.
 - `three_way_result` requires home, draw, and away outcomes for margin-adjusted probabilities.
+- `handicap` and `total_goals` markets must preserve source point/line values.
 - Missing or malformed odds must produce a `DataQualityNotice`, not a failed schedule response.
+
+## Entity: MarketConsensus
+
+Represents a cross-bookmaker aggregate for one event and one comparable market.
+
+**Fields**:
+
+- `eventId`: Related `WorldCupMatch.id`.
+- `marketKey`: Provider market key.
+- `marketType`: SportsBoard market type.
+- `marketLabel`: Beginner-readable market label.
+- `sourceKey`: Source aggregate key, usually `the-odds-api`.
+- `capturedAt`: Timestamp when SportsBoard captured the aggregate.
+- `lastUpdatedAt`: Latest source update across contributing bookmaker markets.
+- `bookmakerCount`: Count of bookmakers with usable data for this market.
+- `sourceCount`: Count of upstream source families contributing to the aggregate.
+- `outcomeCount`: Count of comparable outcomes.
+- `outcomes`: List of `MarketConsensusOutcome`.
+- `bookmakerMarkets`: Optional compact list of contributing `OddsSnapshot` summaries.
+- `favoriteOutcomeKey`: Consensus favorite outcome key when available.
+- `favoriteAgreement`: Share of complete bookmaker markets that agree on the favorite.
+- `disagreement`: `MarketDisagreement` entity.
+- `lineSummary`: Optional `LineSummary` entity for spreads/totals.
+- `freshness`: `FreshnessState`.
+
+**Validation rules**:
+
+- Consensus probabilities must aggregate no-vig probabilities, not raw implied probabilities.
+- If fewer than two bookmakers contribute, the market must be marked source-limited.
+- If line values differ for spreads/totals, the line range must be shown and the market must not imply all bookmakers agree on one point value.
+
+## Entity: MarketConsensusOutcome
+
+Represents one outcome after cross-bookmaker aggregation.
+
+**Fields**:
+
+- `outcomeKey`: `home`, `draw`, `away`, `over`, `under`, `yes`, `no`, or source-specific key.
+- `label`: User-facing outcome label.
+- `teamId`: Related team id for team outcomes; absent for draw/over/under.
+- `point`: Median point/line when the market has line values.
+- `pointRange`: Optional `{min, max}` line range.
+- `bookmakerCount`: Number of contributing bookmaker prices.
+- `meanAmericanOdds`: Optional average American odds for quick scanning.
+- `medianAmericanOdds`: Optional median American odds.
+- `bestAmericanOdds`: Highest raw American odds observed for the outcome.
+- `worstAmericanOdds`: Lowest raw American odds observed for the outcome.
+- `meanRawImpliedProbability`: Mean raw implied probability.
+- `medianRawImpliedProbability`: Median raw implied probability.
+- `meanNoVigProbability`: Mean no-vig probability.
+- `medianNoVigProbability`: Median no-vig probability.
+- `minNoVigProbability`: Minimum no-vig probability.
+- `maxNoVigProbability`: Maximum no-vig probability.
+- `noVigProbabilityRange`: Difference between max and min no-vig probability.
+- `prices`: Compact list of bookmaker price observations.
+- `movement`: Optional `OddsMovement`.
+
+**Validation rules**:
+
+- `medianNoVigProbability` is the preferred headline probability when present.
+- Best/worst odds are shown as market range context only, not as calls to action.
+
+## Entity: MarketDisagreement
+
+Represents how clean or conflicted the bookmaker consensus is.
+
+**Fields**:
+
+- `level`: `low`, `medium`, `high`, or `unknown`.
+- `maxProbabilityRange`: Largest no-vig probability range among outcomes.
+- `favoriteAgreement`: Share of bookmaker markets agreeing with the consensus favorite.
+- `bookmakerCount`: Count of contributing bookmakers.
+- `message`: Beginner-readable explanation.
+
+**Validation rules**:
+
+- `high` disagreement must create a warning-level data-quality notice.
+- Disagreement must reduce or qualify confidence in deterministic and AI analysis.
+
+## Entity: LineSummary
+
+Represents spread/handicap or total-goals line coverage.
+
+**Fields**:
+
+- `pointMedian`: Median line value.
+- `pointMin`: Minimum line value.
+- `pointMax`: Maximum line value.
+- `pointRange`: Difference between max and min.
+- `message`: Beginner-readable explanation of line agreement or spread.
+
+**Validation rules**:
+
+- If `pointRange` is non-zero, display it before interpreting price differences.
 
 ## Entity: MarketOutcome
 
@@ -137,6 +263,8 @@ Represents one possible market outcome.
 - `decimalOdds`: Converted decimal odds.
 - `rawImpliedProbability`: `1 / decimalOdds`.
 - `marginAdjustedProbability`: Normalized probability when all required outcomes are present.
+- `noVigProbability`: Alias for margin-adjusted probability in multi-bookmaker markets.
+- `point`: Optional handicap or total-goals line.
 - `openOdds`: Optional source-provided opening odds.
 - `previousOdds`: Optional previous local snapshot odds.
 - `movement`: Optional `OddsMovement`.
@@ -173,7 +301,9 @@ Represents normalized odds plus derived market interpretation for a match.
 **Fields**:
 
 - `primaryMarket`: `OddsSnapshot` for the headline market.
-- `secondaryMarkets`: Optional list for future markets.
+- `secondaryMarkets`: Optional list of `MarketConsensus` or `OddsSnapshot` summaries for non-headline markets.
+- `markets`: List of `MarketConsensus` entities when multi-market data is available.
+- `sourceSummary`: Source and bookmaker coverage summary.
 - `favoriteOutcomeKey`: Outcome key with highest margin-adjusted probability.
 - `favoriteLabel`: Beginner-readable favorite label.
 - `drawRiskLabel`: Draw/uncertainty label for three-way markets.
@@ -186,6 +316,7 @@ Represents normalized odds plus derived market interpretation for a match.
 - `confidence` must be `balanced` when the top two outcomes are within 5 percentage points.
 - `confidence` must be `data_limited` when no margin-adjusted probabilities are available.
 - `confidence` must be `stale` when the primary market is stale.
+- If `markets` is present, `primaryMarket` should be derived from the best complete three-way result consensus so existing UI paths remain backward-compatible.
 
 ## Entity: AnalysisSignal
 
@@ -193,7 +324,7 @@ Represents one explanation factor.
 
 **Fields**:
 
-- `type`: `market_probability`, `market_movement`, `ranking`, `recent_form`, `world_cup_history`, `head_to_head`, `goals_trend`, `data_quality`, or `responsible_use`.
+- `type`: `market_probability`, `market_consensus`, `market_disagreement`, `market_movement`, `ranking`, `recent_form`, `world_cup_history`, `head_to_head`, `goals_trend`, `data_quality`, or `responsible_use`.
 - `label`: Short display label.
 - `summary`: Beginner-readable sentence.
 - `supports`: `home`, `away`, `draw`, `balanced`, or `caution`.
@@ -232,7 +363,7 @@ Represents source status and limitations.
 
 **Fields**:
 
-- `code`: `odds_missing`, `odds_stale`, `odds_partial`, `odds_conflict`, `history_missing`, `ranking_stale`, `market_ambiguous`, `source_error`, or `source_limited`.
+- `code`: `odds_missing`, `odds_stale`, `odds_partial`, `odds_conflict`, `market_limited`, `history_missing`, `ranking_stale`, `profile_gap`, `market_ambiguous`, `source_error`, `source_limited`, `provider_not_configured`, or `provider_quota_limited`.
 - `severity`: `info`, `warning`, or `error`.
 - `message`: User-facing explanation.
 - `source`: Source label.

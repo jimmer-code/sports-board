@@ -2,13 +2,31 @@
 
 **Date**: 2026-06-11
 
-## Decision: Use no-key ESPN World Cup scoreboard odds as the v1 primary odds source
+## Decision: Use The Odds API as the optional multi-bookmaker primary source and ESPN as the no-key fallback
+
+**Rationale**: The enhanced feature requires more than one bookmaker and more than one market when possible. The Odds API official v4 docs expose `GET /v4/sports/{sport}/odds` for upcoming/live games with bookmaker odds, support multiple `regions` or explicit `bookmakers`, accept comma-delimited market lists, return bookmaker/market timestamps, and expose quota headers. Its sports list includes `soccer_fifa_world_cup` with scores/results support. Its market list defines `h2h` as head-to-head/moneyline that includes draw for soccer, plus `spreads`, `totals`, `outrights`, and selected soccer markets such as `btts`, `draw_no_bet`, and `h2h_3_way`.
+
+Use The Odds API only when `ODDS_API_KEY` or a local validation fixture is configured on the Flask backend. Keep ESPN `soccer/fifa.world` as the default no-key fallback so local schedule display and the existing AI button do not depend on credentials. Do not expose The Odds API request URL or key to the frontend.
+
+**Alternatives considered**:
+
+- ESPN only: Rejected for the enhancement because observed payloads expose one sportsbook-style provider and mostly one main market, so it cannot satisfy source disagreement, mean/median, or multi-market goals.
+- Direct sportsbook or odds-comparison HTML scraping: Rejected because it is fragile, more likely to break from bot defenses or layout changes, and often carries betting-product affordances.
+- API-Football/Sportmonks/OddsPapi/OpticOdds: Viable paid or key-based alternatives, but The Odds API has the simplest documented v4 contract for this codebase's needs and explicit World Cup sport-key coverage.
+
+**Source notes**:
+
+- The Odds API V4 docs: `GET /v4/sports/{sport}/odds/?apiKey={apiKey}&regions={regions}&markets={markets}` with `regions`, `markets`, `oddsFormat`, `commenceTimeFrom`, `commenceTimeTo`, `bookmakers`, and quota headers.
+- The Odds API sports list includes `soccer_fifa_world_cup`.
+- The Odds API betting markets page states soccer `h2h` includes the draw and documents `spreads`, `totals`, `btts`, `draw_no_bet`, and `h2h_3_way`.
+
+## Decision: Keep no-key ESPN World Cup scoreboard odds as fallback and source cross-check
 
 **Rationale**: SportsBoard already uses ESPN scoreboard JSON for `wc` schedule events through `https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.world/scoreboard`. A planning probe on 2026-06-11 showed World Cup events returning a `competitions[].odds[]` list with a provider, moneyline open/close odds for home, away, and draw, and totals metadata. This keeps v1 aligned with the existing no-key `httpx` source-fetch pattern and avoids requiring users to configure an API key.
 
 **Alternatives considered**:
 
-- The Odds API: Rejected as v1 default because official docs require an API key for odds endpoints and use quota-managed requests. It remains the best structured fallback if a future feature accepts credentials.
+- The Odds API as mandatory source: Rejected because local users should still see schedule and degraded odds states without credentials.
 - Direct sportsbook or odds-comparison HTML scraping: Rejected for v1 because it is fragile, more likely to break from bot defenses or layout changes, and often carries stronger betting-product affordances.
 - Football-Data.co.uk upcoming fixture/odds files: Useful as a research and historical odds reference, but not appropriate as the live primary source because update cadence is fixture-batch oriented rather than near real time.
 
@@ -18,14 +36,14 @@
 - The Odds API market docs confirm `h2h` as the head-to-head/moneyline market; soccer requires draw handling.
 - The ESPN scoreboard source is treated as observed, no-key, and opportunistic rather than a formally contracted API.
 
-## Decision: Keep The Odds API as a documented fallback, not a v1 requirement
+## Decision: Cache provider responses and surface quota/fallback state
 
-**Rationale**: The Odds API has the cleanest formal contract for bookmaker markets, timestamps, regions, and historical odds, and it lists FIFA World Cup coverage. However, the user explicitly prefers scraping/no-key data. The plan therefore keeps API-key integration out of v1 while documenting a future fallback if ESPN odds availability becomes insufficient.
+**Rationale**: Multi-market odds requests can cost quota by market and region. The backend should cache The Odds API responses by sport key, regions/bookmakers, markets, odds format, and requested time window. It should attach quota headers such as `x-requests-remaining`, `x-requests-used`, and `x-requests-last` when available, then fall back to stale local provider cache or ESPN odds if live provider access fails. Empty provider data should be represented as a source state, not as a schedule failure.
 
 **Alternatives considered**:
 
-- Build both ESPN and The Odds API in v1: Rejected because it expands configuration, secrets, quota handling, and support burden.
-- Ignore structured paid APIs completely: Rejected because future reliability may require a formal data source, and planning should leave a clean upgrade path.
+- No provider cache: Rejected because it wastes quota and creates sluggish detail loads.
+- Cache only the final schedule response: Rejected because provider payload freshness and schedule freshness need separate metadata and stale states.
 
 ## Decision: Strip betting links and preserve only educational odds fields
 
@@ -80,9 +98,9 @@
 - Skip historical context entirely: Rejected because the feature promise includes historical/strength explanation for beginners.
 - Depend on paid xG/stat providers: Rejected for v1 because source licensing and metric consistency are not yet established.
 
-## Decision: Convert odds to implied probabilities and remove bookmaker margin by normalization
+## Decision: Convert odds to implied probabilities, remove bookmaker margin per bookmaker, then aggregate consensus
 
-**Rationale**: Beginner users understand percentages better than American odds. For each complete three-way market, v1 should convert source odds to decimal odds, compute raw implied probability, sum the raw probabilities, and divide each raw probability by that sum. The excess over 100 percent is the bookmaker margin/overround. When one of home, draw, or away is missing, the system may show raw implied probabilities but must not show margin-adjusted probabilities.
+**Rationale**: Beginner users understand percentages better than American odds. For each complete bookmaker market, SportsBoard should convert source odds to decimal odds, compute raw implied probability, sum the raw probabilities for comparable outcomes, and divide each raw probability by that sum. The excess over 100 percent is that bookmaker's overround. For a cross-bookmaker consensus, aggregate each comparable outcome's no-vig probabilities using mean, median, min, max, and range. When a market is incomplete or line points differ sharply, show raw lines and data-quality notices rather than forcing a false consensus.
 
 **Rules**:
 
@@ -91,13 +109,25 @@
 - Raw implied probability: `1 / decimal`.
 - Market total: sum of raw implied probabilities for all expected outcomes.
 - Bookmaker margin: `market_total - 1`.
-- Margin-adjusted probability: `raw_probability / market_total`.
+- No-vig probability: `raw_probability / market_total`.
+- Consensus mean: arithmetic mean of no-vig probabilities for the same outcome.
+- Consensus median: median no-vig probability for the same outcome; this is the preferred headline probability because it is less sensitive to one stale or unusual book.
+- Disagreement range: `max(no-vig_probability) - min(no-vig_probability)` for an outcome.
 
 **Alternatives considered**:
 
 - Display raw odds only: Rejected because it fails the beginner-readability goal.
-- Average multiple bookmakers in v1: Rejected because the chosen no-key source currently exposes one provider in observed World Cup payloads. The data model supports multiple sources later.
+- Use raw average odds only: Rejected because raw odds include bookmaker margin and can mislead beginners.
 - Build an independent predictive model: Rejected because v1 is an educational market/context display, not a forecasting engine.
+
+## Decision: Label source disagreement with probability range and favorite agreement
+
+**Rationale**: Multiple bookmakers can disagree because of stale updates, regional differences, or different risk management. SportsBoard should compute favorite agreement as the share of complete bookmaker markets whose top no-vig outcome matches the consensus favorite. It should label disagreement as low, medium, or high using the maximum outcome probability range and favorite agreement. High disagreement should create an `odds_conflict` notice and reduce confidence.
+
+**Alternatives considered**:
+
+- Hide disagreement and show only the consensus number: Rejected because the feature promise is market intelligence.
+- Treat any disagreement as an error: Rejected because normal markets always vary slightly.
 
 ## Decision: Define movement from local snapshots, with source open/close as secondary context
 
@@ -112,15 +142,25 @@
 
 **Rationale**: The target user is a football beginner. The UI should not lead with a dense odds table. V1 should use:
 
-1. Market probability summary: favorite, draw/upset risk, confidence label, and movement.
-2. Explanation cards: supporting reasons and caution reasons from rankings, recent form, history, and odds movement.
-3. Data quality strip: source, last updated, stale/missing/partial labels, and responsible-use notice.
+1. Market intelligence summary: consensus favorite, bookmaker count, median no-vig probabilities, disagreement label, draw/upset risk, confidence label, and movement.
+2. Market cards: separate 90-minute result, handicap/spread, total goals, and any soccer-specific markets with clear labels and line ranges.
+3. Explanation cards: supporting reasons and caution reasons from source disagreement, rankings, recent form, history, and odds movement.
+4. Data quality strip: source, last updated, stale/missing/partial/conflict labels, quota/fallback state, and responsible-use notice.
 
 **Alternatives considered**:
 
 - Odds table first: Rejected because it is not beginner-friendly.
 - Single prediction sentence only: Rejected because it overstates certainty and hides data-quality limitations.
 - Separate World Cup analytics route: Rejected for v1 because the existing match detail panel is the natural entry point.
+
+## Decision: Track World Cup team-profile coverage separately from user-facing facts
+
+**Rationale**: The 2026 field is broad and live roster/injury facts change quickly. The local profile store should represent every expected participant with stable identifiers and coverage status fields for FIFA rank, recent form, World Cup history, core players, injuries/availability, and style tags. Runtime team context should use only fields that are present and fresh enough; missing fields should become profile limitations instead of invented analysis.
+
+**Alternatives considered**:
+
+- Populate only teams in the current three-day schedule: Rejected because the feature needs a durable World Cup database plan.
+- Require perfect real-time roster and injury coverage before shipping: Rejected because it would block market intelligence and still need external editorial upkeep.
 
 ## Decision: Do not add betting advice, guarantee language, or betting CTA
 
@@ -133,7 +173,7 @@
 
 ## Decision: Use backend-only DeepSeek Chat Completions for on-demand AI analysis
 
-**Rationale**: DeepSeek's official API docs state that the API is compatible with OpenAI/Anthropic formats, uses `https://api.deepseek.com` as the OpenAI-format base URL, and currently lists `deepseek-v4-pro` as a valid model id. The AI analysis feature should call this provider only from Flask so the API key never reaches browser code. The frontend will call a SportsBoard endpoint, and the backend will assemble the prompt from already-normalized match details.
+**Rationale**: DeepSeek's official API docs state that the API is compatible with OpenAI/Anthropic formats, uses `https://api.deepseek.com` as the OpenAI-format base URL, and currently lists `deepseek-chat` as a valid model id. The AI analysis feature should call this provider only from Flask so the API key never reaches browser code. The frontend will call a SportsBoard endpoint, and the backend will assemble the prompt from already-normalized match details.
 
 **Alternatives considered**:
 
@@ -143,12 +183,12 @@
 
 ## Decision: Make DeepSeek model and behavior configurable with safe defaults
 
-**Rationale**: Official docs currently list `deepseek-v4-pro` and `deepseek-v4-flash`, but model availability can change. V1 should read `DEEPSEEK_MODEL` with a default of `deepseek-v4-pro`, and should read `DEEPSEEK_API_KEY` from backend environment only. Optional backend environment variables may control timeout, cache TTL, thinking mode, and reasoning effort without frontend changes.
+**Rationale**: Official docs currently list `deepseek-chat` and `deepseek-v4-flash`, but model availability can change. V1 should read `DEEPSEEK_MODEL` with a default of `deepseek-chat`, and should read `DEEPSEEK_API_KEY` from backend environment only. Optional backend environment variables may control timeout, cache TTL, thinking mode, and reasoning effort without frontend changes.
 
 **Defaults**:
 
 - `DEEPSEEK_API_KEY`: required for live AI analysis.
-- `DEEPSEEK_MODEL`: default `deepseek-v4-pro`.
+- `DEEPSEEK_MODEL`: default `deepseek-chat`.
 - `DEEPSEEK_BASE_URL`: default `https://api.deepseek.com`.
 - `DEEPSEEK_AI_CACHE_TTL_SECONDS`: default 1800.
 - `DEEPSEEK_TIMEOUT_SECONDS`: default 30.
@@ -179,7 +219,7 @@
 
 ## Decision: Keep AI analysis explanatory, not predictive or advisory
 
-**Rationale**: The AI prompt must instruct the model to explain what the data means for ordinary fans and to avoid betting recommendations. The backend should pass only normalized data plus explicit uncertainty and responsible-use instructions. It should not ask the model for betting picks, staking, expected value, or guaranteed result language.
+**Rationale**: The AI prompt must instruct the model to explain what the multi-bookmaker market data means for ordinary fans and to avoid betting recommendations. The backend should pass only normalized data plus explicit uncertainty and responsible-use instructions. It should emphasize consensus, disagreement, market type, movement, and data limitations first; team history/strength comes second. It should not ask the model for betting picks, staking, expected value, or guaranteed result language.
 
 **Alternatives considered**:
 
