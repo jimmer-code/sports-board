@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Research how football beginners can use odds analysis and historical data to judge two World Cup teams, then add a SportsBoard World Cup display that shows real-time odds and analysis."
+**Input**: User description: "Research how football beginners can use odds analysis and historical data to judge two World Cup teams, then add a SportsBoard World Cup display that shows real-time odds and analysis. Extend the same feature with an AI analysis button that uses backend-only DeepSeek API access to explain the already available match data in plain language."
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -74,7 +74,24 @@ As a user, I want the World Cup page to clearly show when odds or historical inp
 
 ---
 
-### User Story 5 - Keep The Experience Educational And Responsible (Priority: P3)
+### User Story 5 - Request AI Plain-Language Analysis (Priority: P2)
+
+As a casual viewer who has already opened a World Cup match detail page and reviewed odds, history, team strength, recent form, win probability, and odds movement, I want to click an "AI Analysis" button and receive a simple explanation of what the available data means, so that I can understand the match context without reading a technical model report.
+
+**Why this priority**: This is an additive vertical slice on top of the odds and context panel. It turns the structured data into a conversational explanation while preserving the no-betting-advice boundary.
+
+**Independent Test**: Can be tested by opening a World Cup match detail page with analysis inputs, clicking "AI Analysis", and verifying that the result summarizes the current data, calls out uncertainty, avoids betting advice, and handles loading/error/data-limited states.
+
+**Acceptance Scenarios**:
+
+1. **Given** a match has odds, team context, and analysis signals, **When** the user clicks "AI Analysis", **Then** the system returns a plain-language analysis with one-sentence summary, market/odds interpretation, history/strength interpretation, supporting factors, risks, and a fan-friendly takeaway.
+2. **Given** current match data is incomplete, **When** the user requests AI analysis, **Then** the analysis honestly states that information is incomplete and does not invent missing facts.
+3. **Given** the AI service is unavailable, the API key is not configured, or the request fails, **When** the user clicks the button, **Then** the interface shows a clear failure state and allows retry when appropriate.
+4. **Given** a request is already in progress or a fresh cached result exists, **When** the user clicks "AI Analysis" repeatedly, **Then** the system prevents duplicate backend calls and reuses the cached result when valid.
+
+---
+
+### User Story 6 - Keep The Experience Educational And Responsible (Priority: P3)
 
 As a product owner, I want the feature to educate viewers without encouraging betting behavior, so that SportsBoard remains a sports context dashboard rather than a gambling product.
 
@@ -100,6 +117,11 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - Live odds are suspended during major match events or shortly before kickoff.
 - Historical context and odds point in opposite directions.
 - The user views the page on a small screen where tables may become hard to read.
+- The AI provider API key is not configured on the backend.
+- The AI provider returns an error, times out, or rate limits the request.
+- The user repeatedly clicks "AI Analysis" while a request is already running.
+- The available match data is incomplete, stale, or contradictory.
+- The AI output includes prohibited betting or guarantee wording and must be rejected or replaced with a safe error state.
 
 ## Requirements *(mandatory)*
 
@@ -123,6 +145,18 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - **FR-016**: The system MUST include concise responsible-use language anywhere odds are displayed.
 - **FR-017**: Users MUST be able to expand a beginner explanation that defines odds, implied probability, bookmaker margin, favorite, underdog, draw, and market movement.
 - **FR-018**: Users MUST be able to scan World Cup matches and identify which matches have current odds, stale odds, missing odds, or close/balanced markets.
+- **FR-019**: Users MUST be able to request AI analysis from the World Cup match detail page after the structured odds and context data is available.
+- **FR-020**: The frontend MUST call only a SportsBoard backend endpoint for AI analysis and MUST NOT call DeepSeek directly.
+- **FR-021**: The DeepSeek API key MUST be read only from backend environment configuration and MUST NOT be sent to or stored in the frontend.
+- **FR-022**: The DeepSeek model identifier MUST be backend-configurable, with a sensible default that can be changed without frontend changes.
+- **FR-023**: The backend MUST assemble the AI prompt from trusted current match detail data and MUST NOT accept arbitrary user-provided prompt text.
+- **FR-024**: AI analysis output MUST include a one-sentence summary, market/odds interpretation, history and strength interpretation, primary supporting factors, primary risks or uncertainty factors, and a plain-language fan takeaway.
+- **FR-025**: AI analysis output MUST avoid "sure win", "must win", "guaranteed", betting recommendations, wager instructions, and similar language.
+- **FR-026**: The system MUST show loading, success, failure, API-key-not-configured, data-insufficient, cached-result, and duplicate-click prevention states for AI analysis.
+- **FR-027**: The backend MUST cache AI analysis results for the same match and source-data version to reduce repeat provider calls.
+- **FR-028**: If match data is incomplete, stale, or contradictory, the AI analysis MUST explicitly describe the limitation and avoid inventing facts.
+- **FR-029**: If the AI provider response is malformed or violates safety wording rules, the system MUST avoid displaying unsafe text and show a safe failure message.
+- **FR-030**: The AI analysis UI MUST reuse the existing World Cup match detail layout and visual language rather than introducing a separate page or unrelated design system.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -134,6 +168,9 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - **Analysis Signal**: A single evidence item used in the explanation, such as market movement, recent form, team strength, World Cup record, head-to-head, goals trend, or expected chance quality.
 - **Analysis Summary**: The beginner-readable match outlook, confidence level, supporting reasons, caution reasons, and data limitations.
 - **Data Quality Notice**: A visible warning or note for stale, missing, partial, conflicting, or ambiguous data.
+- **AI Analysis Request**: A backend-created request for one match, based on the current normalized match, odds, team context, data-quality notices, and analysis summary.
+- **AI Analysis Result**: A structured plain-language explanation returned by the backend after provider validation and safety checks.
+- **AI Analysis Cache Entry**: A cached result keyed by match id and source-data version so repeated clicks can reuse a recent analysis.
 
 ## Success Criteria *(mandatory)*
 
@@ -147,6 +184,10 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - **SC-006**: For matches with complete odds and historical inputs, users can compare the market signal and historical context without opening another page.
 - **SC-007**: No odds display includes betting calls to action, wager instructions, or guaranteed-outcome language during content review.
 - **SC-008**: The World Cup match list remains usable on mobile and desktop, with no odds or analysis text overlapping controls or match details.
+- **SC-009**: At least 85% of first-time test users can understand the AI analysis takeaway without needing football or betting terminology explained elsewhere.
+- **SC-010**: 100% of AI analysis requests are served through backend endpoints and no DeepSeek credential or provider request is visible in frontend code or browser network calls.
+- **SC-011**: Repeated clicks within the cache window do not create duplicate provider calls for the same match and source-data version.
+- **SC-012**: 100% of AI analysis outputs reviewed during validation avoid betting recommendations, wager instructions, and guaranteed-outcome wording.
 
 ## Assumptions
 
@@ -158,3 +199,6 @@ As a product owner, I want the feature to educate viewers without encouraging be
 - Data source availability, freshness, and licensing will be confirmed during planning before implementation.
 - Existing SportsBoard World Cup schedule cards and match detail patterns will remain the entry point for this feature.
 - The dashboard continues to use the project's existing default timezone behavior unless a later planning decision changes it.
+- AI analysis is generated on demand, not precomputed for every match.
+- DeepSeek access is configured on the backend via environment variables, with no frontend exposure of credentials.
+- The AI provider may be unavailable or rate-limited, so cached and graceful failure states are part of v1.

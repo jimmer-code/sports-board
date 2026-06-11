@@ -25,6 +25,7 @@ Represents one scheduled, live, or completed World Cup event already normalized 
 - `odds`: Optional `OddsAnalysis` entity.
 - `teamContext`: Optional pair of `TeamMatchContext` entities.
 - `analysis`: Optional `AnalysisSummary` entity.
+- `aiAnalysis`: Optional `AIAnalysisResult` entity, usually returned from the dedicated AI endpoint rather than embedded in every schedule response.
 - `dataQuality`: List of `DataQualityNotice` entities.
 
 **Validation rules**:
@@ -32,6 +33,7 @@ Represents one scheduled, live, or completed World Cup event already normalized 
 - `odds`, `teamContext`, and `analysis` are optional.
 - If `odds.freshness.state` is `stale` or `unavailable`, `analysis.confidence` must not be `strong`.
 - If the market is a regulation-time three-way market, the draw outcome must be modeled explicitly.
+- AI analysis must be generated from the current normalized match data, not arbitrary frontend prompt text.
 
 ## Entity: TeamProfile
 
@@ -261,3 +263,111 @@ Represents freshness of a source observation.
 - `fresh` -> `stale` when `ageSeconds > staleAfterSeconds`.
 - `fresh` or `stale` -> `unavailable` when the source no longer provides the market and no usable cache remains.
 - Any state -> `error` when parsing fails and no previous usable snapshot exists.
+
+## Entity: AIAnalysisPromptContext
+
+Represents the trusted backend-built context sent to the AI provider.
+
+**Fields**:
+
+- `matchId`: Related `WorldCupMatch.id`.
+- `dataVersionHash`: Stable hash of the normalized inputs used for this AI request.
+- `matchSummary`: Teams, kickoff, stage, venue, and status.
+- `oddsSummary`: Current market probabilities, movement, freshness, and data-quality notes.
+- `teamContextSummary`: Ranking, history, recent form, head-to-head, and limitation notes.
+- `structuredAnalysisSummary`: Existing deterministic `AnalysisSummary`, when available.
+- `responsibleUseInstructions`: Required instructions that the output is context only and not betting advice.
+- `outputSchema`: Required AI output sections.
+- `createdAt`: ISO timestamp.
+
+**Validation rules**:
+
+- Must be constructed on the backend from normalized SportsBoard data.
+- Must not include raw sportsbook links, API keys, user-provided prompt text, or hidden frontend input.
+- Must include data limitations when odds, history, ranking, or recent form are missing or stale.
+
+## Entity: AIAnalysisRequest
+
+Represents a user-triggered backend request for AI explanation.
+
+**Fields**:
+
+- `requestId`: Stable request id for logging and response correlation.
+- `matchId`: Related `WorldCupMatch.id`.
+- `dataVersionHash`: Hash of the prompt context inputs.
+- `provider`: `deepseek`.
+- `model`: Backend-selected model id.
+- `status`: `queued`, `running`, `succeeded`, `failed`, `not_configured`, `data_insufficient`, or `cached`.
+- `requestedAt`: ISO timestamp.
+- `cacheKey`: Local cache key when applicable.
+
+**Validation rules**:
+
+- Requests must fail with `not_configured` when `DEEPSEEK_API_KEY` is missing.
+- Duplicate requests for the same `matchId`, `dataVersionHash`, and `model` should reuse cache or in-flight work.
+
+## Entity: AIAnalysisResult
+
+Represents validated AI output returned to the frontend.
+
+**Fields**:
+
+- `matchId`: Related `WorldCupMatch.id`.
+- `provider`: `deepseek`.
+- `model`: Model id used for generation.
+- `generatedAt`: ISO timestamp.
+- `cacheStatus`: `miss`, `hit`, `stale`, or `disabled`.
+- `dataVersionHash`: Hash of source inputs.
+- `summary`: One-sentence plain-language summary.
+- `marketView`: Market/odds interpretation.
+- `historyAndStrengthView`: History, ranking, strength, and form interpretation.
+- `supportingFactors`: List of short plain-language factors.
+- `riskFactors`: List of short uncertainty or limitation factors.
+- `fanTakeaway`: Casual fan-friendly explanation.
+- `dataLimitations`: List of explicitly acknowledged missing, stale, or contradictory inputs.
+- `responsibleUseText`: Required non-betting advisory text.
+
+**Validation rules**:
+
+- All required output sections must be present before the result is returned.
+- Text must be concise, plain, and suitable for ordinary fans.
+- Text must not include "sure win", "must win", "guaranteed", "bet", "wager", "下注", "稳赢", "必胜", or equivalent CTA/recommendation wording.
+- If required input data is insufficient, `dataLimitations` must be populated and the result should avoid directional certainty.
+
+## Entity: AIAnalysisCacheEntry
+
+Represents a cached validated AI response.
+
+**Fields**:
+
+- `cacheKey`: Hash of `matchId`, `dataVersionHash`, `model`, and prompt schema version.
+- `matchId`: Related `WorldCupMatch.id`.
+- `dataVersionHash`: Hash of normalized input data.
+- `model`: Model id.
+- `promptSchemaVersion`: Version of backend prompt/output schema.
+- `createdAt`: ISO timestamp.
+- `expiresAt`: ISO timestamp.
+- `result`: `AIAnalysisResult`.
+
+**Validation rules**:
+
+- Cache entries must not include `DEEPSEEK_API_KEY`.
+- Cache entries must expire when the odds/profile data version changes or the TTL is exceeded.
+- Corrupt cache entries should be ignored and regenerated.
+
+## Entity: AIAnalysisError
+
+Represents user-facing failure states.
+
+**Fields**:
+
+- `code`: `not_configured`, `data_insufficient`, `provider_timeout`, `provider_error`, `rate_limited`, `invalid_provider_response`, `unsafe_output`, or `in_progress`.
+- `message`: Safe user-facing message.
+- `retryable`: Boolean.
+- `cacheStatus`: Optional cache state.
+
+**Validation rules**:
+
+- Error messages must not expose API keys, raw provider payloads, stack traces, or hidden prompt text.
+- `not_configured` is not retryable by the user until backend configuration changes.
+- `in_progress` should keep the frontend button disabled or show the existing loading state.

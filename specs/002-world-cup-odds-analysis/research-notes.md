@@ -10,6 +10,7 @@
 - **MEDIUM**: Elo-style team strength is a useful context signal for match outcome prediction, but should be one component, not the whole analysis. Source: Hvattum and Arntzen (2010) abstract on Elo ratings in association football; FIFA also states the men's ranking model since 2018 adds/subtracts points from previous totals.
 - **HIGH**: Expected goals (xG), when available from a trusted data source, is a beginner-friendly way to explain chance quality rather than relying only on final scores. Source: FIFA Training Centre definition of expected goals.
 - **HIGH**: Showing odds creates responsible-use obligations. The product should use educational language, avoid wagering prompts, and include responsible gambling resources where appropriate. Source: National Council on Problem Gambling sports betting resource page.
+- **HIGH**: DeepSeek official API docs currently list `deepseek-v4-pro` and `deepseek-v4-flash` as valid model ids, with `https://api.deepseek.com` as the OpenAI-format base URL. The SportsBoard backend should still keep the model id configurable through `DEEPSEEK_MODEL`.
 
 ## Beginner Explanation Model
 
@@ -53,3 +54,6 @@
 - FIFA men's ranking page: https://inside.fifa.com/fifa-world-ranking/men
 - FIFA Training Centre expected goals definition: https://www.fifatrainingcentre.com/en/fwc2022/efi-metrics/efi-metric--expected-goals.php
 - National Council on Problem Gambling responsible sports betting resources: https://www.ncpgambling.org/responsible-gambling/safer-sports-betting/
+- DeepSeek API first call docs: https://api-docs.deepseek.com/
+- DeepSeek models and pricing: https://api-docs.deepseek.com/quick_start/pricing
+- DeepSeek create chat completion: https://api-docs.deepseek.com/api/create-chat-completion

@@ -30,7 +30,8 @@ The World Cup detail panel should show analysis in this order:
 4. Movement label with baseline, such as `since last snapshot` or `since open`.
 5. Football context explanation: rankings, recent form, history, head-to-head if useful.
 6. Data quality strip with source and last updated time.
-7. Responsible-use notice.
+7. AI Analysis button and result panel.
+8. Responsible-use notice.
 
 ## Probability Display Rules
 
@@ -74,9 +75,43 @@ Required whenever odds are visible:
 
 If responsible gambling resources are shown for a US audience, use neutral help/resource placement and avoid any sportsbook CTA.
 
+## AI Analysis Button And Result Panel
+
+Placement:
+
+- Show the `AI Analysis` button inside the World Cup match detail panel after deterministic odds/history/context sections.
+- Do not show the button on non-World-Cup events.
+- Do not create a separate AI page.
+
+States:
+
+- `idle`: Button enabled when enough match detail data exists.
+- `loading`: Button disabled, visible loading state, no duplicate clicks.
+- `success`: Show AI result sections.
+- `cached`: Show result with a subtle cached/freshness label.
+- `not_configured`: Show a backend-configuration message; do not show retry as a user-fixable action.
+- `data_insufficient`: Explain which context is missing and that the AI should not invent facts.
+- `failed`: Show retryable failure message.
+
+Result sections:
+
+- One-sentence summary.
+- Market/odds interpretation.
+- History and strength interpretation.
+- Main supporting factors.
+- Main risks or uncertainties.
+- Plain-language fan takeaway.
+
+Wording rules:
+
+- The result should sound like a casual sports explainer, not a professional betting report.
+- The UI must not render provider output containing "sure win", "guaranteed", "must bet", "下注", "稳赢", "必胜", or equivalent advice/guarantee language.
+- The result must preserve responsible-use text near or inside the AI panel.
+
 ## Accessibility and Responsive Requirements
 
 - Analysis text must not overlap match score, team names, or controls on mobile or desktop.
 - Probability rows must remain readable without horizontal scrolling for the three primary outcomes.
 - Data-quality labels must not rely on color alone.
 - Buttons and expandable help content must have accessible labels.
+- The AI Analysis button must remain reachable by keyboard and expose loading/disabled state accessibly.

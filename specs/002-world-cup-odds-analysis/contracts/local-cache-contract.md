@@ -113,8 +113,50 @@ Purpose: Cache ranking/profile/history context separately from odds.
 - Ranking/profile cache: fresh for 24 hours during the tournament.
 - Curated historical seed: versioned manually and not refreshed automatically unless a source-refresh task updates it.
 
+## AI Analysis Cache
+
+Purpose: Avoid repeated DeepSeek calls for the same match when the underlying match data has not changed.
+
+**Suggested key shape**:
+
+`wc_ai_analysis_{matchId}_{dataVersionHash}_{model}.json`
+
+**Payload shape**:
+
+```json
+{
+  "version": "wc_ai_analysis_v1",
+  "matchId": "wc-760415",
+  "dataVersionHash": "b42bb6c7f8f7",
+  "provider": "deepseek",
+  "model": "deepseek-v4-pro",
+  "promptSchemaVersion": "wc_ai_prompt_v1",
+  "createdAt": 1781160600.0,
+  "expiresAt": "2026-06-11T12:40:00Z",
+  "ttl": 1800,
+  "result": {
+    "summary": "The market leans toward Mexico, but the draw still matters.",
+    "marketView": "The adjusted market probabilities make Mexico the favorite.",
+    "historyAndStrengthView": "Ranking and tournament context support the favorite signal.",
+    "supportingFactors": [],
+    "riskFactors": [],
+    "fanTakeaway": "Favored, not guaranteed.",
+    "dataLimitations": [],
+    "responsibleUseText": "This is context, not betting advice."
+  }
+}
+```
+
+**Retention**:
+
+- Default TTL is 30 minutes.
+- Cache expires immediately when `dataVersionHash` changes.
+- Cache expires no later than 48 hours after event final.
+- Cache must not store `DEEPSEEK_API_KEY`, raw provider error bodies, or hidden prompt internals beyond safe diagnostics.
+
 ## Normalization Requirements
 
 - Do not persist betting links, betslip links, affiliate campaign fields, or tracking payloads in normalized cache files.
 - Do not persist raw source blobs longer than necessary for diagnostics.
 - Cache entries must include `version`, `sourceKey`, `fetchedAt`, and either `ttl` or a documented retention rule.
+- AI cache entries must include `provider`, `model`, `promptSchemaVersion`, and `dataVersionHash`.

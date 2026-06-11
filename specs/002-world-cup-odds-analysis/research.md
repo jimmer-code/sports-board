@@ -131,6 +131,61 @@
 - Add sportsbook links for convenience: Rejected by product scope.
 - Add "recommended pick" labels: Rejected because they are too close to betting advice.
 
+## Decision: Use backend-only DeepSeek Chat Completions for on-demand AI analysis
+
+**Rationale**: DeepSeek's official API docs state that the API is compatible with OpenAI/Anthropic formats, uses `https://api.deepseek.com` as the OpenAI-format base URL, and currently lists `deepseek-v4-pro` as a valid model id. The AI analysis feature should call this provider only from Flask so the API key never reaches browser code. The frontend will call a SportsBoard endpoint, and the backend will assemble the prompt from already-normalized match details.
+
+**Alternatives considered**:
+
+- Frontend calls DeepSeek directly: Rejected because it exposes credentials and allows users to inspect or replay provider calls.
+- Frontend sends free-form prompt text to the backend: Rejected because it creates an abuse vector and weakens product safety controls.
+- Add a separate AI microservice: Rejected for v1 because SportsBoard is a single local dashboard and a Flask helper module is sufficient.
+
+## Decision: Make DeepSeek model and behavior configurable with safe defaults
+
+**Rationale**: Official docs currently list `deepseek-v4-pro` and `deepseek-v4-flash`, but model availability can change. V1 should read `DEEPSEEK_MODEL` with a default of `deepseek-v4-pro`, and should read `DEEPSEEK_API_KEY` from backend environment only. Optional backend environment variables may control timeout, cache TTL, thinking mode, and reasoning effort without frontend changes.
+
+**Defaults**:
+
+- `DEEPSEEK_API_KEY`: required for live AI analysis.
+- `DEEPSEEK_MODEL`: default `deepseek-v4-pro`.
+- `DEEPSEEK_BASE_URL`: default `https://api.deepseek.com`.
+- `DEEPSEEK_AI_CACHE_TTL_SECONDS`: default 1800.
+- `DEEPSEEK_TIMEOUT_SECONDS`: default 20.
+- `DEEPSEEK_THINKING`: default `disabled` for a shorter fan-facing answer unless later validation shows better quality with thinking enabled.
+
+**Alternatives considered**:
+
+- Hard-code the model id: Rejected because the user explicitly requested configurability and model ids are versioned provider details.
+- Require model selection in the frontend: Rejected because the target user is a sports fan, not a model operator.
+
+## Decision: Request structured JSON output, then validate and sanitize before display
+
+**Rationale**: The AI output needs stable sections: one-sentence summary, market/odds interpretation, history/strength interpretation, supporting factors, risks/uncertainties, and plain-language fan takeaway. DeepSeek's chat completion docs support JSON output. The backend should request a JSON object, validate required fields, reject prohibited wording, and return a safe error if validation fails.
+
+**Alternatives considered**:
+
+- Free-form text response: Rejected because it is harder to render consistently and harder to check for missing sections.
+- Let the frontend parse AI text: Rejected because validation and safety filtering should stay on the backend.
+
+## Decision: Cache AI analysis by match id and source-data version
+
+**Rationale**: AI analysis is on-demand and provider-backed. The backend should hash the normalized match inputs that feed the prompt, then cache the validated response by `matchId + dataVersionHash + model`. If the same user clicks again while the data version is unchanged, the backend can return `cacheStatus = "hit"` and avoid another provider call. If a request for the same key is already in progress, the backend should either join the in-flight result or return a duplicate/in-progress state.
+
+**Alternatives considered**:
+
+- No cache: Rejected because repeated clicks would waste provider calls and create sluggish UI.
+- Cache only by match id: Rejected because odds and data-quality context can change before kickoff.
+
+## Decision: Keep AI analysis explanatory, not predictive or advisory
+
+**Rationale**: The AI prompt must instruct the model to explain what the data means for ordinary fans and to avoid betting recommendations. The backend should pass only normalized data plus explicit uncertainty and responsible-use instructions. It should not ask the model for betting picks, staking, expected value, or guaranteed result language.
+
+**Alternatives considered**:
+
+- Ask the model for "who to bet on": Rejected by the feature scope and safety requirements.
+- Ask for a professional scouting report: Rejected because the target output should be simple and fan-friendly.
+
 ## References
 
 - ESPN no-key scoreboard source used by current SportsBoard: `https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.world/scoreboard`
@@ -144,3 +199,7 @@
 - Football-Data.co.uk data overview: https://www.football-data.co.uk/data.php
 - Football-Data.co.uk notes: https://www.football-data.co.uk/notes.txt
 - National Council on Problem Gambling safer sports betting resources: https://www.ncpgambling.org/responsible-gambling/safer-sports-betting/
+- DeepSeek API first call docs: https://api-docs.deepseek.com/
+- DeepSeek create chat completion docs: https://api-docs.deepseek.com/api/create-chat-completion
+- DeepSeek models and pricing docs: https://api-docs.deepseek.com/quick_start/pricing
+- DeepSeek list models docs: https://api-docs.deepseek.com/api/list-models

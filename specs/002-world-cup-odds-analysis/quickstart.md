@@ -7,6 +7,8 @@ This guide is for the future implementation phase. It documents how to validate 
 - Python 3.11+
 - Node.js/npm
 - Network access for no-key schedule/odds source checks
+- Optional `DEEPSEEK_API_KEY` for live AI analysis validation
+- Optional `DEEPSEEK_MODEL`, default `deepseek-v4-pro`
 - Current branch: `002-world-cup-odds-analysis`
 
 ## Source Probe
@@ -57,6 +59,45 @@ After implementation, validate:
 - Normalized responses contain no betting links or sportsbook deep links.
 - Stale odds produce `dataQuality` warnings and avoid strong confidence.
 
+## AI Analysis Configuration Checks
+
+Before setting a key, validate the unconfigured state after implementation:
+
+```bash
+unset DEEPSEEK_API_KEY
+PORT=4311 python3 server.py
+```
+
+Then request AI analysis for a known World Cup match id:
+
+```bash
+curl -i -X POST http://localhost:4311/api/wc/matches/wc-760415/ai-analysis \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+```
+
+Expected outcome:
+
+- Response status is `503`.
+- Response body uses `error.code = "not_configured"`.
+- No API key appears in logs, response, frontend code, or browser network calls.
+
+For live provider validation, set backend-only environment variables:
+
+```bash
+export DEEPSEEK_API_KEY='your_backend_only_key'
+export DEEPSEEK_MODEL='deepseek-v4-pro'
+PORT=4311 python3 server.py
+```
+
+Expected outcome:
+
+- Frontend still calls only `/api/wc/matches/:id/ai-analysis`.
+- Backend calls DeepSeek with model from `DEEPSEEK_MODEL`.
+- Result includes summary, market view, history/strength view, supporting factors, risk factors, fan takeaway, and responsible-use text.
+- Repeating the same request within the cache window returns `cacheStatus = "hit"` and does not create a duplicate provider call.
+- If the match data is insufficient, response uses `data_insufficient` and does not invent facts.
+
 ## Probability Math Checks
 
 Use a known sample such as:
@@ -92,12 +133,15 @@ Expected UI states:
 - A World Cup match with odds shows market probability, favorite/balanced label, movement when available, and responsible-use text.
 - A World Cup match without odds shows a clear unavailable state and still shows schedule/team context.
 - Stale odds show a stale badge before the analysis summary.
+- The AI Analysis button appears in World Cup match details after the deterministic odds/history/context sections.
+- The AI Analysis button shows loading, disables duplicate clicks, handles not-configured/data-insufficient/provider-failure states, and displays cached results clearly.
 - Knockout matches do not confuse `90-minute result` with `team to advance`.
-- No screen contains betting CTA, bet links, or guarantee language.
+- No screen contains betting CTA, bet links, guarantee language, or AI text such as "稳赢", "必胜", "sure win", or "recommended bet".
 
 ## Contract References
 
 - API response contract: [contracts/api-schedule-world-cup-analysis.md](./contracts/api-schedule-world-cup-analysis.md)
+- AI analysis endpoint contract: [contracts/api-wc-ai-analysis.md](./contracts/api-wc-ai-analysis.md)
 - Local cache contract: [contracts/local-cache-contract.md](./contracts/local-cache-contract.md)
 - UI contract: [contracts/ui-world-cup-analysis.md](./contracts/ui-world-cup-analysis.md)
 - Data model: [data-model.md](./data-model.md)

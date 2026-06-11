@@ -6,6 +6,8 @@
 
 The existing schedule endpoint remains the only runtime endpoint required for v1. The response is extended additively for `wc` events. Existing clients that ignore unknown fields should continue to work.
 
+AI analysis is not generated as part of the default schedule response. It is requested on demand through [api-wc-ai-analysis.md](./api-wc-ai-analysis.md) after the user opens a World Cup match detail page.
+
 ## Request Parameters
 
 Existing parameters remain unchanged:
@@ -100,6 +102,7 @@ Each `events[]` item with `sport = "wc"` may include:
     "responsibleUseText": "Odds are market signals for context, not betting advice.",
     "noGuaranteeText": "Football outcomes are uncertain; no result is guaranteed."
   },
+  "aiAnalysisAvailable": true,
   "dataQuality": [
     {
       "code": "source_limited",
@@ -118,6 +121,7 @@ Each `events[]` item with `sport = "wc"` may include:
 - If a three-way market is incomplete, `marginAdjustedProbability` must be omitted for all outcomes in that market.
 - Betting links, affiliate links, betslip links, and tracking payloads must not appear in this response.
 - Analysis text must not include betting advice or guarantee language.
+- `aiAnalysisAvailable` may be true for World Cup events with enough normalized detail data to attempt backend AI analysis; it does not imply that DeepSeek is configured.
 
 ## Source Metadata
 
@@ -147,3 +151,4 @@ The top-level `sources` object may be extended with a World Cup odds entry:
 - Failure to fetch profiles/rankings must not fail odds display.
 - If all World Cup schedule sources fail, preserve the existing `/api/schedule` error behavior.
 - If analysis cannot be generated safely, return schedule and odds with a `dataQuality` warning rather than a speculative summary.
+- AI analysis failures must not affect `/api/schedule`; they are isolated to the dedicated AI endpoint.

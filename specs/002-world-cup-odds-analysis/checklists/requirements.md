@@ -33,3 +33,4 @@
 
 - Validation passed on the initial checklist pass.
 - Research details and source links are kept in `research-notes.md` so the specification can remain implementation-agnostic.
+- Revalidated after adding the AI analysis vertical slice on 2026-06-11. The DeepSeek/backend/env-var constraints are retained because they are explicit security and product requirements from the user request.
