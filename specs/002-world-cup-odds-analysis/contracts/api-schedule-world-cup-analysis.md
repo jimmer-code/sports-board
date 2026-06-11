@@ -17,7 +17,7 @@ Existing parameters remain unchanged:
 - `tz`: Timezone string, default `Asia/Shanghai`.
 - `sports`: Comma-separated sport keys. Include `wc` to receive World Cup events.
 
-No API key or user credential is accepted in the request. Optional odds-provider credentials, such as `ODDS_API_KEY`, are configured only on the backend process.
+No API key or user credential is accepted in the request. Optional odds-provider credentials, such as `ODDS_API_KEY` or `ODDS_API_KEYS`, are configured only on the backend process.
 
 ## Response Additions
 

@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方案 A · 编辑式阅读 · 世界杯详情页 (赛前 · 中文)</title>
+<style>
+  /* ============================================================
+     方案 A · 编辑式阅读 (text-heavy / editorial)
+     赛前状态 · 全中文
+     ============================================================ */
+
+  :root {
+    --bg-canvas: #0A0C12;
+    --bg-paper: #11141D;
+    --bg-elev: #161A26;
+    --bg-input: #0E1220;
+
+    --border-hair: rgba(255, 255, 255, 0.05);
+    --border-faint: rgba(255, 255, 255, 0.08);
+    --border-default: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.20);
+
+    --text-primary: rgba(255, 255, 255, 0.94);
+    --text-secondary: rgba(255, 255, 255, 0.70);
+    --text-tertiary: rgba(255, 255, 255, 0.48);
+    --text-quaternary: rgba(255, 255, 255, 0.30);
+
+    --accent: #E11D48;
+    --accent-soft: rgba(225, 29, 72, 0.12);
+    --live: #EF4444;
+    --live-soft: rgba(239, 68, 68, 0.14);
+    --warning: #F59E0B;
+    --success: #10B981;
+    --info: #38BDF8;
+
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 28px rgba(0, 0, 0, 0.32);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --font-display: "New York", "Songti SC", "STSong", "Source Han Serif SC", -apple-system, BlinkMacSystemFont, "PingFang SC", serif;
+    --font-mono: "SF Mono", "JetBrains Mono", "Roboto Mono", ui-monospace, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans);
+    background: #1c1f28;
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    padding: 32px 24px 80px;
+  }
+
+  .opt-a-canvas {
+    display: flex;
+    gap: 36px;
+    align-items: flex-start;
+    justify-content: center;
+    max-width: 1820px;
+    margin: 0 auto;
+    flex-wrap: wrap;
+  }
+  .opt-a-label {
+    text-align: center;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+    margin: 8px 0 28px;
+  }
+  .opt-a-label strong { color: var(--accent); }
+
+  .opt-a-frame {
+    background: #1c1f28;
+    border-radius: 18px;
+    padding: 14px 14px 22px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  }
+  .opt-a-frame-tag {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 10px;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+  }
+  .opt-a-frame-tag .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .opt-a-frame-desktop { width: 1320px; }
+  .opt-a-frame-mobile { width: 420px; }
+
+  .opt-a-viewport {
+    background: var(--bg-canvas);
+    border-radius: 10px;
+    overflow: hidden;
+    width: 100%;
+    height: 1180px;
+    overflow-y: auto;
+  }
+  .opt-a-viewport-mobile { height: 1100px; }
+
+  .opt-a-topbar {
+    position: sticky; top: 0;
+    z-index: 20;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 20px;
+    height: 56px;
+    background: rgba(10, 12, 18, 0.85);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-a-topbar-left, .opt-a-topbar-right {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .opt-a-topbar-right { justify-content: flex-end; }
+  .opt-a-topbar-center {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.08em;
+  }
+  .opt-a-topbar-center .crumb { color: var(--text-secondary); font-weight: 700; }
+  .opt-a-topbar-center .sep { color: var(--text-quaternary); }
+
+  .opt-a-back {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 12px 7px 8px;
+    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: 999px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .opt-a-back .arrow {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .opt-a-theme {
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: grid; place-items: center;
+    font-size: 14px;
+  }
+
+  /* ============================================================
+     详情页主体
+     ============================================================ */
+  .opt-a-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 56px 0 96px;
+  }
+
+  .opt-a-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 18px;
+  }
+  .opt-a-kicker .upcoming-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-radius: 999px;
+    font-size: 10.5px;
+  }
+  .opt-a-kicker .upcoming-pill::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .opt-a-title {
+    font-family: var(--font-display);
+    font-size: 64px;
+    line-height: 1.02;
+    letter-spacing: -1.5px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0 0 14px;
+  }
+  .opt-a-byline {
+    display: flex; flex-wrap: wrap; gap: 18px;
+    font-size: 13px;
+    color: var(--text-tertiary);
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    padding-bottom: 32px;
+    border-bottom: 1px solid var(--border-hair);
+    margin-bottom: 32px;
+  }
+  .opt-a-byline strong { color: var(--text-secondary); font-weight: 600; }
+
+  /* --- Score strip (hero, pre-match: VS) --- */
+  .opt-a-score-strip {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 24px;
+    align-items: center;
+    padding: 32px 28px;
+    background: var(--bg-paper);
+    border: 1px solid var(--border-faint);
+    border-radius: 16px;
+    margin-bottom: 40px;
+  }
+  .opt-a-team-side {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+  }
+  .opt-a-team-side.right { flex-direction: row-reverse; text-align: right; }
+  .opt-a-team-mark {
+    width: 64px; height: 64px;
+    border-radius: 14px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border-faint);
+    display: grid; place-items: center;
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text-primary);
+    flex-shrink: 0;
+  }
+  .opt-a-team-meta { min-width: 0; }
+  .opt-a-team-name {
+    font-family: var(--font-display);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+    color: var(--text-primary);
+    line-height: 1.1;
+    margin-bottom: 4px;
+  }
+  .opt-a-team-record {
+    font-size: 12px;
+    color: var(--text-tertiary);
+    font-weight: 500;
+  }
+  .opt-a-score-center {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .opt-a-vs {
+    font-family: var(--font-display);
+    font-size: 56px;
+    font-weight: 400;
+    color: var(--text-quaternary);
+    line-height: 1;
+    letter-spacing: 2px;
+  }
+  .opt-a-countdown {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.06em;
+    font-variant-numeric: tabular-nums;
+  }
+  .opt-a-score-sub {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-weight: 700;
+  }
+
+  .opt-a-lead {
+    font-family: var(--font-display);
+    font-size: 22px;
+    line-height: 1.55;
+    color: var(--text-primary);
+    margin: 0 0 32px;
+    font-weight: 400;
+  }
+  .opt-a-lead::first-letter {
+    font-size: 64px;
+    line-height: 0.9;
+    float: left;
+    margin: 6px 12px 0 0;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .opt-a-section {
+    margin: 56px 0 0;
+  }
+  .opt-a-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-a-section-title {
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+    margin: 0;
+  }
+  .opt-a-section-meta {
+    font-size: 11px;
+    color: var(--text-quaternary);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+  }
+  .opt-a-section-body p {
+    font-size: 17px;
+    line-height: 1.75;
+    color: var(--text-secondary);
+    margin: 0 0 18px;
+  }
+  .opt-a-section-body p strong {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .opt-a-section-body p em {
+    color: var(--accent);
+    font-style: normal;
+    font-weight: 600;
+  }
+
+  .opt-a-prob-list {
+    margin-top: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .opt-a-prob-row {
+    display: grid;
+    grid-template-columns: 100px 1fr 88px 80px;
+    gap: 16px;
+    align-items: center;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-a-prob-row:last-child { border-bottom: 0; }
+  .opt-a-prob-label {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .opt-a-prob-label small {
+    display: block;
+    font-size: 11px;
+    color: var(--text-tertiary);
+    font-weight: 500;
+    margin-top: 2px;
+  }
+  .opt-a-prob-bar {
+    height: 4px;
+    background: var(--bg-input);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .opt-a-prob-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+  }
+  .opt-a-prob-odds {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-tertiary);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .opt-a-prob-val {
+    text-align: right;
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.5px;
+  }
+  .opt-a-prob-move {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    text-align: right;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .opt-a-prob-move.up { color: var(--success); }
+  .opt-a-prob-move.down { color: var(--warning); }
+
+  .opt-a-market-note {
+    font-size: 13px;
+    color: var(--text-tertiary);
+    line-height: 1.6;
+    margin-top: 20px;
+    padding: 12px 16px;
+    background: var(--bg-paper);
+    border-radius: 8px;
+    border-left: 2px solid var(--border-faint);
+  }
+
+  .opt-a-quality {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 24px;
+  }
+  .opt-a-quality-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    background: var(--bg-paper);
+    border: 1px solid var(--border-faint);
+    border-radius: 999px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    font-weight: 600;
+  }
+  .opt-a-quality-pill::before {
+    content: '';
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--success);
+  }
+  .opt-a-quality-pill.warn { color: var(--warning); border-color: rgba(245, 158, 11, 0.25); }
+  .opt-a-quality-pill.warn::before { background: var(--warning); }
+  .opt-a-quality-pill .code {
+    font-family: var(--font-mono);
+    color: var(--text-tertiary);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .opt-a-context {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+    margin-top: 24px;
+    padding: 24px 0;
+  }
+  .opt-a-context-side h3 {
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0 0 8px;
+  }
+  .opt-a-context-side p {
+    font-size: 14px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+    margin: 0 0 8px;
+  }
+  .opt-a-context-side .flag {
+    font-size: 11px;
+    color: var(--text-quaternary);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+
+  .opt-a-reasons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+    margin-top: 24px;
+  }
+  .opt-a-reason-col h3 {
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+    margin: 0 0 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-a-reason-col.support h3 { color: var(--success); }
+  .opt-a-reason-col.caution h3 { color: var(--warning); }
+  .opt-a-reason-item {
+    margin-bottom: 18px;
+  }
+  .opt-a-reason-item .head {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+  }
+  .opt-a-reason-item .body {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--text-secondary);
+  }
+
+  .opt-a-ai {
+    margin-top: 24px;
+    padding: 28px 28px 24px;
+    background: var(--bg-paper);
+    border: 1px solid var(--border-faint);
+    border-radius: 14px;
+  }
+  .opt-a-ai-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-a-ai-head .eyebrow {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .opt-a-ai-head .cache {
+    font-size: 11px;
+    color: var(--text-quaternary);
+    font-variant-numeric: tabular-nums;
+  }
+  .opt-a-ai-summary {
+    font-family: var(--font-display);
+    font-size: 19px;
+    line-height: 1.5;
+    color: var(--text-primary);
+    font-weight: 400;
+    margin: 0 0 20px;
+  }
+  .opt-a-ai-section {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-hair);
+  }
+  .opt-a-ai-section h4 {
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 8px;
+  }
+  .opt-a-ai-section p, .opt-a-ai-section li {
+    font-size: 14.5px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+  }
+  .opt-a-ai-section ul {
+    margin: 0; padding: 0; list-style: none;
+  }
+  .opt-a-ai-section li {
+    padding-left: 16px;
+    position: relative;
+    margin-bottom: 6px;
+  }
+  .opt-a-ai-section li::before {
+    content: '·';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+    font-weight: 800;
+  }
+
+  .opt-a-help {
+    margin-top: 20px;
+    padding: 16px 20px;
+    background: var(--bg-paper);
+    border-radius: 10px;
+    border: 1px dashed var(--border-default);
+  }
+  .opt-a-help summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    list-style: none;
+  }
+  .opt-a-help summary::after {
+    content: ' ↓';
+    color: var(--text-quaternary);
+    font-weight: 400;
+  }
+  .opt-a-help-body {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .opt-a-help-item .term {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+    margin-bottom: 3px;
+  }
+  .opt-a-help-item p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-tertiary);
+  }
+
+  .opt-a-responsible {
+    margin-top: 56px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border-hair);
+    font-size: 12.5px;
+    line-height: 1.7;
+    color: var(--text-quaternary);
+    font-style: italic;
+  }
+  .opt-a-responsible::before {
+    content: '*';
+    color: var(--text-quaternary);
+    margin-right: 6px;
+  }
+
+  /* 移动端 */
+  .opt-a-mobile .opt-a-page { padding: 24px 18px 64px; }
+  .opt-a-mobile .opt-a-title { font-size: 36px; letter-spacing: -0.8px; }
+  .opt-a-mobile .opt-a-byline { gap: 10px; font-size: 12px; padding-bottom: 20px; margin-bottom: 24px; }
+  .opt-a-mobile .opt-a-score-strip {
+    padding: 20px 16px; gap: 14px; grid-template-columns: 1fr auto 1fr;
+    border-radius: 12px; margin-bottom: 28px;
+  }
+  .opt-a-mobile .opt-a-team-mark { width: 48px; height: 48px; font-size: 22px; border-radius: 10px; }
+  .opt-a-mobile .opt-a-team-name { font-size: 16px; }
+  .opt-a-mobile .opt-a-team-record { font-size: 11px; }
+  .opt-a-mobile .opt-a-vs { font-size: 38px; }
+  .opt-a-mobile .opt-a-countdown { font-size: 11.5px; }
+  .opt-a-mobile .opt-a-lead { font-size: 17px; line-height: 1.6; margin-bottom: 24px; }
+  .opt-a-mobile .opt-a-lead::first-letter { font-size: 44px; margin: 4px 8px 0 0; }
+  .opt-a-mobile .opt-a-section { margin: 36px 0 0; }
+  .opt-a-mobile .opt-a-section-body p { font-size: 15.5px; line-height: 1.7; }
+  .opt-a-mobile .opt-a-prob-row {
+    grid-template-columns: 80px 1fr 70px;
+    grid-template-rows: auto auto;
+    gap: 8px 12px;
+  }
+  .opt-a-mobile .opt-a-prob-bar { grid-column: 1 / -1; }
+  .opt-a-mobile .opt-a-prob-odds { display: none; }
+  .opt-a-mobile .opt-a-prob-val { font-size: 18px; }
+  .opt-a-mobile .opt-a-context,
+  .opt-a-mobile .opt-a-reasons,
+  .opt-a-mobile .opt-a-help-body {
+    grid-template-columns: 1fr; gap: 20px;
+  }
+  .opt-a-mobile .opt-a-ai { padding: 20px 18px; }
+  .opt-a-mobile .opt-a-ai-summary { font-size: 16px; }
+  .opt-a-mobile .opt-a-ai-section p,
+  .opt-a-mobile .opt-a-ai-section li { font-size: 13.5px; }
+  .opt-a-mobile .opt-a-topbar { padding: 0 12px; }
+  .opt-a-mobile .opt-a-topbar-center { display: none; }
+
+  .opt-a-frame-mobile .opt-a-page { max-width: 100%; }
+
+</style>
+</head>
+<body>
+
+<div class="opt-a-label">
+  方案 A · <strong>编辑式阅读</strong> · 赛前状态 · 适合喜欢"先看故事, 再看数据"的球迷
+</div>
+
+<div class="opt-a-canvas">
+
+  <!-- ================== 桌面 1280 ================== -->
+  <div class="opt-a-frame opt-a-frame-desktop">
+    <div class="opt-a-frame-tag"><span class="dot"></span>桌面 1280 · 编辑式阅读 · 赛前</div>
+    <div class="opt-a-viewport">
+
+      <header class="opt-a-topbar">
+        <div class="opt-a-topbar-left">
+          <button class="opt-a-back">
+            <span class="arrow">←</span>
+            <span>返回赛程</span>
+          </button>
+        </div>
+        <div class="opt-a-topbar-center">
+          <span class="crumb">赛程</span>
+          <span class="sep">/</span>
+          <span>6 月 11 日</span>
+          <span class="sep">/</span>
+          <span>1/4 决赛</span>
+        </div>
+        <div class="opt-a-topbar-right">
+          <button class="opt-a-theme">☾</button>
+        </div>
+      </header>
+
+      <main class="opt-a-page">
+
+        <div class="opt-a-kicker">
+          1/4 决赛 · 世界杯 2026
+          <span class="upcoming-pill">赛前 · 6 月 11 日 23:00</span>
+        </div>
+
+        <h1 class="opt-a-title">阿根廷 vs 法国</h1>
+
+        <div class="opt-a-byline">
+          <span><strong>6 月 11 日</strong> · 23:00 北京时间</span>
+          <span><strong>卢赛尔体育场</strong> · 卡塔尔多哈</span>
+          <span>预计 <strong>88,012</strong> 名观众</span>
+          <span>FOX · BBC · CCTV-5</span>
+        </div>
+
+        <div class="opt-a-score-strip">
+          <div class="opt-a-team-side">
+            <div class="opt-a-team-mark">阿</div>
+            <div class="opt-a-team-meta">
+              <div class="opt-a-team-name">阿根廷</div>
+              <div class="opt-a-team-record">FIFA 1 · 近 5 场 4 胜 1 平</div>
+            </div>
+          </div>
+          <div class="opt-a-score-center">
+            <div class="opt-a-vs">VS</div>
+            <div class="opt-a-countdown">距开赛 36 小时</div>
+          </div>
+          <div class="opt-a-team-side right">
+            <div class="opt-a-team-mark">法</div>
+            <div class="opt-a-team-meta">
+              <div class="opt-a-team-name">法国</div>
+              <div class="opt-a-team-record">FIFA 2 · 近 5 场 3 胜 2 平</div>
+            </div>
+          </div>
+        </div>
+
+        <p class="opt-a-lead">
+          36 小时之后, 卢赛尔体育场将再次见证一场重量级对决。阿根廷带着三座世界杯奖杯和多场不败战绩, 卫冕冠军法国则在缺少头号射手姆巴佩的情况下前往卡塔尔。这是 2022 年决赛的续集, 也是两支队伍各自书写新篇章的时刻。
+        </p>
+
+        <!-- 市场 -->
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">市场怎么看</h2>
+            <span class="opt-a-section-meta">调整后概率 · Bet365 · 23 秒前更新</span>
+          </div>
+          <div class="opt-a-section-body">
+            <p>
+              目前博彩市场把<em>阿根廷常规时间获胜</em>的概率定在 47.2%, 与开盘几乎持平;
+              <em>平局</em>为 28.5%, 较开盘下降 0.8 个百分点;
+              <em>法国获胜</em>被压到 24.3%, 较开盘下降 2.3 个百分点。
+              这种格局反映出市场对两队实力相对均衡的判断, 只是略微倾向卫冕冠军。
+            </p>
+            <p>
+              需要留意的是, 三种结果的隐含概率加总后超过 100%, 差额是博彩公司利润, 我们已扣除这部分; 你看到的概率更接近"相对强弱"而不是"真实发生可能性"。
+            </p>
+
+            <div class="opt-a-prob-list">
+              <div class="opt-a-prob-row">
+                <div class="opt-a-prob-label">阿根廷<small>主队</small></div>
+                <div class="opt-a-prob-bar"><span style="width:72%"></span></div>
+                <div class="opt-a-prob-odds">+115</div>
+                <div>
+                  <div class="opt-a-prob-val">47.2%</div>
+                  <div class="opt-a-prob-move">± 0 pts</div>
+                </div>
+              </div>
+              <div class="opt-a-prob-row">
+                <div class="opt-a-prob-label">平局<small>常规时间</small></div>
+                <div class="opt-a-prob-bar"><span style="width:43%;background:var(--text-tertiary)"></span></div>
+                <div class="opt-a-prob-odds">+260</div>
+                <div>
+                  <div class="opt-a-prob-val">28.5%</div>
+                  <div class="opt-a-prob-move down">↓ 0.8 pts</div>
+                </div>
+              </div>
+              <div class="opt-a-prob-row">
+                <div class="opt-a-prob-label">法国<small>客队</small></div>
+                <div class="opt-a-prob-bar"><span style="width:37%;background:var(--text-tertiary)"></span></div>
+                <div class="opt-a-prob-odds">+310</div>
+                <div>
+                  <div class="opt-a-prob-val">24.3%</div>
+                  <div class="opt-a-prob-move down">↓ 2.3 pts</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="opt-a-market-note">
+              这只是市场观点, 不是预测。世界杯 1/4 决赛的偶然性, 让 90 分钟内任何事都可能发生。
+            </div>
+          </div>
+        </section>
+
+        <!-- 历史和实力 -->
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">历史和实力</h2>
+            <span class="opt-a-section-meta">FIFA 排名 · 近 5 场</span>
+          </div>
+          <div class="opt-a-section-body">
+            <div class="opt-a-context">
+              <div class="opt-a-context-side">
+                <div class="flag">主队 · 阿根廷</div>
+                <h3>世界第 1 · 三届冠军</h3>
+                <p>
+                  1978, 1986, 2022 三次捧杯。最近 6 场国际比赛保持不败, 其中 4 胜 2 平。
+                  卢赛尔是他们的福地——2022 年决赛正是在这里击败法国。
+                </p>
+              </div>
+              <div class="opt-a-context-side">
+                <div class="flag">客队 · 法国</div>
+                <h3>世界第 2 · 卫冕冠军</h3>
+                <p>
+                  1998, 2018 两届冠军。本届缺少姆巴佩(肌肉伤)是一个长期话题, 但近 3 场
+                  全部取胜, 反击效率仍是各队之首。世界杯历史上, 法国从未在 1/4 决赛被淘汰过。
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 支持因素 / 风险 -->
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">支持因素 / 风险</h2>
+            <span class="opt-a-section-meta">基于市场 + 历史 + 近期表现</span>
+          </div>
+          <div class="opt-a-section-body">
+            <div class="opt-a-reasons">
+              <div class="opt-a-reason-col support">
+                <h3>支持阿根廷</h3>
+                <div class="opt-a-reason-item">
+                  <div class="head">历史交锋占优</div>
+                  <div class="body">近 5 次直接对话阿根廷取得 4 胜, 胜率 80%。</div>
+                </div>
+                <div class="opt-a-reason-item">
+                  <div class="head">福地效应</div>
+                  <div class="body">卢赛尔体育场最近一次承办世界杯决赛, 阿根廷在这里赢过。</div>
+                </div>
+                <div class="opt-a-reason-item">
+                  <div class="head">对手缺兵</div>
+                  <div class="body">姆巴佩因伤只踢 60 分钟, 法国前场威胁下降。</div>
+                </div>
+                <div class="opt-a-reason-item">
+                  <div class="head">节奏控制</div>
+                  <div class="body">阿根廷中场跑动距离领先, 有效压制法国反击速度。</div>
+                </div>
+              </div>
+              <div class="opt-a-reason-col caution">
+                <h3>需要警惕</h3>
+                <div class="opt-a-reason-item">
+                  <div class="head">后防松散</div>
+                  <div class="body">近 5 场比赛有 3 场先丢球, 防守专注度下滑。</div>
+                </div>
+                <div class="opt-a-reason-item">
+                  <div class="head">法国淘汰赛传统</div>
+                  <div class="body">法国队史从未在 1/4 决赛输球, 心理素质极强。</div>
+                </div>
+                <div class="opt-a-reason-item">
+                  <div class="head">压力过大</div>
+                  <div class="body">作为夺冠大热, 球员背负的心理压力可能影响发挥。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 数据质量 -->
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">数据质量</h2>
+            <span class="opt-a-section-meta">影响 AI 解读可靠度</span>
+          </div>
+          <div class="opt-a-quality">
+            <span class="opt-a-quality-pill"><span class="code">赔率开盘</span>23 秒前更新</span>
+            <span class="opt-a-quality-pill"><span class="code">排名最新</span>FIFA 5 月已发布</span>
+            <span class="opt-a-quality-pill warn"><span class="code">历史有限</span>近 5 场数据完整</span>
+            <span class="opt-a-quality-pill warn"><span class="code">赛前预测</span>距开赛超过 24 小时</span>
+          </div>
+        </section>
+
+        <!-- AI 解读 -->
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">AI 通俗解读</h2>
+            <span class="opt-a-section-meta">新生成 · 11 秒前</span>
+          </div>
+          <div class="opt-a-ai">
+            <div class="opt-a-ai-head">
+              <span class="eyebrow">AI · DeepSeek</span>
+              <span class="cache">本地生成 · 11 秒前</span>
+            </div>
+            <p class="opt-a-ai-summary">
+              从市场信号、历史交锋和近期表现综合看, 阿根廷在这场比赛里稍占优势, 常规时间内有接近一半的概率取胜。但法国从来不拒绝冷门, 1/4 决赛他们的心理素质依然值得尊重。
+            </p>
+            <div class="opt-a-ai-section">
+              <h4>市场怎么看</h4>
+              <p>
+                博彩公司把阿根廷主胜概率定在 47%, 与开盘基本持平。市场对两队整体实力评估相近, 只是略微倾向卫冕冠军——这种平衡本身就意味着比赛可能胶着。
+              </p>
+            </div>
+            <div class="opt-a-ai-section">
+              <h4>历史和实力</h4>
+              <p>
+                两队最近 5 次交手阿根廷 4 胜 1 平, 这是 2022 年决赛后再次在世界杯相遇, 心理上阿根廷占优; 但法国队的"卫冕惯性"同样不可小视。
+              </p>
+            </div>
+            <div class="opt-a-ai-section">
+              <h4>主要支持因素</h4>
+              <ul>
+                <li>阿根廷中场跑动距离领先, 节奏控制好</li>
+                <li>卢赛尔体育场的福地效应延续</li>
+                <li>姆巴佩伤情限制法国前场威胁</li>
+              </ul>
+            </div>
+            <div class="opt-a-ai-section">
+              <h4>主要风险</h4>
+              <ul>
+                <li>阿根廷近期 3 场先丢球, 防守专注度下滑</li>
+                <li>法国 1/4 决赛从未输球, 心理素质极强</li>
+                <li>夺冠热门背负的心理压力可能影响发挥</li>
+              </ul>
+            </div>
+            <div class="opt-a-ai-section">
+              <h4>给普通球迷的解读</h4>
+              <p>
+                如果你只想舒服看球, 阿根廷可能踢得更主动, 90 分钟内的结果可能分胜负;
+                如果你希望看到刺激, 法国队从来不拒绝把比赛拖到加时和点球。
+                36 小时后见分晓, 准备好零食就行。
+              </p>
+            </div>
+          </div>
+
+          <details class="opt-a-help" open>
+            <summary>新手看赔率小词典</summary>
+            <div class="opt-a-help-body">
+              <div class="opt-a-help-item">
+                <div class="term">美式赔率</div>
+                <p>负数代表市场更看好这一边; 正数越大, 代表市场认为发生概率越低。</p>
+              </div>
+              <div class="opt-a-help-item">
+                <div class="term">调整后概率</div>
+                <p>把博彩公司利润扣掉后的相对概率, 方便比较三种结果。</p>
+              </div>
+              <div class="opt-a-help-item">
+                <div class="term">90 分钟赛果</div>
+                <p>足球常规时间结果(主胜/平/客胜), 不含加时和点球。</p>
+              </div>
+              <div class="opt-a-help-item">
+                <div class="term">赔率变化</div>
+                <p>和开盘赔率相比, 市场概率往哪边动了。</p>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <p class="opt-a-responsible">
+          赔率只是市场信号和看球参考, 不是下注建议。足球有不确定性, 概率不能当成结果承诺。
+        </p>
+
+      </main>
+
+    </div>
+  </div>
+
+  <!-- ================== 移动 390 ================== -->
+  <div class="opt-a-frame opt-a-frame-mobile">
+    <div class="opt-a-frame-tag"><span class="dot"></span>移动 390</div>
+    <div class="opt-a-viewport opt-a-viewport-mobile opt-a-mobile">
+
+      <header class="opt-a-topbar">
+        <div class="opt-a-topbar-left">
+          <button class="opt-a-back">
+            <span class="arrow">←</span>
+            <span>返回</span>
+          </button>
+        </div>
+        <div class="opt-a-topbar-right">
+          <button class="opt-a-theme">☾</button>
+        </div>
+      </header>
+
+      <main class="opt-a-page">
+
+        <div class="opt-a-kicker">
+          1/4 决赛 · 世界杯
+          <span class="upcoming-pill">赛前 · 6 月 11 日</span>
+        </div>
+
+        <h1 class="opt-a-title">阿根廷 vs 法国</h1>
+
+        <div class="opt-a-byline">
+          <span>6 月 11 日 · 23:00</span>
+          <span>卢赛尔体育场</span>
+          <span>FOX · CCTV-5</span>
+        </div>
+
+        <div class="opt-a-score-strip">
+          <div class="opt-a-team-side">
+            <div class="opt-a-team-mark">阿</div>
+            <div class="opt-a-team-meta">
+              <div class="opt-a-team-name">阿根廷</div>
+              <div class="opt-a-team-record">FIFA 1 · 4 胜 1 平</div>
+            </div>
+          </div>
+          <div class="opt-a-score-center">
+            <div class="opt-a-vs">VS</div>
+            <div class="opt-a-countdown">36 小时</div>
+          </div>
+          <div class="opt-a-team-side right">
+            <div class="opt-a-team-mark">法</div>
+            <div class="opt-a-team-meta">
+              <div class="opt-a-team-name">法国</div>
+              <div class="opt-a-team-record">FIFA 2 · 3 胜 2 平</div>
+            </div>
+          </div>
+        </div>
+
+        <p class="opt-a-lead">
+          36 小时之后, 卢赛尔体育场将再次见证一场重量级对决。这是 2022 年决赛的续集, 也是两支队伍各自书写新篇章的时刻。
+        </p>
+
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">市场怎么看</h2>
+            <span class="opt-a-section-meta">调整后 · 23s</span>
+          </div>
+          <div class="opt-a-section-body">
+            <p>
+              <em>阿根廷</em>主胜概率 47.2%, 与开盘持平;
+              <em>平局</em>28.5%; <em>法国</em>24.3%。
+              市场对两队实力评估相近, 略微倾向卫冕冠军。
+            </p>
+            <div class="opt-a-prob-list">
+              <div class="opt-a-prob-row">
+                <div class="opt-a-prob-label">阿根廷</div>
+                <div class="opt-a-prob-bar"><span style="width:72%"></span></div>
+                <div>
+                  <div class="opt-a-prob-val">47.2%</div>
+                  <div class="opt-a-prob-move">± 0</div>
+                </div>
+              </div>
+              <div class="opt-a-prob-row">
+                <div class="opt-a-prob-label">平局</div>
+                <div class="opt-a-prob-bar"><span style="width:43%;background:var(--text-tertiary)"></span></div>
+                <div>
+                  <div class="opt-a-prob-val">28.5%</div>
+                  <div class="opt-a-prob-move down">↓ 0.8</div>
+                </div>
+              </div>
+              <div class="opt-a-prob-row">
+                <div class="opt-a-prob-label">法国</div>
+                <div class="opt-a-prob-bar"><span style="width:37%;background:var(--text-tertiary)"></span></div>
+                <div>
+                  <div class="opt-a-prob-val">24.3%</div>
+                  <div class="opt-a-prob-move down">↓ 2.3</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">历史和实力</h2>
+          </div>
+          <div class="opt-a-context">
+            <div class="opt-a-context-side">
+              <div class="flag">阿根廷</div>
+              <h3>世界第 1 · 三届冠军</h3>
+              <p>近 6 场不败, 4 胜 2 平。卢赛尔是福地——2022 决赛正是在这里击败法国。</p>
+            </div>
+            <div class="opt-a-context-side">
+              <div class="flag">法国</div>
+              <h3>世界第 2 · 卫冕冠军</h3>
+              <p>姆巴佩因伤只踢 60 分钟。世界杯 1/4 决赛从未被淘汰。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">支持 / 风险</h2>
+          </div>
+          <div class="opt-a-reasons">
+            <div class="opt-a-reason-col support">
+              <h3>支持阿根廷</h3>
+              <div class="opt-a-reason-item">
+                <div class="head">历史交锋 4 胜</div>
+                <div class="body">近 5 次对话阿根廷取得 4 胜 1 平。</div>
+              </div>
+              <div class="opt-a-reason-item">
+                <div class="head">对手缺兵</div>
+                <div class="body">姆巴佩伤情限制法国前场威胁。</div>
+              </div>
+            </div>
+            <div class="opt-a-reason-col caution">
+              <h3>需要警惕</h3>
+              <div class="opt-a-reason-item">
+                <div class="head">法国淘汰赛传统</div>
+                <div class="body">1/4 决赛从未输球, 心理素质极强。</div>
+              </div>
+              <div class="opt-a-reason-item">
+                <div class="head">后防松散</div>
+                <div class="body">近 5 场 3 场先丢球, 防守专注度下滑。</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="opt-a-section">
+          <div class="opt-a-section-head">
+            <h2 class="opt-a-section-title">AI 通俗解读</h2>
+          </div>
+          <div class="opt-a-ai">
+            <div class="opt-a-ai-head">
+              <span class="eyebrow">AI · DeepSeek</span>
+              <span class="cache">11s 前</span>
+            </div>
+            <p class="opt-a-ai-summary">
+              综合市场信号、历史交锋和近期表现, 阿根廷在这场比赛里稍占优势, 常规时间内有接近一半的概率取胜。但法国从来不拒绝冷门。
+            </p>
+            <div class="opt-a-ai-section">
+              <h4>主要支持因素</h4>
+              <ul>
+                <li>阿根廷中场跑动距离领先</li>
+                <li>卢赛尔福地效应延续</li>
+                <li>姆巴佩伤情限制法国</li>
+              </ul>
+            </div>
+            <div class="opt-a-ai-section">
+              <h4>主要风险</h4>
+              <ul>
+                <li>阿根廷近期 3 场先丢球</li>
+                <li>法国 1/4 决赛从未输球</li>
+                <li>夺冠热门的心理压力</li>
+              </ul>
+            </div>
+            <div class="opt-a-ai-section">
+              <h4>给普通球迷的解读</h4>
+              <p>阿根廷可能踢得更主动, 90 分钟内可能分胜负; 法国从来不拒绝加时和点球。36 小时后见分晓。</p>
+            </div>
+          </div>
+        </section>
+
+        <p class="opt-a-responsible">
+          赔率只是市场信号和看球参考, 不是下注建议。足球有不确定性, 概率不能当成结果承诺。
+        </p>
+
+      </main>
+    </div>
+  </div>
+
+</div>
+
+</body>
+</html>

@@ -247,13 +247,7 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 "side": item.get("side"),
                 "teamId": item.get("teamId"),
                 "rankLabel": item.get("rankLabel"),
-                "formLabel": item.get("formLabel"),
                 "historyLabel": item.get("historyLabel"),
-                "profileCoverage": item.get("profileCoverage"),
-                "corePlayers": item.get("corePlayers") or [],
-                "injuries": item.get("injuries") or [],
-                "styleTags": item.get("styleTags") or [],
-                "limitations": item.get("limitations") or [],
             }
             for item in match.get("teamContext") or []
         ],
@@ -266,8 +260,8 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
         },
         "dataQuality": data_quality,
         "instructions": {
-            "audience": "ordinary football fans, especially beginners",
-            "tone": "plain, conversational, not professional betting jargon",
+            "audience": "ordinary football fans",
+            "tone": "editorial, concise, direct — like a sports data product, not a tutorial",
             "doNot": [
                 "do not give betting advice",
                 "do not use any prohibited phrase, even in a negative sentence: sure win, guaranteed, must win, must bet, recommended bet, stake, 投注, 押注, 稳胆, 下注, 稳赢, 必胜",
@@ -349,11 +343,16 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
                 "content": (
                     "You explain football match odds and team context in Simplified Chinese "
                     "for ordinary football fans. Return only a compact JSON object with the "
-                    "requested English field names and Chinese field values. In marketView, lead with "
-                    "bookmaker consensus, no-vig probability, disagreement, market type differences, "
-                    "and movement/data limitations before mentioning team history. Avoid action advice, "
-                    "stake sizing, sure-win language, guaranteed predictions, and prohibited betting "
-                    "phrases even when phrased as a warning. Use the supplied responsibleUseText exactly."
+                    "requested English field names and Chinese field values. "
+                    "Write like a sports editor giving a pre-match briefing: state the market "
+                    "lean, the key disagreement point, and notable risks. Do NOT repeat raw "
+                    "numbers already shown on the page — instead interpret them. In marketView, "
+                    "lead with bookmaker consensus direction, disagreement level, market type "
+                    "differences, and movement/data limitations before mentioning team history. "
+                    "Avoid action advice, stake sizing, sure-win language, guaranteed predictions, "
+                    "and prohibited betting phrases even when phrased as a warning. "
+                    "Keep sentences short and direct. Avoid filler phrases like '值得关注', "
+                    "'需要注意', '首先/其次/总体来看'. Use the supplied responsibleUseText exactly."
                 ),
             },
             {

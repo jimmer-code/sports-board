@@ -8,21 +8,55 @@ import React from 'react';
 import { SPORTS, TEAMS } from './metadata.jsx';
 
 const SPORT_FILTER_ORDER = ['nba', 'mlb', 'wc', 'tennis', 'f1'];
+const VIEW_STATE_STORAGE_KEY = 'sportsBoard.variantD.viewState.v1';
+
+function readVariantDViewState() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(VIEW_STATE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeVariantDViewState(state) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(VIEW_STATE_STORAGE_KEY, JSON.stringify({
+      dayKey: state.dayKey || null,
+      sports: Array.isArray(state.sports) ? state.sports : [],
+      statuses: Array.isArray(state.statuses) ? state.statuses : [],
+      selectedEventId: state.selectedEventId || null,
+    }));
+  } catch {
+    // Ignore storage failures; the dashboard should still work without persistence.
+  }
+}
 
 // =============================================================
 // 根组件
 // =============================================================
 const VariantD = function VariantD() {
+  const initialViewStateRef = React.useRef(null);
+  if (initialViewStateRef.current === null) {
+    initialViewStateRef.current = readVariantDViewState();
+  }
+  const initialViewState = initialViewStateRef.current;
   const [scheduleData, setScheduleData] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState(null);
   const [lastFetchAt, setLastFetchAt] = React.useState(null);
-  const [filter, setFilter] = React.useState({
-    sports: new Set(),       // 空 = 全部
-    statuses: new Set(),     // 空 = 全部
-  });
+  const [filter, setFilter] = React.useState(() => ({
+    sports: new Set(initialViewState.sports || []),       // 空 = 全部
+    statuses: new Set(initialViewState.statuses || []),   // 空 = 全部
+  }));
   const [activeDay, setActiveDay] = React.useState(0);
+  const [activeDayKey, setActiveDayKey] = React.useState(initialViewState.dayKey || null);
   const [selected, setSelected] = React.useState(null);
+  const [selectedEventId, setSelectedEventId] = React.useState(initialViewState.selectedEventId || null);
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
 
   const fetchSchedule = React.useCallback(async (options = {}) => {
@@ -72,8 +106,19 @@ const VariantD = function VariantD() {
   const allEvents = day ? (eventsByDay[day.key] || []) : [];
 
   React.useEffect(() => {
-    if (days.length > 0 && activeDay >= days.length) setActiveDay(0);
-  }, [activeDay, days.length]);
+    if (days.length === 0) return;
+    if (activeDayKey) {
+      const index = days.findIndex((item) => item.key === activeDayKey);
+      if (index >= 0 && index !== activeDay) {
+        setActiveDay(index);
+        return;
+      }
+      if (index < 0) {
+        setActiveDayKey(null);
+      }
+    }
+    if (activeDay >= days.length) setActiveDay(0);
+  }, [activeDay, activeDayKey, days]);
 
   // 按运动 / 状态统计
   const sportCounts = React.useMemo(() => {
@@ -106,6 +151,25 @@ const VariantD = function VariantD() {
   const heroEvents = sorted.filter((e) => e.heroEligible || e.tier === 'hero');
   const heroIds = new Set(heroEvents.map((e) => e.id));
   const rest = sorted.filter((e) => !heroIds.has(e.id));
+  const currentDayEvents = React.useMemo(() => Object.values(eventsByDay).flat(), [eventsByDay]);
+
+  React.useEffect(() => {
+    writeVariantDViewState({
+      dayKey: day?.key || activeDayKey || null,
+      sports: [...filter.sports],
+      statuses: [...filter.statuses],
+      selectedEventId,
+    });
+  }, [activeDayKey, day?.key, filter, selectedEventId]);
+
+  React.useEffect(() => {
+    if (!selectedEventId || currentDayEvents.length === 0) return;
+    const nextSelected = currentDayEvents.find((event) => event.id === selectedEventId);
+    if (!nextSelected) return;
+    if (!selected || selected.id !== nextSelected.id || selected !== nextSelected) {
+      setSelected(nextSelected);
+    }
+  }, [currentDayEvents, selected, selectedEventId]);
 
   const toggleSport = (key) => {
     setFilter((f) => {
@@ -122,6 +186,18 @@ const VariantD = function VariantD() {
     });
   };
   const clearAll = () => setFilter({ sports: new Set(), statuses: new Set() });
+  const selectDay = (index) => {
+    setActiveDay(index);
+    setActiveDayKey(days[index]?.key || null);
+  };
+  const selectEvent = (event) => {
+    setSelected(event);
+    setSelectedEventId(event?.id || null);
+  };
+  const closeDetail = () => {
+    setSelected(null);
+    setSelectedEventId(null);
+  };
 
   if (error && !scheduleData) {
     return <ErrorPanel error={error} onRetry={() => fetchSchedule()} lastFetchAt={lastFetchAt} />;
@@ -159,7 +235,7 @@ const VariantD = function VariantD() {
           <DateTabs
             days={days}
             active={activeDay}
-            onSelect={setActiveDay}
+            onSelect={selectDay}
             eventCounts={days.map((d) => (eventsByDay[d.key] || []).length)}
           />
 
@@ -170,7 +246,7 @@ const VariantD = function VariantD() {
               {heroEvents.length > 0 && (
                 <section className="vd-hero-stack">
                   {heroEvents.map((e) => (
-                    <HeroCard key={e.id} event={e} onClick={() => setSelected(e)} />
+                    <HeroCard key={e.id} event={e} onClick={() => selectEvent(e)} />
                   ))}
                 </section>
               )}
@@ -185,7 +261,7 @@ const VariantD = function VariantD() {
                   </div>
                   <div className="vd-grid">
                     {rest.map((e) => (
-                      <EventCard key={e.id} event={e} onClick={() => setSelected(e)} />
+                      <EventCard key={e.id} event={e} onClick={() => selectEvent(e)} />
                     ))}
                   </div>
                 </section>
@@ -197,7 +273,7 @@ const VariantD = function VariantD() {
 
       <Footer scheduleData={scheduleData} lastFetchAt={lastFetchAt} />
 
-      {selected && <DetailPanel event={selected} onClose={() => setSelected(null)} scheduleContext={scheduleContext} />}
+      {selected && <DetailPanel event={selected} onClose={closeDetail} scheduleContext={scheduleContext} />}
     </div>
   );
 };
@@ -601,11 +677,11 @@ function MatchupHeroBody({ event, color }) {
         {showLines && (
           <div className="vd-hero-mobile-lines">
             <div className="vd-hero-mobile-line-row">
-              <span>{event.away.code || '客'}</span>
+              <span>{displayTeamCode(event.away.code) || '客'}</span>
               {event.linescores.away.map((v, i) => <span key={`ma${i}`}>{v}</span>)}
             </div>
             <div className="vd-hero-mobile-line-row">
-              <span>{event.home.code || '主'}</span>
+              <span>{displayTeamCode(event.home.code) || '主'}</span>
               {event.linescores.home.map((v, i) => <span key={`mh${i}`}>{v}</span>)}
             </div>
           </div>
@@ -881,28 +957,26 @@ function EventCard({ event, onClick }) {
 function WorldCupCardSignals({ event }) {
   const odds = event.odds;
   const analysis = event.analysis;
-  const quality = event.dataQuality || [];
-  if (!odds && !analysis && quality.length === 0) return null;
-  const stale = quality.some((item) => item.code === 'odds_stale');
-  const missing = quality.some((item) => item.code === 'odds_missing');
+  if (!odds && !analysis) return null;
   const balanced = odds?.confidence === 'balanced';
   const consensus = odds?.sourceSummary?.mode === 'multi_bookmaker';
   const disagreement = odds?.primaryMarket?.disagreement?.level;
-  const badge = stale ? '赔率过期'
-    : missing ? '暂无赔率'
-      : consensus && disagreement === 'high' ? '来源分歧'
-        : consensus ? '共识赔率'
-          : balanced ? '市场接近'
-            : odds ? '市场赔率' : '数据有限';
+  const badge = consensus && disagreement === 'high' ? '来源分歧'
+    : consensus ? '共识赔率'
+      : balanced ? '市场接近'
+        : odds ? '市场赔率' : null;
   const summary = consensus
-    ? `${odds.sourceSummary?.bookmakerCount || odds.primaryMarket?.bookmakerCount || 1} 家 · ${odds.sourceSummary?.marketCount || odds.markets?.length || 1} 市场 · ${odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : '等待更多盘口'}`
-    : (odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : (analysis?.headline || '等待更多数据'));
+    ? `${odds.sourceSummary?.bookmakerCount || odds.primaryMarket?.bookmakerCount || 1} 家 · ${odds.sourceSummary?.marketCount || odds.markets?.length || 1} 盘口 · ${odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : '暂无方向'}`
+    : (odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : (analysis?.headline || null));
+  if (!badge && !summary) return null;
   return (
     <div className="vd-wc-card-signals">
-      <span className={'vd-wc-card-badge' + (stale || missing ? ' vd-wc-card-badge-warn' : '')}>{badge}</span>
-      <span className="vd-wc-card-summary">
-        {summary}
-      </span>
+      {badge && <span className="vd-wc-card-badge">{badge}</span>}
+      {summary && (
+        <span className="vd-wc-card-summary">
+          {summary}
+        </span>
+      )}
     </div>
   );
 }
@@ -944,11 +1018,11 @@ function MatchupCardMid({ event }) {
           style={{ '--vd-line-cols': event.linescores.away.length }}
         >
           <div className="vd-card-matchup-line-row">
-            <span>{event.away.code || '客'}</span>
+            <span>{displayTeamCode(event.away.code) || '客'}</span>
             {event.linescores.away.map((v, i) => <span key={`a${i}`}>{v}</span>)}
           </div>
           <div className="vd-card-matchup-line-row">
-            <span>{event.home.code || '主'}</span>
+            <span>{displayTeamCode(event.home.code) || '主'}</span>
             {event.linescores.home.map((v, i) => <span key={`h${i}`}>{v}</span>)}
           </div>
         </div>
@@ -1151,10 +1225,6 @@ function DetailPanel({ event, onClose, scheduleContext }) {
           </div>
         )}
 
-        <div className="vd-dp-actions">
-          <button className="vd-dp-btn-primary" style={{ background: color }}>添加到日历</button>
-          <button className="vd-dp-btn">提醒我</button>
-        </div>
       </div>
     </div>
   );
@@ -1163,44 +1233,38 @@ function DetailPanel({ event, onClose, scheduleContext }) {
 function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
   const odds = event.odds;
   const analysis = event.analysis || {};
-  const quality = event.dataQuality || [];
   const confidence = odds?.confidence || analysis.confidence || 'data_limited';
   return (
     <section className="vd-wc-panel" aria-label="世界杯赔率分析">
       <div className="vd-wc-panel-head">
         <div>
-          <div className="vd-eyebrow">多市场赔率情报 · 球队背景</div>
+          <div className="vd-eyebrow">赔率情报 · FIFA / 世界杯履历</div>
           <div className="vd-wc-headline">
-            {localizeWorldCupText(analysis.headline || '目前数据还不完整，只能先看赛程和球队背景。')}
+            {localizeWorldCupText(analysis.headline || '数据尚不完整，先看赛程和 FIFA / 世界杯履历。')}
           </div>
         </div>
-        <span className={'vd-wc-confidence vd-wc-confidence-' + confidence}>
-          {formatWorldCupConfidence(confidence)}
-        </span>
+        {confidence !== 'data_limited' && confidence !== 'stale' && (
+          <span className={'vd-wc-confidence vd-wc-confidence-' + confidence}>
+            {formatWorldCupConfidence(confidence)}
+          </span>
+        )}
       </div>
-
-      <WorldCupDataQuality notices={quality} />
 
       {odds ? (
         <WorldCupProbabilityRows event={event} odds={odds} />
       ) : (
         <div className="vd-wc-empty">
-          <div className="vd-wc-empty-title">暂无当前赔率</div>
-          <div className="vd-wc-empty-text">可以先看球队背景；临近开赛时再刷新，数据可能会补齐。</div>
+          <div className="vd-wc-empty-title">暂无赔率</div>
+          <div className="vd-wc-empty-text">先看 FIFA / 世界杯履历，临近开赛再刷新。</div>
         </div>
       )}
 
       <WorldCupContextCards contexts={event.teamContext || []} />
-      <WorldCupReasons analysis={analysis} />
       {odds?.beginnerHelp && <WorldCupBeginnerHelp items={odds.beginnerHelp} />}
       <WorldCupAIAnalysis event={event} color={color} scheduleContext={scheduleContext} />
 
       {(analysis.responsibleUseText || analysis.noGuaranteeText || odds) && (
-        <div className="vd-wc-responsible">
-          {analysis.responsibleUseText || '赔率只是市场信号和看球参考，不是操作建议。'}
-          {' '}
-          {analysis.noGuaranteeText || '足球有不确定性，概率不能当成结果承诺。'}
-        </div>
+        <div className="vd-wc-responsible">赔率仅供参考，不构成操作建议。</div>
       )}
     </section>
   );
@@ -1209,22 +1273,22 @@ function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
 function WorldCupProbabilityRows({ event, odds }) {
   const primary = odds.primaryMarket || {};
   const sourceSummary = odds.sourceSummary || {};
-  const secondaryMarkets = (odds.markets || [])
-    .filter((market) => market && market.marketKey !== primary.marketKey)
-    .slice(0, 4);
+  const secondaryGroups = groupSecondaryWorldCupMarkets(
+    (odds.markets || []).filter((market) => market && market.marketKey !== primary.marketKey),
+  );
   const sourceStats = [
     {
-      label: 'Bookmakers',
+      label: '数据源',
       value: sourceSummary.bookmakerCount || primary.bookmakerCount || '-',
       hint: sourceSummary.mode === 'multi_bookmaker' ? '多来源共识' : '单来源',
     },
     {
-      label: 'Markets',
+      label: '盘口数',
       value: sourceSummary.marketCount || (odds.markets || []).length || (primary.marketKey ? 1 : '-'),
-      hint: (sourceSummary.markets || []).slice(0, 3).map(formatWorldCupMarketKey).join(' / ') || '主市场',
+      hint: uniqueMarketKeys(sourceSummary.markets || []).slice(0, 3).map(formatWorldCupMarketKey).join(' / ') || '主市场',
     },
     {
-      label: 'Updated',
+      label: '更新',
       value: formatShortTime(sourceSummary.lastUpdatedAt || primary.sourceUpdatedAt || primary.capturedAt),
       hint: primary.freshness?.state ? formatWorldCupFreshness(primary.freshness) : '本地快照',
     },
@@ -1233,7 +1297,7 @@ function WorldCupProbabilityRows({ event, odds }) {
     <div className="vd-wc-intel">
       <div className="vd-wc-intel-top">
         <div>
-          <div className="vd-wc-intel-title">赔率市场共识</div>
+          <div className="vd-wc-intel-title">市场共识</div>
           <div className="vd-wc-intel-summary">
             {buildWorldCupConsensusSummary(event, odds)}
           </div>
@@ -1255,38 +1319,108 @@ function WorldCupProbabilityRows({ event, odds }) {
 
       <WorldCupMarketCard event={event} market={primary} primary />
 
-      {secondaryMarkets.length > 0 && (
+      {secondaryGroups.length > 0 && (
         <div className="vd-wc-secondary">
           <div className="vd-wc-section-title">盘口分市场</div>
           <div className="vd-wc-secondary-grid">
-            {secondaryMarkets.map((market) => (
-              <WorldCupMarketCard key={market.marketId || market.marketGroupKey || market.marketKey} event={event} market={market} />
+            {secondaryGroups.map((group) => (
+              group.grouped
+                ? <WorldCupMarketGroup key={group.groupKey} event={event} group={group} />
+                : <WorldCupMarketCard key={group.market.marketId || group.market.marketGroupKey || group.market.marketKey} event={event} market={group.market} />
             ))}
           </div>
         </div>
       )}
 
-      {sourceSummary.fallbackSources && sourceSummary.fallbackSources.length > 0 && (
+        {sourceSummary.fallbackSources && sourceSummary.fallbackSources.length > 0 && (
         <div className="vd-wc-market-note">
-          若多来源盘口缺失，页面会保留 {sourceSummary.fallbackSources.join(', ')} 的备用主市场。
+          备用来源：{sourceSummary.fallbackSources.join(', ')}
         </div>
       )}
     </div>
   );
 }
 
+function uniqueMarketKeys(markets) {
+  return [...new Set((markets || []).filter(Boolean))];
+}
+
+function groupSecondaryWorldCupMarkets(markets) {
+  const grouped = new Map();
+  const order = [];
+  markets.forEach((market) => {
+    const canGroup = ['spreads', 'alternate_spreads', 'totals', 'alternate_totals'].includes(market.marketKey);
+    const key = canGroup ? market.marketKey : (market.marketId || market.marketGroupKey || market.marketKey);
+    if (!grouped.has(key)) {
+      grouped.set(key, []);
+      order.push(key);
+    }
+    grouped.get(key).push(market);
+  });
+  return order.map((key) => {
+    const items = grouped.get(key) || [];
+    if (items.length > 1) {
+      return {
+        grouped: true,
+        groupKey: key,
+        marketKey: items[0].marketKey,
+        marketType: items[0].marketType,
+        marketLabel: items[0].marketLabel,
+        markets: items.sort(compareWorldCupLineMarkets),
+        marketCount: items.length,
+        maxBookmakerCount: Math.max(...items.map((item) => Number(item.bookmakerCount || 0))),
+      };
+    }
+    return { grouped: false, market: items[0] };
+  });
+}
+
+function compareWorldCupLineMarkets(a, b) {
+  return lineSortValue(a) - lineSortValue(b);
+}
+
+function lineSortValue(market) {
+  const points = (market.outcomes || [])
+    .map((outcome) => Number(outcome.point))
+    .filter((point) => Number.isFinite(point));
+  if (!points.length) return 999;
+  const primary = points.find((point) => point >= 0) ?? points[0];
+  return Math.abs(primary);
+}
+
+function WorldCupMarketGroup({ event, group }) {
+  const markets = group.markets || [];
+  return (
+    <div className="vd-wc-market-card vd-wc-market-group">
+      <div className="vd-wc-market-card-head">
+        <div>
+          <div className="vd-wc-market-title">
+            {formatWorldCupMarketType(group.marketType, group.marketLabel)}
+          </div>
+          <div className="vd-wc-market-sub">
+            {group.marketCount} 条盘口线 · 最多 {group.maxBookmakerCount || '-'} 家来源
+          </div>
+        </div>
+        {group.marketKey && <span className="vd-wc-market-key">{formatWorldCupMarketKey(group.marketKey)}</span>}
+      </div>
+      <div className="vd-wc-line-stack">
+        {markets.map((market) => (
+          <div key={market.marketId || market.marketGroupKey || market.lineSignature} className="vd-wc-line-block">
+            <div className="vd-wc-line-block-head">
+              <span>{formatWorldCupLineTitle(market)}</span>
+              <small>{market.bookmakerCount ? `${market.bookmakerCount} 家报价` : '来源有限'}</small>
+            </div>
+            <WorldCupOutcomeRows event={event} market={market} compact />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function WorldCupMarketCard({ event, market, primary = false }) {
   if (!market) return null;
-  const outcomes = [...(market.outcomes || [])].sort((a, b) => {
-    const order = { home: 0, draw: 1, away: 2, advance_home: 0, advance_away: 1, over: 0, under: 1, yes: 0, no: 1 };
-    return (order[a.outcomeKey] ?? 9) - (order[b.outcomeKey] ?? 9);
-  });
-  const movement = outcomes.find((item) => item.movement)?.movement;
-  const showAdjusted = outcomes.some((item) => (
-    item.medianNoVigProbability != null
-    || item.noVigProbability != null
-    || item.marginAdjustedProbability != null
-  ));
+  const movement = (market.outcomes || []).find((item) => item.movement)?.movement;
   return (
     <div className={'vd-wc-market-card' + (primary ? ' vd-wc-market-card-primary' : '')}>
       <div className="vd-wc-market-card-head">
@@ -1295,8 +1429,8 @@ function WorldCupMarketCard({ event, market, primary = false }) {
             {formatWorldCupMarketType(market.marketType, market.marketLabel)}
           </div>
           <div className="vd-wc-market-sub">
-            {market.bookmakerCount ? `${market.bookmakerCount} 家 bookmaker` : market.providerName}
-            {market.favoriteAgreement != null ? ` · 偏好一致度 ${formatPercent(market.favoriteAgreement, 0)}` : ''}
+            {market.bookmakerCount ? `${market.bookmakerCount} 家来源` : market.providerName}
+            {market.favoriteAgreement != null ? ` · 方向一致度 ${formatPercent(market.favoriteAgreement, 0)}` : ''}
           </div>
         </div>
         {market.marketKey && <span className="vd-wc-market-key">{formatWorldCupMarketKey(market.marketKey)}</span>}
@@ -1304,53 +1438,65 @@ function WorldCupMarketCard({ event, market, primary = false }) {
       {market.lineSummary && (
         <div className="vd-wc-line-note">{localizeWorldCupText(formatLineSummary(market.lineSummary))}</div>
       )}
-      <div className="vd-wc-prob-grid">
-        {outcomes.map((outcome) => {
-          const probability = outcome.medianNoVigProbability
-            ?? outcome.noVigProbability
-            ?? outcome.marginAdjustedProbability
-            ?? outcome.rawImpliedProbability;
-          return (
-            <div key={outcome.outcomeKey} className="vd-wc-prob-row">
-              <div className="vd-wc-prob-main">
-                <span className="vd-wc-prob-label">{displayWorldCupOutcome(event, outcome)}</span>
-                <span className="vd-wc-odds">{formatConsensusOdds(outcome)}</span>
-              </div>
-              <div className="vd-wc-prob-bar" aria-hidden="true">
-                <span style={{ width: `${Math.max(4, Math.min(100, (probability || 0) * 100))}%` }} />
-              </div>
-              <div className="vd-wc-prob-val">
-                {formatPercent(probability)}
-                <span>{showAdjusted ? '中位去水概率' : '原始隐含概率'}</span>
-              </div>
+      <WorldCupOutcomeRows event={event} market={market} />
+      {market.overround != null && (
+        <div className="vd-wc-market-note">
+          庄家利润约 {formatPercent(market.overround, 1)}，已去水展示。
+        </div>
+      )}
+      {movement && (
+        <div className="vd-wc-market-note">
+          变动基准：{movement.baseline === 'previous_snapshot' ? '上次快照' : '开盘'}。
+        </div>
+      )}
+      {primary && market.disagreement?.message && (
+        <div className="vd-wc-market-note">{localizeWorldCupText(market.disagreement.message)}</div>
+      )}
+    </div>
+  );
+}
+
+function WorldCupOutcomeRows({ event, market, compact = false }) {
+  const outcomes = [...(market.outcomes || [])].sort((a, b) => {
+    const order = { home: 0, draw: 1, away: 2, advance_home: 0, advance_away: 1, over: 0, under: 1, yes: 0, no: 1 };
+    return (order[a.outcomeKey] ?? 9) - (order[b.outcomeKey] ?? 9);
+  });
+  return (
+    <div className={'vd-wc-prob-grid' + (compact ? ' vd-wc-prob-grid-compact' : '')}>
+      {outcomes.map((outcome) => {
+        const probability = outcome.medianNoVigProbability
+          ?? outcome.noVigProbability
+          ?? outcome.marginAdjustedProbability
+          ?? outcome.rawImpliedProbability;
+        return (
+          <div key={outcome.outcomeKey} className="vd-wc-prob-row">
+            <div className="vd-wc-prob-main">
+              <span className="vd-wc-prob-label">{displayWorldCupOutcome(event, outcome)}</span>
+              <span className="vd-wc-odds">{formatConsensusOdds(outcome)}</span>
+            </div>
+            <div className="vd-wc-prob-bar" aria-hidden="true">
+              <span style={{ width: `${Math.max(4, Math.min(100, (probability || 0) * 100))}%` }} />
+            </div>
+            <div className="vd-wc-prob-val">
+              {formatPercent(probability)}
+              <span>市场概率</span>
+            </div>
+            {!compact && (
               <div className="vd-wc-prob-meta">
                 {outcome.meanNoVigProbability != null && <span>均值 {formatPercent(outcome.meanNoVigProbability)}</span>}
                 {outcome.noVigProbabilityRange != null && <span>来源区间 {formatProbabilityRange(outcome.noVigProbabilityRange)}</span>}
                 {outcome.bookmakerCount != null && <span>{outcome.bookmakerCount} 家报价</span>}
                 {outcome.point != null && <span>盘口 {formatSignedNumber(outcome.point)}</span>}
               </div>
-              {outcome.movement && (
-                <div className={'vd-wc-move vd-wc-move-' + outcome.movement.direction}>
-                  {formatWorldCupMovement(outcome.movement)}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {market.overround != null && (
-        <div className="vd-wc-market-note">
-          主市场中位庄家利润约 {formatPercent(market.overround, 1)}，概率已按去水口径展示。
-        </div>
-      )}
-      {movement && (
-        <div className="vd-wc-market-note">
-          变化基准：{movement.baseline === 'previous_snapshot' ? '上次本地快照' : '开盘赔率'}。
-        </div>
-      )}
-      {market.disagreement?.message && (
-        <div className="vd-wc-market-note">{localizeWorldCupText(market.disagreement.message)}</div>
-      )}
+            )}
+            {outcome.movement && (
+              <div className={'vd-wc-move vd-wc-move-' + outcome.movement.direction}>
+                {formatWorldCupMovement(outcome.movement)}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -1397,16 +1543,24 @@ function LegacyWorldCupProbabilityRows({ event, odds }) {
       </div>
       {primary.overround != null && (
         <div className="vd-wc-market-note">
-          已扣除约 {formatPercent(primary.overround, 1)} 的庄家利润，方便比较三种结果。
+          庄家利润约 {formatPercent(primary.overround, 1)}，已去水展示。
         </div>
       )}
       {movement && (
         <div className="vd-wc-market-note">
-          变化基准：{movement.baseline === 'previous_snapshot' ? '上次本地快照' : '开盘赔率'}。
+          变动基准：{movement.baseline === 'previous_snapshot' ? '上次快照' : '开盘'}。
         </div>
       )}
     </div>
   );
+}
+
+const CONTEXT_STATUS_NOISE = /已接入|已有部分|已有基础|仍缺|资料库|种子数据|基础资料|部分资料/;
+
+function isContextLabelUseful(label) {
+  if (!label) return false;
+  const text = localizeWorldCupText(label);
+  return !CONTEXT_STATUS_NOISE.test(text);
 }
 
 function WorldCupContextCards({ contexts }) {
@@ -1414,69 +1568,16 @@ function WorldCupContextCards({ contexts }) {
   return (
     <div className="vd-wc-context">
       {contexts.map((context) => {
-        const coverage = context.profileCoverage || context.profile?.coverage;
+        const rank = localizeWorldCupText(context.rankLabel || 'FIFA 排名：资料待补全');
+        const history = localizeWorldCupText(context.historyLabel || '世界杯最好成绩：资料待补全');
         return (
           <div key={`${context.side}-${context.teamId}`} className="vd-wc-context-card">
-            <div className="vd-wc-context-team">{context.teamId || (context.side === 'home' ? '主队' : '客队')}</div>
-            {coverage && (
-              <div className="vd-wc-context-coverage">
-                {coverage.group ? `${coverage.group} 组 · ` : ''}{formatProfileCoverage(coverage)}
-              </div>
-            )}
-            <div>{localizeWorldCupText(context.rankLabel)}</div>
-            <div>{localizeWorldCupText(context.historyLabel)}</div>
-            <div>{localizeWorldCupText(context.formLabel)}</div>
-            {context.styleTags && context.styleTags.length > 0 && (
-              <div className="vd-wc-style-tags">
-                {context.styleTags.slice(0, 3).map((tag) => <span key={tag}>{localizeWorldCupText(tag)}</span>)}
-              </div>
-            )}
-            {context.limitations && context.limitations.length > 0 && (
-              <span className="vd-wc-low-confidence">数据有限：{localizeWorldCupText(context.limitations[0])}</span>
-            )}
+            <div className="vd-wc-context-team">{TEAM_NAME_ZH[context.teamId] || COUNTRY_CODE_ZH[context.teamId] || COUNTRY_CODE_ZH[(context.teamId || '').toUpperCase()] || context.teamId || (context.side === 'home' ? '主队' : '客队')}</div>
+            <div>{rank}</div>
+            <div>{history}</div>
           </div>
         );
       })}
-    </div>
-  );
-}
-
-function WorldCupReasons({ analysis }) {
-  const supporting = analysis.supportingReasons || [];
-  const caution = analysis.cautionReasons || [];
-  if (supporting.length === 0 && caution.length === 0) return null;
-  return (
-    <div className="vd-wc-reasons">
-      <WorldCupReasonList title="支持因素" reasons={supporting} />
-      <WorldCupReasonList title="风险和不确定" reasons={caution} caution />
-    </div>
-  );
-}
-
-function WorldCupReasonList({ title, reasons, caution }) {
-  if (!reasons || reasons.length === 0) return null;
-  return (
-    <div className={'vd-wc-reason-list' + (caution ? ' vd-wc-reason-list-caution' : '')}>
-      <div className="vd-wc-reason-title">{title}</div>
-      {reasons.slice(0, 4).map((reason, index) => (
-        <div key={`${reason.type}-${index}`} className="vd-wc-reason">
-          <span>{localizeWorldCupText(reason.label || '提示')}</span>
-          <p>{localizeWorldCupText(reason.summary)}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function WorldCupDataQuality({ notices }) {
-  if (!notices || notices.length === 0) return null;
-  return (
-    <div className="vd-wc-quality">
-      {notices.slice(0, 4).map((notice, index) => (
-        <span key={`${notice.code}-${index}`} className={'vd-wc-quality-pill vd-wc-quality-' + (notice.severity || 'info')}>
-          {formatDataQualityCode(notice.code)} · {notice.message}
-        </span>
-      ))}
     </div>
   );
 }
@@ -1485,7 +1586,7 @@ function WorldCupBeginnerHelp({ items }) {
   if (!items || items.length === 0) return null;
   return (
     <details className="vd-wc-help">
-      <summary>新手看赔率小词典</summary>
+      <summary>赔率术语速查</summary>
       <div className="vd-wc-help-list">
         {items.map((item) => (
           <div key={item.term} className="vd-wc-help-item">
@@ -1544,7 +1645,7 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
       <div className="vd-wc-ai-head">
         <div>
           <div className="vd-eyebrow">AI 分析</div>
-          <div className="vd-wc-ai-sub">基于本场已有赔率、球队背景和数据质量生成通俗解读。</div>
+          <div className="vd-wc-ai-sub">基于本场赔率、FIFA 排名和世界杯履历生成。</div>
         </div>
         <button
           className="vd-wc-ai-btn"
@@ -1558,9 +1659,9 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
         </button>
       </div>
       {!event.aiAnalysisAvailable && (
-        <div className="vd-wc-ai-state">这场比赛的数据还不足，暂时不能生成 AI 分析。</div>
+        <div className="vd-wc-ai-state">数据不足，暂无法生成 AI 分析。</div>
       )}
-      {loading && <div className="vd-wc-ai-state">正在读取当前比赛数据，不会向前端暴露 API key。</div>}
+      {loading && <div className="vd-wc-ai-state">分析中，请稍候…</div>}
       {state.error && <WorldCupAIError error={state.error} status={state.status} />}
       {state.data?.analysis && <WorldCupAIResult result={state.data} />}
     </div>
@@ -1569,12 +1670,12 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
 
 function WorldCupAIError({ error, status }) {
   const title = {
-    not_configured: '后端还没配置 DeepSeek key',
-    data_insufficient: '当前数据还不够完整',
-    in_progress: '这场比赛正在分析中',
-    rate_limited: 'AI 服务暂时限流',
-    failed: 'AI 分析暂时失败',
-  }[status] || 'AI 分析暂时不可用';
+    not_configured: '后端未配置 DeepSeek key',
+    data_insufficient: '数据不完整',
+    in_progress: '分析进行中',
+    rate_limited: 'AI 服务限流',
+    failed: 'AI 分析失败',
+  }[status] || 'AI 暂不可用';
   return (
     <div className="vd-wc-ai-error">
       <div className="vd-wc-ai-error-title">{title}</div>
@@ -1593,14 +1694,14 @@ function WorldCupAIResult({ result }) {
   return (
     <div className="vd-wc-ai-result">
       <div className="vd-wc-ai-cache">
-        {result.cacheStatus === 'hit' ? '缓存结果' : '新生成'} · {formatTime(result.generatedAt)}
+        {result.cacheStatus === 'hit' ? '缓存' : '新生成'} · {formatTime(result.generatedAt)}
       </div>
       <div className="vd-wc-ai-summary">{analysis.summary}</div>
-      <WorldCupAISection title="市场/赔率怎么看" body={analysis.marketView} />
-      <WorldCupAISection title="历史和实力怎么看" body={analysis.historyAndStrengthView} />
-      <WorldCupAISection title="主要支持因素" items={analysis.supportingFactors} />
-      <WorldCupAISection title="主要风险或不确定" items={analysis.riskFactors} />
-      <WorldCupAISection title="给普通球迷的通俗解读" body={analysis.fanTakeaway} />
+      <WorldCupAISection title="市场解读" body={analysis.marketView} />
+      <WorldCupAISection title="历史与实力" body={analysis.historyAndStrengthView} />
+      <WorldCupAISection title="支持因素" items={analysis.supportingFactors} />
+      <WorldCupAISection title="风险因素" items={analysis.riskFactors} />
+      <WorldCupAISection title="一句话总结" body={analysis.fanTakeaway} />
       {analysis.dataLimitations && analysis.dataLimitations.length > 0 && (
         <WorldCupAISection title="数据限制" items={analysis.dataLimitations} />
       )}
@@ -1677,7 +1778,7 @@ function DetailMatchup({ event, color }) {
             {isLive && event.clock && <span className="vd-dp-matchup-lines-clock">{event.clock}</span>}
           </div>
           <div className="vd-dp-matchup-lines-row">
-            <span className="vd-dp-matchup-lines-name">{event.away.code || '客'}</span>
+            <span className="vd-dp-matchup-lines-name">{displayTeamCode(event.away.code) || '客'}</span>
             <div className="vd-dp-matchup-lines-cells">
               {padLines(awayLines).map((v, i) => (
                 <span key={i} className={v === undefined ? 'vd-dp-matchup-lines-empty' : undefined}>
@@ -1687,7 +1788,7 @@ function DetailMatchup({ event, color }) {
             </div>
           </div>
           <div className="vd-dp-matchup-lines-row">
-            <span className="vd-dp-matchup-lines-name">{event.home.code || '主'}</span>
+            <span className="vd-dp-matchup-lines-name">{displayTeamCode(event.home.code) || '主'}</span>
             <div className="vd-dp-matchup-lines-cells">
               {padLines(homeLines).map((v, i) => (
                 <span key={i} className={v === undefined ? 'vd-dp-matchup-lines-empty' : undefined}>
@@ -1885,9 +1986,24 @@ function ThemeToggle() {
 // =============================================================
 // Helpers
 // =============================================================
+const COUNTRY_CODE_ZH = {
+  MEX: '墨西哥', RSA: '南非', BRA: '巴西', ARG: '阿根廷', FRA: '法国',
+  GER: '德国', ESP: '西班牙', ENG: '英格兰', POR: '葡萄牙', NED: '荷兰',
+  BEL: '比利时', CRO: '克罗地亚', JPN: '日本', KOR: '韩国', AUS: '澳大利亚',
+  USA: '美国', CAN: '加拿大', MRC: '摩洛哥', MAR: '摩洛哥', SEN: '塞内加尔',
+  GHA: '加纳', CMR: '喀麦隆', TUN: '突尼斯', ECU: '厄瓜多尔', URU: '乌拉圭',
+  COL: '哥伦比亚', PER: '秘鲁', CHI: '智利', POL: '波兰', DEN: '丹麦',
+  SUI: '瑞士', SRB: '塞尔维亚', WAL: '威尔士', IRN: '伊朗', SAU: '沙特',
+  QAT: '卡塔尔', CRC: '哥斯达黎加', PAN: '巴拿马', PAR: '巴拉圭', BOL: '玻利维亚',
+  CHN: '中国', NGA: '尼日利亚', ALG: '阿尔及利亚', EGY: '埃及', CIV: '科特迪瓦',
+  ITA: '意大利', SWE: '瑞典', NOR: '挪威',   CZE: '捷克', CZECH: '捷克',
+  AUT: '奥地利', SCO: '苏格兰', IRL: '爱尔兰', NZL: '新西兰',
+};
+
 function TeamLogo({ team, className, color }) {
   const label = displayTeamName(team);
-  const fallback = team?.flag || team?.code || '待定';
+  const code = team?.code || '';
+  const fallback = team?.flag || COUNTRY_CODE_ZH[code] || COUNTRY_CODE_ZH[code.toUpperCase()] || code || '待定';
   const logo = team?.logo;
   const [failedLogo, setFailedLogo] = React.useState(null);
   const style = { borderColor: color || 'var(--border-default)' };
@@ -1994,10 +2110,16 @@ const TEAM_NAME_ZH = {
   Cardinals: '红雀',
   Celtics: '凯尔特人',
   Cubs: '小熊',
+  'Czech Republic': '捷克',
+  Czechia: '捷克',
   Dodgers: '道奇',
   Japan: '日本',
+  'Korea Republic': '韩国',
+  'South Korea': '韩国',
+  Korea: '韩国',
   Mexico: '墨西哥',
   Mets: '大都会',
+  Morocco: '摩洛哥',
   Knicks: '尼克斯',
   Oilers: '油人',
   Panthers: '美洲豹',
@@ -2123,7 +2245,7 @@ function localizeText(value) {
   return text;
 }
 function displayTeamName(team) {
-  const raw = team?.name || team?.code || '待定';
+  const raw = team?.name || COUNTRY_CODE_ZH[team?.code] || COUNTRY_CODE_ZH[(team?.code || '').toUpperCase()] || team?.code || '待定';
   return TEAM_NAME_ZH[raw] || raw;
 }
 function displayTeamCity(team) {
@@ -2132,6 +2254,10 @@ function displayTeamCity(team) {
 }
 function displayTeamLabel(team) {
   return displayTeamCity(team) || displayTeamName(team);
+}
+function displayTeamCode(code) {
+  if (!code) return '';
+  return COUNTRY_CODE_ZH[code] || COUNTRY_CODE_ZH[code.toUpperCase()] || code;
 }
 function displayVenue(value) {
   if (!value) return '';
@@ -2228,6 +2354,10 @@ function localizeWorldCupText(value) {
   Object.entries(TEAM_NAME_ZH).forEach(([from, to]) => {
     text = text.replaceAll(from, to);
   });
+  text = text.replace(/Over\s+(\d+\.?\d*)\s*goals?/gi, '大$1球');
+  text = text.replace(/Under\s+(\d+\.?\d*)\s*goals?/gi, '小$1球');
+  text = text.replace(/Over\s+(\d+\.?\d*)/g, '大$1');
+  text = text.replace(/Under\s+(\d+\.?\d*)/g, '小$1');
   [
     ['Market probability', '市场概率'],
     ['FIFA ranking', 'FIFA 排名'],
@@ -2236,14 +2366,13 @@ function localizeWorldCupText(value) {
     ['Draw risk', '平局风险'],
     ['Data quality', '数据质量'],
     ['bookmaker margin', '庄家利润'],
-    ['Bookmakers disagree materially, so read the consensus with caution.', 'bookmaker 分歧较大，解读共识时要更谨慎。'],
-    ['Bookmakers mostly agree, but the price range is visible.', 'bookmaker 大体一致，但能看到明显价差。'],
-    ['Bookmakers are closely aligned on this market.', 'bookmaker 在这个市场上的方向比较一致。'],
-    ['Only one bookmaker is available, so there is no real cross-book consensus yet.', '当前只有一个 bookmaker，还不能形成真正的跨来源共识。'],
+    ['Bookmakers mostly agree, but the price range is visible.', '来源大体一致，但价差可见。'],
+    ['Bookmakers are closely aligned on this market.', '来源在这个市场上方向一致。'],
+    ['Only one bookmaker is available, so there is no real cross-book consensus yet.', '仅一个来源，暂无跨来源共识。'],
     ['Most books are aligned around', '多数来源集中在'],
-    ['Lines range from', '盘口范围从'],
-    ['compare prices only after noting the line.', '比较赔率前要先确认盘口线。'],
-    ['movement', '变化'],
+    ['Lines range from', '盘口范围'],
+    ['compare prices only after noting the line.', '比较赔率前先确认盘口。'],
+    ['movement', '变动'],
   ].forEach(([from, to]) => {
     text = text.replaceAll(from, to);
   });
@@ -2264,13 +2393,18 @@ function formatConsensusOdds(outcome) {
   const best = outcome.bestAmericanOdds;
   const worst = outcome.worstAmericanOdds;
   if (best != null && worst != null && best !== worst) {
+    const w = Number(worst);
+    const b = Number(best);
+    if (!Number.isNaN(w) && !Number.isNaN(b) && w < 0 && b > 0) {
+      return `${formatAmericanOdds(worst)} 至 ${formatAmericanOdds(best)}，各来源接近`;
+    }
     return `${formatAmericanOdds(worst)} 至 ${formatAmericanOdds(best)}`;
   }
   return formatAmericanOdds(primary);
 }
 function formatProbabilityRange(value) {
   if (value === undefined || value === null || Number.isNaN(Number(value))) return '-';
-  return `${(Number(value) * 100).toFixed(1)} pct`;
+  return `${(Number(value) * 100).toFixed(1)}%`;
 }
 function formatSignedNumber(value) {
   if (value === undefined || value === null || Number.isNaN(Number(value))) return '-';
@@ -2333,10 +2467,10 @@ function formatAge(seconds) {
 }
 function formatWorldCupMovement(movement) {
   const delta = Math.abs(Number(movement?.deltaProbabilityPoints || 0)).toFixed(1);
-  const base = movement?.baseline === 'previous_snapshot' ? '较上次快照' : '较开盘';
-  if (movement?.direction === 'flat') return `${base}基本不变`;
-  if (movement?.direction === 'toward') return `${base}升 ${delta} 个百分点`;
-  return `${base}降 ${delta} 个百分点`;
+  const base = movement?.baseline === 'previous_snapshot' ? '较上次' : '较开盘';
+  if (movement?.direction === 'flat') return `${base}基本持平`;
+  if (movement?.direction === 'toward') return `${base}升 ${delta} 点`;
+  return `${base}降 ${delta} 点`;
 }
 function buildWorldCupConsensusSummary(event, odds) {
   const primary = odds.primaryMarket || {};
@@ -2347,10 +2481,10 @@ function buildWorldCupConsensusSummary(event, odds) {
   const bookmakerCount = source.bookmakerCount || primary.bookmakerCount;
   const marketCount = source.marketCount || odds.markets?.length;
   const base = bookmakerCount
-    ? `${bookmakerCount} 家 bookmaker、${marketCount || 1} 个市场形成当前视图`
-    : '当前使用可读赔率形成市场视图';
-  if (!favorite) return `${base}；还没有稳定偏好。`;
-  return `${base}；主市场更看好 ${favorite}，以中位去水概率展示，避免单一来源噪声。`;
+    ? `${bookmakerCount} 家来源、${marketCount || 1} 个盘口`
+    : '当前可读赔率';
+  if (!favorite) return `${base}；暂无明确方向。`;
+  return `${base}；更看好 ${favorite}，以去水概率展示。`;
 }
 function formatLineSummary(summary) {
   if (!summary) return '';
@@ -2360,7 +2494,28 @@ function formatLineSummary(summary) {
   if (summary.pointMedian != null) return `盘口线集中在 ${formatSignedNumber(summary.pointMedian)}`;
   return summary.message || '';
 }
+function formatWorldCupLineTitle(market) {
+  const outcomes = market?.outcomes || [];
+  const points = outcomes
+    .map((outcome) => Number(outcome.point))
+    .filter((point) => Number.isFinite(point));
+  if (market?.marketType === 'total_goals') {
+    const point = points.find((item) => item >= 0) ?? points[0];
+    return point != null ? `总进球 ${formatSignedNumber(point).replace('+', '')}` : '总进球盘口';
+  }
+  if (market?.marketType === 'handicap') {
+    const home = outcomes.find((item) => item.outcomeKey === 'home')?.point;
+    const away = outcomes.find((item) => item.outcomeKey === 'away')?.point;
+    if (home != null && away != null) {
+      return `${formatSignedNumber(home)} / ${formatSignedNumber(away)}`;
+    }
+    const point = points[0];
+    return point != null ? `让球 ${formatSignedNumber(point)}` : '让球盘口';
+  }
+  return formatWorldCupMarketKey(market?.marketKey);
+}
 function formatProfileCoverage(coverage) {
+  if (coverage?.profileAvailable === false) return '资料待补全';
   const statuses = [
     coverage.rankingStatus,
     coverage.recentFormStatus,
@@ -2383,37 +2538,17 @@ function formatShortTime(value) {
   if (Number.isNaN(d.getTime())) return String(value);
   return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
-function formatDataQualityCode(code) {
-  return {
-    odds_missing: '暂无赔率',
-    odds_stale: '赔率过期',
-    odds_partial: '赔率不完整',
-    odds_conflict: '数据冲突',
-    market_limited: '市场有限',
-    profile_gap: '资料缺口',
-    provider_quota_limited: '来源限额',
-    provider_auth_error: '来源认证失败',
-    provider_error: '来源异常',
-    provider_empty: '来源无盘口',
-    provider_not_configured: '来源未配置',
-    history_missing: '历史数据有限',
-    ranking_stale: '排名需刷新',
-    market_ambiguous: '市场类型提示',
-    source_error: '数据源异常',
-    source_limited: '来源有限',
-  }[code] || '数据提示';
-}
 function formatWorldCupAIErrorMessage(error) {
   return {
-    not_configured: '这台 SportsBoard 后端还没有配置 DeepSeek API key。',
-    data_insufficient: '当前比赛的赔率、球队背景或数据质量信息还不够完整，AI 不应该硬编。',
-    provider_error: 'AI 服务暂时没有成功返回结果，可以稍后再试。',
-    rate_limited: 'AI 服务暂时限流，可以稍后再试。',
-    invalid_provider_response: 'AI 返回内容格式不符合页面要求，所以没有展示。',
-    unsafe_output: 'AI 返回内容没有通过安全文案检查，所以没有展示。',
-    in_progress: '这场比赛已有一次 AI 分析正在进行，请稍等。',
-    network_error: '无法连接到本地后端，请稍后再试。',
-  }[error?.code] || localizeWorldCupText(error?.message || 'AI 分析暂时不可用。');
+    not_configured: '后端未配置 DeepSeek API key。',
+    data_insufficient: '赔率或 FIFA / 世界杯履历不足，无法生成分析。',
+    provider_error: 'AI 服务暂时不可用，请稍后再试。',
+    rate_limited: 'AI 服务限流，请稍后再试。',
+    invalid_provider_response: 'AI 返回格式异常，未展示。',
+    unsafe_output: 'AI 返回内容未通过安全检查。',
+    in_progress: '分析进行中，请稍候。',
+    network_error: '无法连接后端，请稍后再试。',
+  }[error?.code] || localizeWorldCupText(error?.message || 'AI 分析暂不可用。');
 }
 function translateWorldCupTerm(term) {
   return {
@@ -2422,19 +2557,19 @@ function translateWorldCupTerm(term) {
     'Implied probability': '隐含概率',
     'Bookmaker margin': '庄家利润',
     '90-minute result': '90 分钟赛果',
-    Movement: '赔率变化',
+    Movement: '盘口变动',
     'Source disagreement': '来源分歧',
   }[term] || term;
 }
 function translateWorldCupHelp(text) {
   const translations = [
-    ["A cross-bookmaker view after removing each bookmaker's margin, usually shown as a median to reduce one-book noise.", '把每家 bookmaker 的利润扣掉后，再用中位数看整体共识，减少单一来源噪声。'],
-    ['A minus number means the market favorite; a plus number means the payout is larger because the outcome is less expected.', '负数通常代表市场更看好这一边；正数越大，代表市场认为发生概率越低。'],
-    ['The odds converted into a rough percentage before removing the bookmaker margin.', '把赔率换算成百分比，但还没扣掉市场里的庄家利润。'],
-    ['The extra percentage built into the market; adjusted probabilities remove it so outcomes are easier to compare.', '赔率市场里多出来的那部分百分比；扣掉后更容易比较三种结果。'],
-    ["Soccer's normal market for regulation time: home win, draw, or away win.", '足球常见的常规时间市场：主队胜、平局、客队胜。'],
-    ['How the market probability changed compared with a previous local snapshot or the opening number.', '和上次本地快照或开盘赔率相比，市场概率往哪边动了。'],
-    ['How far bookmakers differ after margin adjustment; a larger range means the market signal is less clean.', '去水后各来源差得越大，说明市场信号越不干净。'],
+    ["A cross-bookmaker view after removing each bookmaker's margin, usually shown as a median to reduce one-book noise.", '去掉各来源利润后取中位数，减少单一来源噪声。'],
+    ['A minus number means the market favorite; a plus number means the payout is larger because the outcome is less expected.', '负数代表市场看好；正数越大说明被认为发生概率越低。'],
+    ['The odds converted into a rough percentage before removing the bookmaker margin.', '赔率换算成百分比，尚未扣除庄家利润。'],
+    ['The extra percentage built into the market; adjusted probabilities remove it so outcomes are easier to compare.', '赔率中的额外百分比；扣除后更容易比较。'],
+    ["Soccer's normal market for regulation time: home win, draw, or away win.", '常规时间赛果：主胜、平局、客胜。'],
+    ['How the market probability changed compared with a previous local snapshot or the opening number.', '与上次快照或开盘相比，概率的变动方向。'],
+    ['How far bookmakers differ after margin adjustment; a larger range means the market signal is less clean.', '去水后各来源差异越大，信号越不干净。'],
   ];
   let value = String(text || '');
   translations.forEach(([from, to]) => { value = value.replace(from, to); });

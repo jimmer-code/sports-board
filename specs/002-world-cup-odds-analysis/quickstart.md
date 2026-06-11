@@ -7,7 +7,7 @@ This guide is for the future implementation phase. It documents how to validate 
 - Python 3.11+
 - Node.js/npm
 - Network access for no-key schedule/odds source checks
-- Optional `ODDS_API_KEY` for live multi-bookmaker odds validation
+- Optional `ODDS_API_KEY` or comma/space-separated `ODDS_API_KEYS` for live multi-bookmaker odds validation
 - Optional `ODDS_API_REGIONS`, default should stay quota-conscious
 - Optional `ODDS_API_MARKETS`, recommended `h2h,spreads,totals`
 - Optional `ODDS_API_FIXTURE_PATH` for local multi-market validation without spending provider quota
@@ -44,7 +44,7 @@ Expected outcome:
 Confirm the optional multi-bookmaker source with a backend-only key:
 
 ```bash
-export ODDS_API_KEY='your_backend_only_odds_key'
+export ODDS_API_KEYS='your_backend_only_odds_key,your_backend_only_fallback_key'
 export ODDS_API_MARKETS='h2h,spreads,totals'
 python3 - <<'PY'
 from datetime import date
@@ -93,7 +93,8 @@ After implementation, validate:
 - World Cup events still render when odds are missing.
 - World Cup events with complete odds include `odds.primaryMarket.outcomes` for home, draw, and away.
 - With `ODDS_API_KEY` or `ODDS_API_FIXTURE_PATH`, World Cup events include `odds.markets[]`, `sourceSummary.mode = "multi_bookmaker"`, bookmaker counts, median no-vig probabilities, and disagreement metadata.
-- Without `ODDS_API_KEY`, World Cup events still render via ESPN fallback or missing-odds data-quality states.
+- With `ODDS_API_KEY`, `ODDS_API_KEYS`, or `ODDS_API_FIXTURE_PATH`, World Cup events include `odds.markets[]`, `sourceSummary.mode = "multi_bookmaker"`, bookmaker counts, median no-vig probabilities, and disagreement metadata.
+- Without `ODDS_API_KEY` or `ODDS_API_KEYS`, World Cup events still render via ESPN fallback or missing-odds data-quality states.
 - Normalized responses contain no betting links or sportsbook deep links.
 - Stale odds produce `dataQuality` warnings and avoid strong confidence.
 

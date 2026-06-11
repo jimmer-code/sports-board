@@ -253,7 +253,7 @@ Purpose: Avoid repeated DeepSeek calls for the same match when the underlying ma
 ## Normalization Requirements
 
 - Do not persist betting links, betslip links, affiliate campaign fields, or tracking payloads in normalized cache files.
-- Do not persist `ODDS_API_KEY`, `DEEPSEEK_API_KEY`, or provider URLs with credential query strings.
+- Do not persist `ODDS_API_KEY`, `ODDS_API_KEYS`, `DEEPSEEK_API_KEY`, or provider URLs with credential query strings.
 - Do not persist raw source blobs longer than necessary for diagnostics.
 - Cache entries must include `version`, `sourceKey`, `fetchedAt`, and either `ttl` or a documented retention rule.
 - AI cache entries must include `provider`, `model`, `promptSchemaVersion`, and `dataVersionHash`.

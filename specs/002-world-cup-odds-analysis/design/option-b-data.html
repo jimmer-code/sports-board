@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方案 B · 图表数据 · 世界杯详情页 (赛前 · 中文)</title>
+<style>
+  /* ============================================================
+     方案 B · 图表数据 (data-heavy / dashboard)
+     赛前状态 · 全中文
+     ============================================================ */
+
+  :root {
+    --bg-canvas: #0A0C12;
+    --bg-paper: #11141D;
+    --bg-panel: #131826;
+    --bg-elev: #161B2C;
+    --bg-input: #0E1220;
+    --bg-code: #0A0E18;
+
+    --border-hair: rgba(255, 255, 255, 0.04);
+    --border-faint: rgba(255, 255, 255, 0.06);
+    --border-default: rgba(255, 255, 255, 0.10);
+    --border-strong: rgba(255, 255, 255, 0.18);
+
+    --text-primary: rgba(255, 255, 255, 0.95);
+    --text-secondary: rgba(255, 255, 255, 0.66);
+    --text-tertiary: rgba(255, 255, 255, 0.45);
+    --text-quaternary: rgba(255, 255, 255, 0.28);
+
+    --accent: #E11D48;
+    --accent-soft: rgba(225, 29, 72, 0.12);
+    --live: #EF4444;
+    --live-soft: rgba(239, 68, 68, 0.14);
+    --warning: #F59E0B;
+    --success: #10B981;
+    --info: #38BDF8;
+
+    --team-home: #60A5FA;
+    --team-home-soft: rgba(96, 165, 250, 0.18);
+    --team-away: #1E40AF;
+    --team-away-soft: rgba(30, 64, 175, 0.20);
+
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 28px rgba(0, 0, 0, 0.32);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --font-mono: "SF Mono", "JetBrains Mono", "Roboto Mono", ui-monospace, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans);
+    background: #1c1f28;
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    padding: 32px 24px 80px;
+  }
+
+  .opt-b-canvas {
+    display: flex;
+    gap: 36px;
+    align-items: flex-start;
+    justify-content: center;
+    max-width: 1820px;
+    margin: 0 auto;
+    flex-wrap: wrap;
+  }
+  .opt-b-label {
+    text-align: center;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+    margin: 8px 0 28px;
+  }
+  .opt-b-label strong { color: var(--info); }
+
+  .opt-b-frame {
+    background: #1c1f28;
+    border-radius: 18px;
+    padding: 14px 14px 22px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  }
+  .opt-b-frame-tag {
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 6px 10px;
+    font-size: 10.5px; font-weight: 800;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--text-tertiary);
+  }
+  .opt-b-frame-tag .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--info); box-shadow: 0 0 8px var(--info); }
+  .opt-b-frame-desktop { width: 1320px; }
+  .opt-b-frame-mobile { width: 420px; }
+
+  .opt-b-viewport {
+    background: var(--bg-canvas);
+    border-radius: 10px;
+    overflow: hidden;
+    width: 100%;
+    height: 1240px;
+    overflow-y: auto;
+  }
+  .opt-b-viewport-mobile { height: 1180px; }
+
+  .opt-b-topbar {
+    position: sticky; top: 0;
+    z-index: 20;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 20px;
+    height: 52px;
+    background: rgba(10, 12, 18, 0.92);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-b-topbar-left, .opt-b-topbar-right {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .opt-b-topbar-right { justify-content: flex-end; }
+  .opt-b-topbar-center {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.08em;
+  }
+  .opt-b-topbar-center .crumb { color: var(--text-primary); font-weight: 700; }
+  .opt-b-topbar-center .sep { color: var(--text-quaternary); }
+
+  .opt-b-back {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px 6px 6px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+  }
+  .opt-b-back .arrow {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px;
+    border-radius: 4px;
+    background: var(--info);
+    color: #07090F;
+  }
+  .opt-b-theme {
+    width: 30px; height: 30px;
+    border-radius: 6px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: grid; place-items: center;
+    font-size: 13px;
+  }
+
+  .opt-b-page {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px 0 80px;
+  }
+
+  .opt-b-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.06em;
+    margin-bottom: 14px;
+  }
+  .opt-b-breadcrumb a { color: var(--text-tertiary); text-decoration: none; }
+  .opt-b-breadcrumb .sep { color: var(--text-quaternary); }
+  .opt-b-breadcrumb .now { color: var(--text-primary); font-weight: 700; }
+
+  .opt-b-title-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 24px;
+    padding: 24px 28px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-faint);
+    border-radius: 12px;
+    margin-bottom: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+  .opt-b-title-row::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+    background: linear-gradient(90deg, var(--team-home) 0%, var(--info) 50%, var(--team-away) 100%);
+  }
+  .opt-b-side {
+    display: flex; align-items: center; gap: 14px;
+    min-width: 0;
+  }
+  .opt-b-side.right { flex-direction: row-reverse; text-align: right; }
+  .opt-b-mark {
+    width: 56px; height: 56px;
+    border-radius: 8px;
+    display: grid; place-items: center;
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 700;
+    flex-shrink: 0;
+    border: 1px solid var(--border-default);
+  }
+  .opt-b-mark.home { background: var(--team-home-soft); color: var(--team-home); }
+  .opt-b-mark.away { background: var(--team-away-soft); color: var(--info); }
+  .opt-b-info { min-width: 0; }
+  .opt-b-team-name {
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.4px;
+    color: var(--text-primary);
+    line-height: 1.1;
+    margin-bottom: 4px;
+  }
+  .opt-b-team-tags {
+    display: flex; gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.04em;
+  }
+  .opt-b-side.right .opt-b-team-tags { justify-content: flex-end; }
+  .opt-b-team-tag {
+    padding: 2px 6px;
+    background: var(--bg-input);
+    border-radius: 3px;
+  }
+  .opt-b-team-tag.rank { color: var(--info); }
+
+  .opt-b-score-center {
+    text-align: center;
+    padding: 0 24px;
+    border-left: 1px solid var(--border-hair);
+    border-right: 1px solid var(--border-hair);
+  }
+  .opt-b-vs-big {
+    font-family: var(--font-display);
+    font-size: 56px;
+    font-weight: 400;
+    color: var(--text-quaternary);
+    line-height: 1;
+    letter-spacing: 4px;
+  }
+  .opt-b-score-meta {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin-top: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.06em;
+  }
+  .opt-b-upcoming-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-radius: 4px;
+    font-weight: 800;
+  }
+  .opt-b-upcoming-badge::before {
+    content: ''; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .opt-b-quick-stats {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 1px;
+    background: var(--border-faint);
+    border: 1px solid var(--border-faint);
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 24px;
+  }
+  .opt-b-qs-cell {
+    background: var(--bg-panel);
+    padding: 14px 12px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .opt-b-qs-label {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .opt-b-qs-val {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.3px;
+  }
+  .opt-b-qs-val .small {
+    font-size: 11px; color: var(--text-tertiary); font-weight: 600;
+  }
+  .opt-b-qs-val .sub {
+    display: block;
+    font-size: 9.5px;
+    color: var(--text-quaternary);
+    font-weight: 500;
+    margin-top: 1px;
+    letter-spacing: 0.04em;
+  }
+
+  .opt-b-cols {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 20px;
+  }
+  .opt-b-col { display: flex; flex-direction: column; gap: 20px; }
+
+  .opt-b-panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-faint);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .opt-b-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px 12px;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-b-panel-title {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+  }
+  .opt-b-panel-title::before {
+    content: ''; width: 3px; height: 12px;
+    background: var(--info); border-radius: 2px;
+  }
+  .opt-b-panel-title.accent::before { background: var(--accent); }
+  .opt-b-panel-title.success::before { background: var(--success); }
+  .opt-b-panel-title.warning::before { background: var(--warning); }
+  .opt-b-panel-meta {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-quaternary);
+    letter-spacing: 0.04em;
+  }
+  .opt-b-panel-body { padding: 16px 18px 18px; }
+
+  .opt-b-prob-list {
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .opt-b-prob-row {
+    display: grid;
+    grid-template-columns: 90px 1fr 90px;
+    grid-template-rows: auto auto;
+    gap: 6px 16px;
+    align-items: center;
+  }
+  .opt-b-prob-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+    letter-spacing: 0.01em;
+  }
+  .opt-b-prob-bar {
+    grid-column: 1 / -1;
+    height: 10px;
+    background: var(--bg-input);
+    border-radius: 5px;
+    overflow: hidden;
+    position: relative;
+  }
+  .opt-b-prob-bar > span {
+    display: block; height: 100%;
+    background: linear-gradient(90deg, var(--accent) 0%, rgba(225, 29, 72, 0.7) 100%);
+    border-radius: 5px;
+    position: relative;
+  }
+  .opt-b-prob-bar > span::after {
+    content: ''; position: absolute; right: 0; top: 0; bottom: 0;
+    width: 2px; background: rgba(255, 255, 255, 0.4);
+  }
+  .opt-b-prob-bar.neutral > span {
+    background: linear-gradient(90deg, var(--text-tertiary) 0%, rgba(255, 255, 255, 0.3) 100%);
+  }
+  .opt-b-prob-bar.away > span {
+    background: linear-gradient(90deg, var(--info) 0%, rgba(56, 189, 248, 0.7) 100%);
+  }
+  .opt-b-prob-odds {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+  .opt-b-prob-val {
+    font-family: var(--font-mono);
+    font-size: 24px;
+    font-weight: 900;
+    color: var(--text-primary);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.5px;
+    line-height: 1;
+  }
+  .opt-b-prob-val small {
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+    font-weight: 600;
+    display: block;
+    margin-top: 2px;
+    letter-spacing: 0.02em;
+  }
+  .opt-b-prob-val.up { color: var(--success); }
+  .opt-b-prob-val.down { color: var(--warning); }
+
+  .opt-b-chart-wrap {
+    margin-top: 16px;
+    padding: 16px 18px;
+    background: var(--bg-code);
+    border-radius: 8px;
+    border: 1px solid var(--border-faint);
+  }
+  .opt-b-chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .opt-b-chart-title {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .opt-b-chart-legend {
+    display: flex; gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.04em;
+  }
+  .opt-b-chart-legend .item {
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .opt-b-chart-legend .swatch {
+    width: 8px; height: 8px; border-radius: 2px;
+  }
+  .opt-b-chart svg { width: 100%; height: 100px; display: block; }
+
+  .opt-b-cmp-list { display: flex; flex-direction: column; gap: 14px; }
+  .opt-b-cmp-row {
+    display: grid;
+    grid-template-columns: 110px 1fr 90px;
+    grid-template-rows: auto auto;
+    gap: 6px 12px;
+    align-items: center;
+  }
+  .opt-b-cmp-label {
+    grid-column: 1 / -1;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .opt-b-cmp-num {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .opt-b-cmp-num.home { color: var(--team-home); }
+  .opt-b-cmp-num.away { color: var(--info); }
+  .opt-b-cmp-bars {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 4px 1fr;
+    align-items: center;
+    gap: 4px;
+    height: 8px;
+  }
+  .opt-b-cmp-bar {
+    height: 100%;
+    border-radius: 4px;
+    background: var(--bg-input);
+    position: relative;
+    overflow: hidden;
+  }
+  .opt-b-cmp-bar > span {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+  }
+  .opt-b-cmp-bar.home > span {
+    background: var(--team-home);
+    margin-left: auto;
+  }
+  .opt-b-cmp-bar.away > span {
+    background: var(--info);
+  }
+  .opt-b-cmp-mid {
+    width: 4px; height: 4px; border-radius: 50%;
+    background: var(--text-quaternary);
+    justify-self: center;
+  }
+
+  .opt-b-quality-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .opt-b-quality-table th,
+  .opt-b-quality-table td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-b-quality-table th {
+    color: var(--text-tertiary);
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .opt-b-quality-table td {
+    color: var(--text-secondary);
+  }
+  .opt-b-quality-table .code {
+    color: var(--text-primary);
+    font-weight: 700;
+  }
+  .opt-b-quality-table .status-ok { color: var(--success); }
+  .opt-b-quality-table .status-warn { color: var(--warning); }
+
+  .opt-b-reasons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .opt-b-reason-col {
+    background: var(--bg-input);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .opt-b-reason-col.support { border-left: 3px solid var(--success); }
+  .opt-b-reason-col.caution { border-left: 3px solid var(--warning); }
+  .opt-b-reason-col h4 {
+    margin: 0 0 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+  .opt-b-reason-col.support h4 { color: var(--success); }
+  .opt-b-reason-col.caution h4 { color: var(--warning); }
+  .opt-b-reason-col li {
+    list-style: none;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+    padding-left: 14px;
+    position: relative;
+  }
+  .opt-b-reason-col li::before {
+    content: '▸';
+    position: absolute; left: 0; top: 0;
+    color: var(--text-quaternary);
+    font-size: 10px;
+  }
+  .opt-b-reason-col.support li::before { color: var(--success); }
+  .opt-b-reason-col.caution li::before { color: var(--warning); }
+  .opt-b-reason-col ul { margin: 0; padding: 0; }
+
+  .opt-b-ai-summary {
+    font-size: 14.5px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    margin: 0 0 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-hair);
+  }
+  .opt-b-ai-section {
+    margin-top: 12px;
+  }
+  .opt-b-ai-section h4 {
+    margin: 0 0 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .opt-b-ai-section p {
+    margin: 0 0 6px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+  }
+  .opt-b-ai-section .callout {
+    display: inline-block;
+    padding: 1px 5px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    margin: 0 2px;
+  }
+  .opt-b-ai-section ul {
+    margin: 0; padding: 0; list-style: none;
+  }
+  .opt-b-ai-section li {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    padding-left: 18px;
+    position: relative;
+    margin-bottom: 3px;
+  }
+  .opt-b-ai-section li::before {
+    content: '◆';
+    position: absolute; left: 0; top: 0;
+    color: var(--accent);
+    font-size: 8px;
+    top: 6px;
+  }
+
+  .opt-b-help {
+    margin-top: 14px;
+    padding: 10px 12px;
+    background: var(--bg-code);
+    border: 1px dashed var(--border-default);
+    border-radius: 6px;
+  }
+  .opt-b-help summary {
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    list-style: none;
+  }
+  .opt-b-help summary::before { content: '📖 '; }
+  .opt-b-help-body {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .opt-b-help-item .term {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--info);
+    margin-bottom: 2px;
+    letter-spacing: 0.04em;
+  }
+  .opt-b-help-item p {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--text-tertiary);
+  }
+
+  .opt-b-responsible {
+    margin-top: 24px;
+    padding: 14px 18px;
+    background: var(--bg-input);
+    border-radius: 8px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--text-quaternary);
+    border-left: 2px solid var(--warning);
+  }
+  .opt-b-responsible strong {
+    color: var(--warning);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+  }
+
+  /* 移动端 */
+  .opt-b-mobile .opt-b-page { padding: 16px 14px 64px; }
+  .opt-b-mobile .opt-b-title-row {
+    grid-template-columns: 1fr auto 1fr;
+    padding: 16px 14px; gap: 12px;
+  }
+  .opt-b-mobile .opt-b-mark { width: 42px; height: 42px; font-size: 20px; }
+  .opt-b-mobile .opt-b-team-name { font-size: 16px; }
+  .opt-b-mobile .opt-b-team-tags { font-size: 9.5px; }
+  .opt-b-mobile .opt-b-vs-big { font-size: 38px; letter-spacing: 2px; }
+  .opt-b-mobile .opt-b-score-meta { font-size: 10.5px; }
+  .opt-b-mobile .opt-b-quick-stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .opt-b-mobile .opt-b-cols {
+    grid-template-columns: 1fr;
+  }
+  .opt-b-mobile .opt-b-prob-row {
+    grid-template-columns: 70px 1fr 70px;
+  }
+  .opt-b-mobile .opt-b-prob-val { font-size: 20px; }
+  .opt-b-mobile .opt-b-cmp-row {
+    grid-template-columns: 80px 1fr 70px;
+  }
+  .opt-b-mobile .opt-b-reasons {
+    grid-template-columns: 1fr;
+  }
+  .opt-b-mobile .opt-b-help-body { grid-template-columns: 1fr; }
+  .opt-b-mobile .opt-b-topbar { padding: 0 12px; }
+  .opt-b-mobile .opt-b-topbar-center { display: none; }
+  .opt-b-mobile .opt-b-frame-mobile .opt-b-page { max-width: 100%; }
+
+</style>
+</head>
+<body>
+
+<div class="opt-b-label">
+  方案 B · <strong>图表数据</strong> · 赛前状态 · 适合"先扫数字, 再看故事"的数据型球迷
+</div>
+
+<div class="opt-b-canvas">
+
+  <!-- ================== 桌面 1280 ================== -->
+  <div class="opt-b-frame opt-b-frame-desktop">
+    <div class="opt-b-frame-tag"><span class="dot"></span>桌面 1280 · 图表数据 · 赛前</div>
+    <div class="opt-b-viewport">
+
+      <header class="opt-b-topbar">
+        <div class="opt-b-topbar-left">
+          <button class="opt-b-back">
+            <span class="arrow">←</span>
+            <span>Esc · 返回</span>
+          </button>
+        </div>
+        <div class="opt-b-topbar-center">
+          <span class="crumb">赛程</span>
+          <span class="sep">/</span>
+          <span>6 月 11 日</span>
+          <span class="sep">/</span>
+          <span class="now">世界杯 · 1/4 决赛 · 赛前</span>
+        </div>
+        <div class="opt-b-topbar-right">
+          <button class="opt-b-theme">☾</button>
+        </div>
+      </header>
+
+      <main class="opt-b-page">
+
+        <div class="opt-b-breadcrumb">
+          <a href="#">赛程</a>
+          <span class="sep">›</span>
+          <a href="#">6 月 11 日</a>
+          <span class="sep">›</span>
+          <a href="#">世界杯 2026</a>
+          <span class="sep">›</span>
+          <span class="now">阿根廷 vs 法国 · 23:00</span>
+        </div>
+
+        <div class="opt-b-title-row">
+          <div class="opt-b-side">
+            <div class="opt-b-mark home">阿</div>
+            <div class="opt-b-info">
+              <div class="opt-b-team-name">阿根廷</div>
+              <div class="opt-b-team-tags">
+                <span class="opt-b-team-tag rank">FIFA 1</span>
+                <span class="opt-b-team-tag">三冠王</span>
+                <span class="opt-b-team-tag">近 5: 4 胜 1 平</span>
+              </div>
+            </div>
+          </div>
+          <div class="opt-b-score-center">
+            <div class="opt-b-vs-big">VS</div>
+            <div class="opt-b-score-meta">
+              <span class="opt-b-upcoming-badge">赛前</span>
+              <span>23:00 · 36h</span>
+            </div>
+          </div>
+          <div class="opt-b-side right">
+            <div class="opt-b-mark away">法</div>
+            <div class="opt-b-info">
+              <div class="opt-b-team-name">法国</div>
+              <div class="opt-b-team-tags">
+                <span class="opt-b-team-tag rank">FIFA 2</span>
+                <span class="opt-b-team-tag">卫冕冠军</span>
+                <span class="opt-b-team-tag">近 5: 3 胜 2 平</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="opt-b-quick-stats">
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">控球率</div>
+            <div class="opt-b-qs-val">58%<span class="small"> · 52%</span><span class="sub">近 5 场均</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">射门</div>
+            <div class="opt-b-qs-val">18.4<span class="small"> · 16.2</span><span class="sub">近 5 场均</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">射正</div>
+            <div class="opt-b-qs-val">5.2<span class="small"> · 4.8</span><span class="sub">近 5 场均</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">xG 预期进球</div>
+            <div class="opt-b-qs-val">1.82<span class="small"> · 1.41</span><span class="sub">近 5 场均</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">角球</div>
+            <div class="opt-b-qs-val">6.4<span class="small"> · 5.1</span><span class="sub">近 5 场均</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">犯规</div>
+            <div class="opt-b-qs-val">9.8<span class="small"> · 11.2</span><span class="sub">近 5 场均</span></div>
+          </div>
+        </div>
+
+        <div class="opt-b-cols">
+
+          <div class="opt-b-col">
+
+            <div class="opt-b-panel">
+              <div class="opt-b-panel-head">
+                <div class="opt-b-panel-title accent">市场概率</div>
+                <div class="opt-b-panel-meta">调整后 · Bet365 · 23s</div>
+              </div>
+              <div class="opt-b-panel-body">
+                <div class="opt-b-prob-list">
+                  <div class="opt-b-prob-row">
+                    <div class="opt-b-prob-name">阿根廷</div>
+                    <div class="opt-b-prob-bar"><span style="width:72%"></span></div>
+                    <div>
+                      <div class="opt-b-prob-odds">+115</div>
+                    </div>
+                    <div class="opt-b-prob-val" style="grid-column: 1 / -1; text-align: right; margin-top: -16px;">
+                      47.2%<small>± 0 pts vs 开盘</small>
+                    </div>
+                  </div>
+                  <div class="opt-b-prob-row">
+                    <div class="opt-b-prob-name">平局</div>
+                    <div class="opt-b-prob-bar neutral"><span style="width:43%"></span></div>
+                    <div>
+                      <div class="opt-b-prob-odds">+260</div>
+                    </div>
+                    <div class="opt-b-prob-val down" style="grid-column: 1 / -1; text-align: right; margin-top: -16px;">
+                      28.5%<small>↓ -0.8 pts</small>
+                    </div>
+                  </div>
+                  <div class="opt-b-prob-row">
+                    <div class="opt-b-prob-name">法国</div>
+                    <div class="opt-b-prob-bar away"><span style="width:37%"></span></div>
+                    <div>
+                      <div class="opt-b-prob-odds">+310</div>
+                    </div>
+                    <div class="opt-b-prob-val down" style="grid-column: 1 / -1; text-align: right; margin-top: -16px;">
+                      24.3%<small>↓ -2.3 pts</small>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="opt-b-chart-wrap">
+                  <div class="opt-b-chart-head">
+                    <div class="opt-b-chart-title">市场隐含胜率变化 · 近 7 天</div>
+                    <div class="opt-b-chart-legend">
+                      <span class="item"><span class="swatch" style="background:var(--accent)"></span>阿根廷</span>
+                      <span class="item"><span class="swatch" style="background:var(--text-tertiary)"></span>平局</span>
+                      <span class="item"><span class="swatch" style="background:var(--info)"></span>法国</span>
+                    </div>
+                  </div>
+                  <svg viewBox="0 0 600 100" preserveAspectRatio="none">
+                    <defs>
+                      <linearGradient id="opt-b-arg-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#E11D48" stop-opacity="0.3"/>
+                        <stop offset="100%" stop-color="#E11D48" stop-opacity="0"/>
+                      </linearGradient>
+                    </defs>
+                    <line x1="0" y1="25" x2="600" y2="25" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+                    <line x1="0" y1="50" x2="600" y2="50" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+                    <line x1="0" y1="75" x2="600" y2="75" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+                    <line x1="480" y1="0" x2="480" y2="100" stroke="rgba(225, 29, 72, 0.4)" stroke-width="1" stroke-dasharray="3 3"/>
+                    <text x="484" y="12" fill="rgba(225,29,72,0.8)" font-family="PingFang SC, monospace" font-size="9">开赛</text>
+                    <path d="M 0 60 L 80 58 L 160 62 L 240 58 L 320 55 L 400 52 L 480 50 L 560 48 L 600 47 L 600 100 L 0 100 Z" fill="url(#opt-b-arg-grad)"/>
+                    <path d="M 0 60 L 80 58 L 160 62 L 240 58 L 320 55 L 400 52 L 480 50 L 560 48 L 600 47" stroke="#E11D48" stroke-width="1.5" fill="none"/>
+                    <path d="M 0 75 L 80 74 L 160 72 L 240 73 L 320 72 L 400 70 L 480 68 L 560 66 L 600 64" stroke="rgba(255,255,255,0.4)" stroke-width="1" fill="none" stroke-dasharray="2 2"/>
+                    <path d="M 0 82 L 80 84 L 160 82 L 240 85 L 320 88 L 400 87 L 480 86 L 560 84 L 600 82" stroke="#38BDF8" stroke-width="1.5" fill="none"/>
+                    <text x="0" y="98" fill="rgba(255,255,255,0.3)" font-family="PingFang SC, monospace" font-size="8">-7 天</text>
+                    <text x="290" y="98" fill="rgba(255,255,255,0.3)" font-family="PingFang SC, monospace" font-size="8">-3 天</text>
+                    <text x="580" y="98" fill="rgba(255,255,255,0.3)" font-family="PingFang SC, monospace" font-size="8">开赛</text>
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <div class="opt-b-panel">
+              <div class="opt-b-panel-head">
+                <div class="opt-b-panel-title">球队实力对比</div>
+                <div class="opt-b-panel-meta">近 5 场均</div>
+              </div>
+              <div class="opt-b-panel-body">
+                <div class="opt-b-cmp-list">
+                  <div class="opt-b-cmp-row">
+                    <div class="opt-b-cmp-label">进攻 · xG/90</div>
+                    <div class="opt-b-cmp-num home">1.82</div>
+                    <div class="opt-b-cmp-num away">1.41</div>
+                    <div class="opt-b-cmp-bars">
+                      <div class="opt-b-cmp-bar home"><span style="width:91%"></span></div>
+                      <div class="opt-b-cmp-mid"></div>
+                      <div class="opt-b-cmp-bar away"><span style="width:70%"></span></div>
+                    </div>
+                  </div>
+                  <div class="opt-b-cmp-row">
+                    <div class="opt-b-cmp-label">防守 · 失球 xGA/90</div>
+                    <div class="opt-b-cmp-num home">0.71</div>
+                    <div class="opt-b-cmp-num away">0.92</div>
+                    <div class="opt-b-cmp-bars">
+                      <div class="opt-b-cmp-bar home"><span style="width:36%"></span></div>
+                      <div class="opt-b-cmp-mid"></div>
+                      <div class="opt-b-cmp-bar away"><span style="width:46%"></span></div>
+                    </div>
+                  </div>
+                  <div class="opt-b-cmp-row">
+                    <div class="opt-b-cmp-label">控球率</div>
+                    <div class="opt-b-cmp-num home">58%</div>
+                    <div class="opt-b-cmp-num away">52%</div>
+                    <div class="opt-b-cmp-bars">
+                      <div class="opt-b-cmp-bar home"><span style="width:58%"></span></div>
+                      <div class="opt-b-cmp-mid"></div>
+                      <div class="opt-b-cmp-bar away"><span style="width:52%"></span></div>
+                    </div>
+                  </div>
+                  <div class="opt-b-cmp-row">
+                    <div class="opt-b-cmp-label">传球成功率</div>
+                    <div class="opt-b-cmp-num home">87.3</div>
+                    <div class="opt-b-cmp-num away">84.1</div>
+                    <div class="opt-b-cmp-bars">
+                      <div class="opt-b-cmp-bar home"><span style="width:87%"></span></div>
+                      <div class="opt-b-cmp-mid"></div>
+                      <div class="opt-b-cmp-bar away"><span style="width:84%"></span></div>
+                    </div>
+                  </div>
+                  <div class="opt-b-cmp-row">
+                    <div class="opt-b-cmp-label">跑动距离 (km/90)</div>
+                    <div class="opt-b-cmp-num home">112.4</div>
+                    <div class="opt-b-cmp-num away">108.9</div>
+                    <div class="opt-b-cmp-bars">
+                      <div class="opt-b-cmp-bar home"><span style="width:94%"></span></div>
+                      <div class="opt-b-cmp-mid"></div>
+                      <div class="opt-b-cmp-bar away"><span style="width:90%"></span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="opt-b-panel">
+              <div class="opt-b-panel-head">
+                <div class="opt-b-panel-title">支持因素 / 风险</div>
+                <div class="opt-b-panel-meta">5 OF 8</div>
+              </div>
+              <div class="opt-b-panel-body">
+                <div class="opt-b-reasons">
+                  <div class="opt-b-reason-col support">
+                    <h4>支持 · 4</h4>
+                    <ul>
+                      <li>近 5 次 H2H 交锋阿根廷 4 胜</li>
+                      <li>卢赛尔体育场是 2022 决赛福地</li>
+                      <li>姆巴佩伤情只踢 60 分钟</li>
+                      <li>阿根廷中场跑动 +3.2 km</li>
+                    </ul>
+                  </div>
+                  <div class="opt-b-reason-col caution">
+                    <h4>风险 · 3</h4>
+                    <ul>
+                      <li>法国世界杯 1/4 决赛从未输球</li>
+                      <li>阿根廷近 5 场有 3 场先丢球</li>
+                      <li>夺冠热门心理压力大</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="opt-b-col">
+
+            <div class="opt-b-panel">
+              <div class="opt-b-panel-head">
+                <div class="opt-b-panel-title warning">数据质量</div>
+                <div class="opt-b-panel-meta">8 项检查</div>
+              </div>
+              <div class="opt-b-panel-body" style="padding: 0;">
+                <table class="opt-b-quality-table">
+                  <thead>
+                    <tr><th>指标</th><th>状态</th><th>说明</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="code">赔率开盘</td>
+                      <td class="status-ok">正常</td>
+                      <td>23 秒前更新</td>
+                    </tr>
+                    <tr>
+                      <td class="code">FIFA 排名</td>
+                      <td class="status-ok">正常</td>
+                      <td>2026 年 5 月发布</td>
+                    </tr>
+                    <tr>
+                      <td class="code">历史交锋</td>
+                      <td class="status-warn">有限</td>
+                      <td>近 5 场完整</td>
+                    </tr>
+                    <tr>
+                      <td class="code">xG 模型</td>
+                      <td class="status-ok">正常</td>
+                      <td>Stats Perform v4</td>
+                    </tr>
+                    <tr>
+                      <td class="code">赛前预测</td>
+                      <td class="status-warn">注意</td>
+                      <td>距开赛超过 24 小时</td>
+                    </tr>
+                    <tr>
+                      <td class="code">首发阵容</td>
+                      <td class="status-warn">未公布</td>
+                      <td>预计开赛前 1 小时</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="opt-b-panel">
+              <div class="opt-b-panel-head">
+                <div class="opt-b-panel-title accent">AI 通俗解读</div>
+                <div class="opt-b-panel-meta">新生成 · 11s</div>
+              </div>
+              <div class="opt-b-panel-body">
+                <p class="opt-b-ai-summary">
+                  阿根廷在这场比赛里稍占优势, 常规时间内有接近一半的概率取胜。但法国从来不拒绝冷门, 1/4 决赛心理素质值得尊重。
+                  ARG <span class="callout">47%</span> · DRW <span class="callout">28%</span> · FRA <span class="callout">24%</span>。
+                </p>
+                <div class="opt-b-ai-section">
+                  <h4>市场观点</h4>
+                  <p>博彩公司把阿根廷主胜概率定在 47%, 与开盘基本持平。隐含阿根廷略占优势。</p>
+                </div>
+                <div class="opt-b-ai-section">
+                  <h4>历史和实力</h4>
+                  <p>近 5 次 H2H 交锋阿根廷 4 胜 1 平。卢赛尔是 2022 决赛福地, 阿根廷在那场获胜。</p>
+                </div>
+                <div class="opt-b-ai-section">
+                  <h4>主要支持</h4>
+                  <ul>
+                    <li>阿根廷中场跑动 +3.2 km</li>
+                    <li>卢赛尔主场优势延续</li>
+                    <li>姆巴佩伤情限制前场</li>
+                  </ul>
+                </div>
+                <div class="opt-b-ai-section">
+                  <h4>主要风险</h4>
+                  <ul>
+                    <li>法国 1/4 决赛从未输球</li>
+                    <li>阿根廷近 5 场有 3 场先丢球</li>
+                    <li>夺冠热门心理压力大</li>
+                  </ul>
+                </div>
+                <div class="opt-b-ai-section">
+                  <h4>给球迷的解读</h4>
+                  <p>~<span class="callout">60%</span> 阿根廷可能在 90 分钟内分胜负。法国从来不拒绝加时和点球。36 小时后见分晓。</p>
+                </div>
+
+                <details class="opt-b-help" open>
+                  <summary>新手看赔率小词典</summary>
+                  <div class="opt-b-help-body">
+                    <div class="opt-b-help-item">
+                      <div class="term">美式赔率</div>
+                      <p>负数 = 市场更看好; 正数越大 = 越被看低。</p>
+                    </div>
+                    <div class="opt-b-help-item">
+                      <div class="term">调整后概率</div>
+                      <p>扣掉博彩公司利润的相对概率, 方便比较。</p>
+                    </div>
+                    <div class="opt-b-help-item">
+                      <div class="term">90 分钟赛果</div>
+                      <p>常规时间结果, 不含加时和点球。</p>
+                    </div>
+                    <div class="opt-b-help-item">
+                      <div class="term">赔率变化</div>
+                      <p>和开盘赔率相比, 市场观点如何变化。</p>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div class="opt-b-responsible">
+              <strong>⚠ 看球提醒</strong><br/>
+              赔率只是市场信号和看球参考, 不是下注建议。足球有不确定性, 概率不能当成结果承诺。
+            </div>
+
+          </div>
+        </div>
+
+      </main>
+
+    </div>
+  </div>
+
+  <!-- ================== 移动 390 ================== -->
+  <div class="opt-b-frame opt-b-frame-mobile">
+    <div class="opt-b-frame-tag"><span class="dot"></span>移动 390</div>
+    <div class="opt-b-viewport opt-b-viewport-mobile opt-b-mobile">
+
+      <header class="opt-b-topbar">
+        <div class="opt-b-topbar-left">
+          <button class="opt-b-back">
+            <span class="arrow">←</span>
+            <span>返回</span>
+          </button>
+        </div>
+        <div class="opt-b-topbar-right">
+          <button class="opt-b-theme">☾</button>
+        </div>
+      </header>
+
+      <main class="opt-b-page">
+
+        <div class="opt-b-breadcrumb">
+          <span>赛程</span><span class="sep">›</span>
+          <span class="now">阿根廷 vs 法国</span>
+        </div>
+
+        <div class="opt-b-title-row">
+          <div class="opt-b-side">
+            <div class="opt-b-mark home">阿</div>
+            <div class="opt-b-info">
+              <div class="opt-b-team-name">阿根廷</div>
+              <div class="opt-b-team-tags">
+                <span class="opt-b-team-tag rank">FIFA 1</span>
+                <span class="opt-b-team-tag">三冠王</span>
+              </div>
+            </div>
+          </div>
+          <div class="opt-b-score-center">
+            <div class="opt-b-vs-big">VS</div>
+            <div class="opt-b-score-meta">
+              <span class="opt-b-upcoming-badge">赛前</span>
+              <span>36h</span>
+            </div>
+          </div>
+          <div class="opt-b-side right">
+            <div class="opt-b-mark away">法</div>
+            <div class="opt-b-info">
+              <div class="opt-b-team-name">法国</div>
+              <div class="opt-b-team-tags">
+                <span class="opt-b-team-tag rank">FIFA 2</span>
+                <span class="opt-b-team-tag">卫冕</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="opt-b-quick-stats">
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">控球率</div>
+            <div class="opt-b-qs-val">58%<span class="small"> · 52%</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">射门</div>
+            <div class="opt-b-qs-val">18.4<span class="small"> · 16.2</span></div>
+          </div>
+          <div class="opt-b-qs-cell">
+            <div class="opt-b-qs-label">xG</div>
+            <div class="opt-b-qs-val">1.82<span class="small"> · 1.41</span></div>
+          </div>
+        </div>
+
+        <div class="opt-b-cols">
+
+          <div class="opt-b-panel">
+            <div class="opt-b-panel-head">
+              <div class="opt-b-panel-title accent">市场概率</div>
+              <div class="opt-b-panel-meta">23s</div>
+            </div>
+            <div class="opt-b-panel-body">
+              <div class="opt-b-prob-list">
+                <div class="opt-b-prob-row">
+                  <div class="opt-b-prob-name">阿根廷</div>
+                  <div class="opt-b-prob-bar"><span style="width:72%"></span></div>
+                  <div class="opt-b-prob-odds">+115</div>
+                  <div class="opt-b-prob-val" style="grid-column: 1 / -1; text-align: right; margin-top: -12px;">
+                    47.2%<small>± 0 vs 开盘</small>
+                  </div>
+                </div>
+                <div class="opt-b-prob-row">
+                  <div class="opt-b-prob-name">平局</div>
+                  <div class="opt-b-prob-bar neutral"><span style="width:43%"></span></div>
+                  <div class="opt-b-prob-odds">+260</div>
+                  <div class="opt-b-prob-val down" style="grid-column: 1 / -1; text-align: right; margin-top: -12px;">
+                    28.5%<small>↓ 0.8</small>
+                  </div>
+                </div>
+                <div class="opt-b-prob-row">
+                  <div class="opt-b-prob-name">法国</div>
+                  <div class="opt-b-prob-bar away"><span style="width:37%"></span></div>
+                  <div class="opt-b-prob-odds">+310</div>
+                  <div class="opt-b-prob-val down" style="grid-column: 1 / -1; text-align: right; margin-top: -12px;">
+                    24.3%<small>↓ 2.3</small>
+                  </div>
+                </div>
+              </div>
+              <div class="opt-b-chart-wrap">
+                <div class="opt-b-chart-head">
+                  <div class="opt-b-chart-title">赔率变化 · 近 7 天</div>
+                </div>
+                <svg viewBox="0 0 320 80" preserveAspectRatio="none">
+                  <line x1="260" y1="0" x2="260" y2="80" stroke="rgba(225,29,72,0.4)" stroke-width="1" stroke-dasharray="3 3"/>
+                  <path d="M 0 50 L 50 48 L 100 52 L 150 48 L 200 45 L 260 42 L 320 40 L 320 80 L 0 80 Z" fill="rgba(225,29,72,0.3)"/>
+                  <path d="M 0 50 L 50 48 L 100 52 L 150 48 L 200 45 L 260 42 L 320 40" stroke="#E11D48" stroke-width="1.5" fill="none"/>
+                  <path d="M 0 70 L 50 72 L 100 70 L 150 73 L 200 75 L 260 74 L 320 72" stroke="#38BDF8" stroke-width="1.5" fill="none"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="opt-b-panel">
+            <div class="opt-b-panel-head">
+              <div class="opt-b-panel-title">球队对比</div>
+            </div>
+            <div class="opt-b-panel-body">
+              <div class="opt-b-cmp-list">
+                <div class="opt-b-cmp-row">
+                  <div class="opt-b-cmp-label">xG/90</div>
+                  <div class="opt-b-cmp-num home">1.82</div>
+                  <div class="opt-b-cmp-num away">1.41</div>
+                  <div class="opt-b-cmp-bars">
+                    <div class="opt-b-cmp-bar home"><span style="width:91%"></span></div>
+                    <div class="opt-b-cmp-mid"></div>
+                    <div class="opt-b-cmp-bar away"><span style="width:70%"></span></div>
+                  </div>
+                </div>
+                <div class="opt-b-cmp-row">
+                  <div class="opt-b-cmp-label">控球率</div>
+                  <div class="opt-b-cmp-num home">58</div>
+                  <div class="opt-b-cmp-num away">52</div>
+                  <div class="opt-b-cmp-bars">
+                    <div class="opt-b-cmp-bar home"><span style="width:58%"></span></div>
+                    <div class="opt-b-cmp-mid"></div>
+                    <div class="opt-b-cmp-bar away"><span style="width:52%"></span></div>
+                  </div>
+                </div>
+                <div class="opt-b-cmp-row">
+                  <div class="opt-b-cmp-label">传球%</div>
+                  <div class="opt-b-cmp-num home">87</div>
+                  <div class="opt-b-cmp-num away">84</div>
+                  <div class="opt-b-cmp-bars">
+                    <div class="opt-b-cmp-bar home"><span style="width:87%"></span></div>
+                    <div class="opt-b-cmp-mid"></div>
+                    <div class="opt-b-cmp-bar away"><span style="width:84%"></span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="opt-b-panel">
+            <div class="opt-b-panel-head">
+              <div class="opt-b-panel-title">支持 / 风险</div>
+            </div>
+            <div class="opt-b-panel-body">
+              <div class="opt-b-reasons">
+                <div class="opt-b-reason-col support">
+                  <h4>支持</h4>
+                  <ul>
+                    <li>H2H 近 5 交锋 4 胜</li>
+                    <li>卢赛尔福地优势</li>
+                    <li>姆巴佩伤情限制</li>
+                  </ul>
+                </div>
+                <div class="opt-b-reason-col caution">
+                  <h4>风险</h4>
+                  <ul>
+                    <li>法国 1/4 决赛从未输</li>
+                    <li>近 5 场 3 场先丢球</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="opt-b-panel">
+            <div class="opt-b-panel-head">
+              <div class="opt-b-panel-title accent">AI 通俗解读</div>
+              <div class="opt-b-panel-meta">11s</div>
+            </div>
+            <div class="opt-b-panel-body">
+              <p class="opt-b-ai-summary">
+                阿根廷稍占优势, 接近一半概率 90 分钟内取胜。但法国从来不拒绝冷门。
+                ARG <span class="callout">47%</span> · DRW <span class="callout">28%</span> · FRA <span class="callout">24%</span>。
+              </p>
+              <div class="opt-b-ai-section">
+                <h4>主要支持</h4>
+                <ul>
+                  <li>中场跑动 +3.2 km</li>
+                  <li>卢赛尔主场优势</li>
+                  <li>姆巴佩伤情</li>
+                </ul>
+              </div>
+              <div class="opt-b-ai-section">
+                <h4>主要风险</h4>
+                <ul>
+                  <li>法国 1/4 决赛从未输球</li>
+                  <li>近 5 场 3 场先丢球</li>
+                </ul>
+              </div>
+              <div class="opt-b-ai-section">
+                <h4>给球迷的解读</h4>
+                <p>~60% 阿根廷 90 分钟内分胜负。法国从来不拒绝加时和点球。36 小时后见分晓。</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="opt-b-panel">
+            <div class="opt-b-panel-head">
+              <div class="opt-b-panel-title warning">数据质量</div>
+            </div>
+            <div class="opt-b-panel-body" style="padding: 0;">
+              <table class="opt-b-quality-table">
+                <thead><tr><th>指标</th><th>状态</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr><td class="code">赔率开盘</td><td class="status-ok">正常</td><td>23s 前</td></tr>
+                  <tr><td class="code">FIFA 排名</td><td class="status-ok">正常</td><td>5 月发布</td></tr>
+                  <tr><td class="code">赛前预测</td><td class="status-warn">注意</td><td>距开赛 36h</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="opt-b-responsible">
+            <strong>⚠ 看球提醒</strong><br/>
+            赔率只是市场信号和看球参考, 不是下注建议。
+          </div>
+
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+</div>
+
+</body>
+</html>

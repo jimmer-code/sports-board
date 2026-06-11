@@ -27,7 +27,7 @@ CACHE_TTL = {
     "upcoming": 300,
     "f1_calendar": 3600 * 6,
 }
-ESPN_CACHE_VERSION = "espn_v9"
+ESPN_CACHE_VERSION = "espn_v10"
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "SportsBoard/1.0 (+local dashboard)"

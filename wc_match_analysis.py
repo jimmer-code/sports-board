@@ -35,8 +35,8 @@ PROHIBITED_PATTERNS = [
     "梭哈",
 ]
 
-RESPONSIBLE_USE_TEXT = "赔率只是市场信号和看球参考，不是操作建议。足球结果有不确定性。"
-NO_GUARANTEE_TEXT = "足球结果有不确定性，概率不能当成结果承诺。"
+RESPONSIBLE_USE_TEXT = "赔率仅供参考，不构成操作建议。"
+NO_GUARANTEE_TEXT = "足球结果有不确定性。"
 
 
 def enrich_event_analysis(event: dict[str, Any]) -> dict[str, Any]:
@@ -66,9 +66,9 @@ def build_analysis_summary(event: dict[str, Any]) -> dict[str, Any]:
     context_text = _context_text(team_context)
     supporting = build_supporting_reasons(event)
     caution = build_caution_reasons(event)
-    headline = odds.get("marketSummary") or "这场比赛的市场信息还比较有限。"
+    headline = odds.get("marketSummary") or "市场数据有限。"
     if not odds:
-        headline = "目前还没有当前赔率，先把它当作赛程和球队背景来看。"
+        headline = "暂无赔率。"
 
     return {
         "headline": sanitize_text(headline),
@@ -91,7 +91,7 @@ def build_supporting_reasons(event: dict[str, Any]) -> list[dict[str, Any]]:
         reasons.append({
             "type": "market_consensus" if multi else "market_probability",
             "label": "市场共识" if multi else "市场概率",
-            "summary": odds.get("marketSummary") or "当前市场有一个相对更被看好的方向。",
+            "summary": odds.get("marketSummary") or "当前市场有方向偏好。",
             "supports": favorite_key,
             "confidence": _signal_confidence(odds.get("confidence")),
             "source": ((odds.get("primaryMarket") or {}).get("sourceKey") or "market"),
@@ -312,14 +312,14 @@ def _confidence_from_probabilities(
 
 def _summary_for_confidence(label: str, confidence: str, primary: dict[str, Any]) -> str:
     if confidence == "balanced":
-        return "当前市场比较接近，没有哪个结果明显拉开。"
+        return "市场接近，无明显偏向。"
     if confidence == "stale":
-        return f"最近一次赔率更看好 {label}，但这份赔率已经过期。"
+        return f"上次赔率更看好 {label}，数据已过期。"
     if confidence == "data_limited":
-        return "市场数据有限，暂时不能给出明确解读。"
+        return "数据有限。"
     if primary.get("sourceKey") == "the-odds-api" and primary.get("bookmakerCount"):
-        return f"{primary.get('bookmakerCount')} 家 bookmaker 的市场共识更看好 {label}，但这仍然只是概率信号。"
-    return f"当前市场更看好 {label}，但这只是概率信号，不是结果承诺。"
+        return f"{primary.get('bookmakerCount')} 家来源更看好 {label}。"
+    return f"市场更看好 {label}。"
 
 
 def _market_probability_text(
@@ -328,27 +328,25 @@ def _market_probability_text(
     outcomes: list[dict[str, Any]],
 ) -> str:
     if not odds or not outcomes:
-        return "这场比赛暂无当前赔率。"
+        return "暂无赔率。"
     adjusted = [item for item in outcomes if item.get("marginAdjustedProbability") is not None]
     if not adjusted:
-        return "因为市场数据不完整，目前只能看原始隐含概率。"
+        return "数据不完整，仅可看原始隐含概率。"
     leader = max(adjusted, key=lambda item: float(item["marginAdjustedProbability"]))
     percent = float(leader["marginAdjustedProbability"]) * 100
-    margin = primary.get("overround")
     if primary.get("sourceKey") == "the-odds-api" and primary.get("bookmakerCount"):
         range_text = ""
         if leader.get("noVigProbabilityRange") is not None:
-            range_text = f"，bookmaker 间范围约 {float(leader['noVigProbabilityRange']) * 100:.1f} 个百分点"
-        return f"{leader.get('label')} 的 median no-vig 共识约为 {percent:.1f}%（{primary.get('bookmakerCount')} 家 bookmaker）{range_text}。"
-    margin_text = f"，已扣除约 {margin * 100:.1f}% 的 bookmaker margin" if isinstance(margin, (int, float)) else ""
-    return f"{leader.get('label')} 的调整后市场概率约为 {percent:.1f}%{margin_text}。"
+            range_text = f"，各来源范围 {float(leader['noVigProbabilityRange']) * 100:.1f}%"
+        return f"{leader.get('label')} 共识概率 {percent:.1f}%（{primary.get('bookmakerCount')} 家来源）{range_text}。"
+    return f"{leader.get('label')} 市场概率 {percent:.1f}%。"
 
 
 def _context_text(team_context: list[dict[str, Any]]) -> str:
     if len(team_context) < 2:
-        return "球队排名和历史背景还不完整，这部分只能当作补充背景。"
+        return "球队背景数据不完整。"
     bits = [f"{item.get('teamId')}: {item.get('rankLabel')}" for item in team_context[:2]]
-    return "球队背景可用：" + "；".join(bits) + "。"
+    return "球队背景：" + "；".join(bits) + "。"
 
 
 def _outcome_display_label(outcome: dict[str, Any], event: dict[str, Any]) -> str:

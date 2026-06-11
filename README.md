@@ -35,7 +35,7 @@ Flask with `PORT=4312 python3 server.py` when using that mode.
 ## World Cup Odds And AI Configuration
 
 World Cup odds analysis uses optional multi-bookmaker data from The Odds API when
-`ODDS_API_KEY` is configured on the Flask backend. It falls back to the existing
+`ODDS_API_KEY` or `ODDS_API_KEYS` is configured on the Flask backend. It falls back to the existing
 no-key ESPN World Cup scoreboard data, or to clear missing-odds states when no
 odds are available. SportsBoard converts odds into market probabilities for
 educational context only. It does not show sportsbook links, betting CTAs, stake
@@ -44,14 +44,18 @@ suggestions, "sure win" language, or guaranteed predictions.
 Optional backend-only odds environment variables:
 
 - `ODDS_API_KEY`: enables The Odds API as the primary multi-bookmaker source
+- `ODDS_API_KEYS`: optional comma/space-separated fallback keys; quota/auth failures try the next key
 - `ODDS_API_SPORT_KEY`: optional, defaults to `soccer_fifa_world_cup`
 - `ODDS_API_REGIONS`: optional, defaults to `us`
 - `ODDS_API_BOOKMAKERS`: optional comma-separated provider filter; overrides regions
 - `ODDS_API_MARKETS`: optional, defaults to `h2h,spreads,totals`
 - `ODDS_API_ODDS_FORMAT`: optional, defaults to `american`
-- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `90`
+- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `600`; shared backend cache duration for live odds payloads
 - `ODDS_API_TIMEOUT_SECONDS`: optional, defaults to `10`
 - `ODDS_API_FIXTURE_PATH`: optional local fixture path such as `data/wc/odds_api_sample.json`
+
+For local development, `python3 server.py` reads `.env` from the repository root.
+Keep provider keys in `.env` only; the file is ignored by git.
 
 When multi-bookmaker odds are available, World Cup match details show bookmaker
 count, market count, median and mean no-vig probabilities, source ranges,

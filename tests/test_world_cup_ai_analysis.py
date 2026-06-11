@@ -9,8 +9,8 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from wc_ai_analysis import AIAnalysisError, _coerce_json_object, build_prompt_context, validate_ai_output
-from wc_match_analysis import has_prohibited_wording
-from wc_odds import normalize_the_odds_api_odds, parse_odds_price
+from wc_match_analysis import RESPONSIBLE_USE_TEXT, has_prohibited_wording
+from wc_odds import _odds_api_window, fetch_the_odds_api_events, normalize_the_odds_api_odds, parse_odds_price
 from wc_profiles import build_team_context, load_profile_coverage
 import sports_sources
 from sports_sources import find_world_cup_event_by_id
@@ -47,6 +47,17 @@ def mexico_south_africa_event() -> dict:
         "startTime": "2026-06-11T19:00:00+00:00",
         "home": {"name": "Mexico", "code": "MEX", "aliases": ["Mexico"]},
         "away": {"name": "South Africa", "code": "RSA", "aliases": ["South Africa"]},
+    }
+
+
+def south_korea_czechia_event() -> dict:
+    return {
+        "id": "wc-760414",
+        "sport": "wc",
+        "status": "upcoming",
+        "startTime": "2026-06-12T02:00:00+00:00",
+        "home": {"name": "South Korea", "code": "KOR", "aliases": ["South Korea"]},
+        "away": {"name": "Czechia", "code": "CZE", "aliases": ["Czechia"]},
     }
 
 
@@ -104,6 +115,28 @@ def total_market(point: float, over_price, under_price) -> dict:
     }
 
 
+class FakeOddsResponse:
+    def __init__(self, status_code: int, payload, headers: dict[str, str] | None = None) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.headers = headers or {}
+
+    def json(self):
+        return self._payload
+
+
+class FakeOddsClient:
+    def __init__(self, responses: list[FakeOddsResponse]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    def get(self, url, params, timeout):
+        self.calls.append({"url": url, "params": dict(params), "timeout": timeout})
+        if not self.responses:
+            raise AssertionError("unexpected extra provider call")
+        return self.responses.pop(0)
+
+
 class WorldCupAISafetyTests(unittest.TestCase):
     def test_prohibited_phrases_are_blocked(self) -> None:
         phrases = [
@@ -141,7 +174,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
         response = dict(VALID_AI_RESPONSE, responsibleUseText="这不是投注建议。")
         validated = validate_ai_output(response)
         self.assertNotIn("投注", validated["responsibleUseText"])
-        self.assertIn("赔率只是市场信号", validated["responsibleUseText"])
+        self.assertEqual(RESPONSIBLE_USE_TEXT, validated["responsibleUseText"])
 
     def test_world_cup_lookup_uses_schedule_context(self) -> None:
         expected = {"id": "wc-context-match", "sourceEventId": "context-match", "sport": "wc"}
@@ -271,6 +304,54 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(len({market["lineSignature"] for market in spread_markets}), 2)
         self.assertEqual(len({market["lineSignature"] for market in total_markets}), 2)
 
+    def test_zero_handicap_lines_are_canonicalized(self) -> None:
+        raw = odds_api_event_with_markets([
+            bookmaker("booka", [spread_market(0, -110, -0.0, -110)]),
+            bookmaker("bookb", [spread_market(-0.0, -105, 0, -115)]),
+        ])
+
+        odds, _ = normalize_the_odds_api_odds(
+            raw,
+            mexico_south_africa_event(),
+            captured_at="2026-06-11T18:00:00+00:00",
+        )
+
+        spread_markets = [market for market in odds["markets"] if market["marketKey"] == "spreads"]
+        self.assertEqual(len(spread_markets), 1)
+        self.assertEqual(spread_markets[0]["lineSignature"], "spreads:home=0:away=0")
+        self.assertEqual(spread_markets[0]["bookmakerCount"], 2)
+
+    def test_odds_api_country_aliases_map_czech_republic_to_czechia(self) -> None:
+        raw = {
+            "id": "fixture-kor-cze",
+            "sport_key": "soccer_fifa_world_cup",
+            "commence_time": "2026-06-12T02:00:00Z",
+            "home_team": "South Korea",
+            "away_team": "Czech Republic",
+            "bookmakers": [
+                bookmaker("booka", [{
+                    "key": "h2h",
+                    "outcomes": [
+                        {"name": "South Korea", "price": 170},
+                        {"name": "Draw", "price": 205},
+                        {"name": "Czech Republic", "price": 195},
+                    ],
+                }]),
+            ],
+        }
+
+        odds, _ = normalize_the_odds_api_odds(
+            raw,
+            south_korea_czechia_event(),
+            captured_at="2026-06-11T18:00:00+00:00",
+        )
+
+        outcomes = odds["primaryMarket"]["outcomes"]
+        self.assertEqual({item["outcomeKey"] for item in outcomes}, {"home", "draw", "away"})
+        away = next(item for item in outcomes if item["outcomeKey"] == "away")
+        self.assertEqual(away["label"], "Czechia win")
+        self.assertIsNotNone(away["medianNoVigProbability"])
+
     def test_movement_does_not_cross_bookmaker_basket_changes(self) -> None:
         first = odds_api_event_with_markets([
             bookmaker("booka", [h2h_market(-220, +320, +700)]),
@@ -317,6 +398,87 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(returned["code"], "provider_quota_limited")
         self.assertTrue(any(item["code"] == "provider_quota_limited" for item in event["dataQuality"]))
 
+    def test_odds_api_rotates_to_next_key_after_quota_limit(self) -> None:
+        client = FakeOddsClient([
+            FakeOddsResponse(429, {"message": "quota"}, {"x-requests-remaining": "0"}),
+            FakeOddsResponse(200, [{"id": "provider-event"}], {"x-requests-remaining": "12"}),
+        ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("wc_odds.CACHE_DIR", Path(tmp)):
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "ODDS_API_KEYS": "first-key,second-key",
+                        "ODDS_API_KEY": "",
+                        "ODDS_API_FIXTURE_PATH": "",
+                    },
+                    clear=False,
+                ):
+                    events, source = fetch_the_odds_api_events(
+                        date(2026, 6, 12),
+                        date(2026, 6, 14),
+                        ZoneInfo("Asia/Shanghai"),
+                        client,
+                    )
+
+        self.assertEqual(events, [{"id": "provider-event"}])
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(client.calls[0]["params"]["apiKey"], "first-key")
+        self.assertEqual(client.calls[1]["params"]["apiKey"], "second-key")
+        self.assertEqual(source["status"], "ok")
+        self.assertEqual(source["credentialIndex"], 2)
+        self.assertEqual(source["credentialCount"], 2)
+        self.assertEqual(source["credentialFailures"][0]["code"], "provider_quota_limited")
+
+    def test_odds_api_cache_reuses_first_live_fetch(self) -> None:
+        client = FakeOddsClient([
+            FakeOddsResponse(200, [{"id": "cached-provider-event"}], {"x-requests-remaining": "99"}),
+        ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("wc_odds.CACHE_DIR", Path(tmp)):
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "ODDS_API_KEY": "cache-key",
+                        "ODDS_API_KEYS": "",
+                        "ODDS_API_FIXTURE_PATH": "",
+                        "ODDS_API_CACHE_TTL_SECONDS": "600",
+                    },
+                    clear=False,
+                ):
+                    first_events, first_source = fetch_the_odds_api_events(
+                        date(2026, 6, 12),
+                        date(2026, 6, 14),
+                        ZoneInfo("Asia/Shanghai"),
+                        client,
+                    )
+                    second_events, second_source = fetch_the_odds_api_events(
+                        date(2026, 6, 12),
+                        date(2026, 6, 14),
+                        ZoneInfo("Asia/Shanghai"),
+                        client,
+                    )
+
+        self.assertEqual(first_events, [{"id": "cached-provider-event"}])
+        self.assertEqual(second_events, first_events)
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(first_source["source"], "the-odds-api")
+        self.assertEqual(second_source["source"], "the-odds-api-cache")
+        self.assertEqual(second_source["status"], "ok")
+
+    def test_odds_api_window_uses_provider_accepted_second_precision(self) -> None:
+        window_from, window_to = _odds_api_window(
+            date(2026, 6, 12),
+            date(2026, 6, 14),
+            ZoneInfo("Asia/Shanghai"),
+        )
+
+        self.assertEqual(window_from, "2026-06-10T16:00:00Z")
+        self.assertEqual(window_to, "2026-06-15T15:59:59Z")
+        self.assertNotIn(".", window_to)
+
     def test_ai_prompt_context_prioritizes_market_consensus(self) -> None:
         event = mexico_south_africa_event()
         odds, _ = normalize_the_odds_api_odds(
@@ -351,6 +513,22 @@ class WorldCupAISafetyTests(unittest.TestCase):
         paraguay = next(item for item in contexts if item["teamId"] == "PAR")
         self.assertEqual(paraguay["profileCoverage"]["historyStatus"], "partial")
         self.assertTrue(any(notice["code"] == "profile_gap" for notice in notices))
+
+    def test_coverage_only_team_is_not_reported_as_seeded_profile(self) -> None:
+        contexts, notices = build_team_context({
+            "home": {"name": "South Korea", "code": "KOR"},
+            "away": {"name": "Czechia", "code": "CZE"},
+        })
+
+        self.assertEqual(len(contexts), 2)
+        for context in contexts:
+            self.assertFalse(context["profileCoverage"]["profileAvailable"])
+            self.assertIn("资料待补全", context["rankLabel"])
+            self.assertIn("资料待补全", context["historyLabel"])
+            self.assertEqual(context["corePlayers"], [])
+            self.assertEqual(context["styleTags"], [])
+            self.assertEqual(context["limitations"], [])
+        self.assertTrue(all("只有参赛席位覆盖清单" in notice["message"] for notice in notices))
 
 
 if __name__ == "__main__":

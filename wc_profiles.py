@@ -21,7 +21,7 @@ def build_team_context(event: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
         if not profile:
             if coverage:
                 contexts.append(_context_from_coverage(side, team, coverage))
-                notices.append(_profile_gap_notice(team, coverage))
+                notices.append(_profile_gap_notice(team, coverage, profile_available=False))
             else:
                 notices.append({
                     "code": "history_missing",
@@ -148,13 +148,6 @@ def _context_from_profile(
     form_label = _translate_seed_note(recent_form[0]) if recent_form else "近期状态种子数据有限"
     best_finish = history.get("bestFinish")
     history_label = f"世界杯最好成绩：{_translate_finish(best_finish)}" if best_finish else "暂无世界杯历史背景"
-    limitations = []
-    if ranking_confidence(profile) != "high":
-        limitations.append("排名种子需要刷新后再当作当前实力信号。")
-    if history_confidence(profile) == "low":
-        limitations.append("世界杯历史样本较少。")
-    limitations.extend(_coverage_limitations(coverage))
-
     return {
         "side": side,
         "teamId": profile.get("teamId") or team.get("code"),
@@ -197,17 +190,16 @@ def _context_from_profile(
                 "source": "curated-world-cup-history",
             },
         ],
-        "limitations": limitations,
+        "limitations": [],
     }
 
 
 def _context_from_coverage(side: str, team: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]:
     display_name = coverage.get("displayName") or team.get("name") or team.get("code") or side
     team_id = coverage.get("teamId") or team.get("code")
-    rank_label = _status_label("FIFA 排名", coverage.get("rankingStatus"))
-    history_label = _status_label("世界杯历史", coverage.get("historyStatus"))
-    form_label = _status_label("近期状态", coverage.get("recentFormStatus"))
-    limitations = _coverage_limitations(coverage) or ["这支球队仍在资料库补全计划中。"]
+    rank_label = "FIFA 排名：资料待补全"
+    history_label = "世界杯最好成绩：资料待补全"
+    form_label = "近期状态：资料待补全"
     return {
         "side": side,
         "teamId": team_id,
@@ -218,22 +210,29 @@ def _context_from_coverage(side: str, team: dict[str, Any], coverage: dict[str, 
             "displayName": display_name,
             "shortName": display_name,
             "group": coverage.get("group"),
-            "coverage": _public_coverage(coverage),
+            "coverage": _public_coverage(coverage, profile_available=False),
             "sources": ["world-cup-profile-coverage"],
         },
-        "profileCoverage": _public_coverage(coverage),
+        "profileCoverage": _public_coverage(coverage, profile_available=False),
         "corePlayers": [],
         "injuries": [],
         "styleTags": [],
         "strengthSignals": [],
-        "limitations": limitations,
+        "limitations": [],
     }
 
 
-def _profile_gap_notice(team: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]:
+def _profile_gap_notice(
+    team: dict[str, Any],
+    coverage: dict[str, Any],
+    *,
+    profile_available: bool = True,
+) -> dict[str, Any]:
     missing = coverage.get("missingFields") or []
     display_name = coverage.get("displayName") or team.get("name") or team.get("code") or "球队"
-    if missing:
+    if not profile_available:
+        message = f"{display_name} 只有参赛席位覆盖清单，FIFA 排名、近期状态、历史、球员和风格资料待接入。"
+    elif missing:
         fields = "、".join(_field_label(item) for item in missing[:4])
         message = f"{display_name} 的资料库已覆盖参赛席位，但仍缺 {fields}。"
     else:
@@ -247,12 +246,16 @@ def _profile_gap_notice(team: dict[str, Any], coverage: dict[str, Any]) -> dict[
     }
 
 
-def _coverage_limitations(coverage: dict[str, Any] | None) -> list[str]:
+def _coverage_limitations(
+    coverage: dict[str, Any] | None,
+    *,
+    include_profile_gap: bool = True,
+) -> list[str]:
     if not coverage:
         return []
     missing = coverage.get("missingFields") or []
     limitations: list[str] = []
-    if missing:
+    if missing and include_profile_gap:
         fields = "、".join(_field_label(item) for item in missing[:4])
         limitations.append(f"资料库仍缺 {fields}。")
     planned = [
@@ -272,7 +275,11 @@ def _coverage_limitations(coverage: dict[str, Any] | None) -> list[str]:
     return limitations
 
 
-def _public_coverage(coverage: dict[str, Any] | None) -> dict[str, Any] | None:
+def _public_coverage(
+    coverage: dict[str, Any] | None,
+    *,
+    profile_available: bool | None = None,
+) -> dict[str, Any] | None:
     if not coverage:
         return None
     keys = (
@@ -289,7 +296,10 @@ def _public_coverage(coverage: dict[str, Any] | None) -> dict[str, Any] | None:
         "missingFields",
         "lastReviewedAt",
     )
-    return {key: coverage.get(key) for key in keys if coverage.get(key) is not None}
+    result = {key: coverage.get(key) for key in keys if coverage.get(key) is not None}
+    if profile_available is not None:
+        result["profileAvailable"] = profile_available
+    return result
 
 
 def _status_label(label: str, status: Any) -> str:

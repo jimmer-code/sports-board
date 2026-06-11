@@ -36,16 +36,25 @@ ODDS_API_DEFAULT_SPORT_KEY = "soccer_fifa_world_cup"
 ODDS_API_DEFAULT_REGIONS = "us"
 ODDS_API_DEFAULT_MARKETS = "h2h,spreads,totals"
 ODDS_API_DEFAULT_ODDS_FORMAT = "american"
-ODDS_API_CACHE_TTL_SECONDS = 90
+ODDS_API_CACHE_TTL_SECONDS = 600
 ODDS_API_STALE_GRACE_SECONDS = 15 * 60
+COUNTRY_NAME_ALIASES = {
+    "bosnia herzegovina": {"bosnia and herzegovina"},
+    "czechia": {"czech republic"},
+    "ivory coast": {"cote d ivoire", "côte d ivoire"},
+    "turkiye": {"turkey", "türkiye"},
+    "united states": {"usa", "united states of america"},
+}
 
 _snapshot_lock = threading.Lock()
 
 
 def odds_api_config() -> dict[str, Any]:
     odds_format = _normalize_odds_format(os.environ.get("ODDS_API_ODDS_FORMAT", ODDS_API_DEFAULT_ODDS_FORMAT))
+    api_keys = _odds_api_keys()
     return {
-        "apiKey": os.environ.get("ODDS_API_KEY", "").strip(),
+        "apiKey": api_keys[0] if api_keys else "",
+        "apiKeys": api_keys,
         "fixturePath": os.environ.get("ODDS_API_FIXTURE_PATH", "").strip(),
         "baseUrl": os.environ.get("ODDS_API_BASE_URL", ODDS_API_BASE_URL).strip().rstrip("/"),
         "sportKey": os.environ.get("ODDS_API_SPORT_KEY", ODDS_API_DEFAULT_SPORT_KEY).strip() or ODDS_API_DEFAULT_SPORT_KEY,
@@ -74,11 +83,12 @@ def fetch_the_odds_api_events(
     if fixture_path:
         return _load_odds_api_fixture(Path(fixture_path))
 
-    if not config.get("apiKey"):
+    api_keys = list(config.get("apiKeys") or [])
+    if not api_keys:
         return [], _odds_source_info(
             ODDS_API_SOURCE_KEY,
             "disabled",
-            "ODDS_API_KEY not configured; using ESPN odds fallback when available",
+            "ODDS_API_KEY or ODDS_API_KEYS not configured; using ESPN odds fallback when available",
         )
 
     window_from, window_to = _odds_api_window(start_date, end_date, tz)
@@ -91,10 +101,10 @@ def fetch_the_odds_api_events(
             "served cached multi-bookmaker odds",
             fetched_at=cached.get("fetchedAt"),
             quota=cached.get("quota"),
+            credential_count=len(api_keys),
         )
 
     params = {
-        "apiKey": config["apiKey"],
         "markets": ",".join(config["markets"]),
         "oddsFormat": config["oddsFormat"],
         "dateFormat": "iso",
@@ -110,47 +120,74 @@ def fetch_the_odds_api_events(
         params["regions"] = config["regions"]
 
     url = f"{config['baseUrl']}/sports/{config['sportKey']}/odds"
-    try:
-        response = client.get(url, params=params, timeout=float(config["timeoutSeconds"]))
-        quota = _quota_headers(response)
-        if response.status_code == 429:
-            raise OddsProviderError("provider_quota_limited", "The Odds API rate limit or quota was reached.", quota)
-        if response.status_code in {401, 403}:
-            raise OddsProviderError("provider_auth_error", "The Odds API rejected the backend key.", quota)
-        if response.status_code >= 400:
-            raise OddsProviderError("provider_error", f"The Odds API returned HTTP {response.status_code}.", quota)
-        payload = response.json()
-        if not isinstance(payload, list):
-            raise OddsProviderError("provider_error", "The Odds API response was not a list.", quota)
-        events = strip_betting_links(payload)
-        fetched_at = _now_iso()
-        _write_odds_api_cache(cache_key, events, config["cacheTtlSeconds"], fetched_at, quota)
-        status = "ok" if events else "empty"
-        return events, _odds_source_info(
-            ODDS_API_SOURCE_KEY,
-            status,
-            f"fetched {len(events)} multi-bookmaker World Cup odds events",
-            fetched_at=fetched_at,
-            quota=quota,
-            code="provider_empty" if not events else None,
-        )
-    except (httpx.HTTPError, json.JSONDecodeError, OddsProviderError) as exc:
-        cached = _read_odds_api_cache(cache_key)
-        if cached and _cache_age_seconds(cached) <= ODDS_API_STALE_GRACE_SECONDS:
-            return list(cached.get("data") or []), _odds_source_info(
-                f"{ODDS_API_SOURCE_KEY}-cache",
-                "stale",
-                _provider_error_message(exc, "using stale multi-bookmaker odds cache"),
-                fetched_at=cached.get("fetchedAt"),
-                quota=(getattr(exc, "quota", None) or cached.get("quota")),
+    key_failures: list[dict[str, Any]] = []
+    last_error: Exception | None = None
+    retryable_key_errors = {"provider_quota_limited", "provider_auth_error"}
+    for index, api_key in enumerate(api_keys, start=1):
+        request_params = {**params, "apiKey": api_key}
+        try:
+            response = client.get(url, params=request_params, timeout=float(config["timeoutSeconds"]))
+            quota = _quota_headers(response)
+            if response.status_code == 429:
+                raise OddsProviderError("provider_quota_limited", "The Odds API rate limit or quota was reached.", quota, key_index=index)
+            if response.status_code in {401, 403}:
+                raise OddsProviderError("provider_auth_error", "The Odds API rejected the backend key.", quota, key_index=index)
+            if response.status_code >= 400:
+                raise OddsProviderError("provider_error", f"The Odds API returned HTTP {response.status_code}.", quota, key_index=index)
+            payload = response.json()
+            if not isinstance(payload, list):
+                raise OddsProviderError("provider_error", "The Odds API response was not a list.", quota, key_index=index)
+            events = strip_betting_links(payload)
+            fetched_at = _now_iso()
+            _write_odds_api_cache(cache_key, events, config["cacheTtlSeconds"], fetched_at, quota)
+            status = "ok" if events else "empty"
+            source = _odds_source_info(
+                ODDS_API_SOURCE_KEY,
+                status,
+                f"fetched {len(events)} multi-bookmaker World Cup odds events",
+                fetched_at=fetched_at,
+                quota=quota,
+                code="provider_empty" if not events else None,
+                credential_index=index,
+                credential_count=len(api_keys),
             )
-        return [], _odds_source_info(
-            ODDS_API_SOURCE_KEY,
-            "error",
-            _provider_error_message(exc, "multi-bookmaker odds source failed"),
-            quota=getattr(exc, "quota", None),
-            code=getattr(exc, "code", "provider_error"),
+            if key_failures:
+                source["credentialFailures"] = key_failures
+            return events, source
+        except OddsProviderError as exc:
+            last_error = exc
+            key_failures.append(_credential_failure(exc, index))
+            if exc.code in retryable_key_errors and index < len(api_keys):
+                continue
+            break
+        except (httpx.HTTPError, json.JSONDecodeError) as exc:
+            last_error = exc
+            break
+
+    cached = _read_odds_api_cache(cache_key)
+    if cached and _cache_age_seconds(cached) <= ODDS_API_STALE_GRACE_SECONDS:
+        source = _odds_source_info(
+            f"{ODDS_API_SOURCE_KEY}-cache",
+            "stale",
+            _provider_error_message(last_error, "using stale multi-bookmaker odds cache"),
+            fetched_at=cached.get("fetchedAt"),
+            quota=(getattr(last_error, "quota", None) or cached.get("quota")),
+            credential_count=len(api_keys),
         )
+        if key_failures:
+            source["credentialFailures"] = key_failures
+        return list(cached.get("data") or []), source
+    source = _odds_source_info(
+        ODDS_API_SOURCE_KEY,
+        "error",
+        _provider_error_message(last_error, "multi-bookmaker odds source failed"),
+        quota=getattr(last_error, "quota", None),
+        code=getattr(last_error, "code", "provider_error"),
+        credential_count=len(api_keys),
+    )
+    if key_failures:
+        source["credentialFailures"] = key_failures
+    return [], source
 
 
 def enrich_events_with_the_odds_api(
@@ -213,11 +250,19 @@ def enrich_events_with_the_odds_api(
 
 
 class OddsProviderError(Exception):
-    def __init__(self, code: str, message: str, quota: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        quota: dict[str, str] | None = None,
+        *,
+        key_index: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.quota = quota or {}
+        self.key_index = key_index
 
 
 def normalize_the_odds_api_odds(
@@ -883,12 +928,22 @@ def _team_match_score(source_name: Any, team: dict[str, Any]) -> int:
         _norm_name(team.get("code")),
     }
     aliases.update(_norm_name(item) for item in team.get("aliases") or [])
+    aliases = _expand_country_aliases(aliases)
     aliases.discard("")
     if source in aliases:
         return 2
     if any(source in alias or alias in source for alias in aliases if len(alias) >= 4):
         return 1
     return 0
+
+
+def _expand_country_aliases(names: set[str]) -> set[str]:
+    expanded = set(names)
+    for canonical, aliases in COUNTRY_NAME_ALIASES.items():
+        normalized_aliases = {_norm_name(canonical), *(_norm_name(alias) for alias in aliases)}
+        if expanded & normalized_aliases:
+            expanded.update(normalized_aliases)
+    return expanded
 
 
 def _odds_api_outcome_identity(raw_outcome: dict[str, Any], event: dict[str, Any], market_key: str) -> dict[str, Any] | None:
@@ -1113,6 +1168,8 @@ def _format_line_point(value: Any) -> str:
         numeric = float(value)
     except (TypeError, ValueError):
         return "unknown"
+    if abs(numeric) < 0.001:
+        numeric = 0.0
     return f"{numeric:.3f}".rstrip("0").rstrip(".")
 
 
@@ -1186,7 +1243,7 @@ def _load_odds_api_fixture(path: Path) -> tuple[list[dict[str, Any]], dict[str, 
 
 def _odds_api_window(start_date: date, end_date: date, tz: ZoneInfo) -> tuple[str, str]:
     start_dt = datetime.combine(start_date - timedelta(days=1), datetime_time.min, tzinfo=tz).astimezone(timezone.utc)
-    end_dt = datetime.combine(end_date + timedelta(days=1), datetime_time.max, tzinfo=tz).astimezone(timezone.utc)
+    end_dt = datetime.combine(end_date + timedelta(days=1), datetime_time(23, 59, 59), tzinfo=tz).astimezone(timezone.utc)
     return start_dt.isoformat().replace("+00:00", "Z"), end_dt.isoformat().replace("+00:00", "Z")
 
 
@@ -1263,6 +1320,8 @@ def _odds_source_info(
     quota: dict[str, str] | None = None,
     code: str | None = None,
     fixture: bool = False,
+    credential_index: int | None = None,
+    credential_count: int | None = None,
 ) -> dict[str, Any]:
     info = {
         "source": source,
@@ -1277,6 +1336,10 @@ def _odds_source_info(
         info["code"] = code
     if fixture:
         info["fixture"] = True
+    if credential_index is not None:
+        info["credentialIndex"] = credential_index
+    if credential_count is not None:
+        info["credentialCount"] = credential_count
     return info
 
 
@@ -1284,6 +1347,35 @@ def _provider_error_message(exc: Exception, fallback: str) -> str:
     if isinstance(exc, OddsProviderError):
         return exc.message
     return fallback
+
+
+def _credential_failure(exc: OddsProviderError, index: int) -> dict[str, Any]:
+    failure: dict[str, Any] = {
+        "credentialIndex": index,
+        "code": exc.code,
+    }
+    if exc.quota:
+        failure["quota"] = exc.quota
+    return failure
+
+
+def _odds_api_keys() -> list[str]:
+    keys: list[str] = []
+    for value in (os.environ.get("ODDS_API_KEY"), os.environ.get("ODDS_API_KEYS")):
+        for item in _split_secret_list(value):
+            if item and item not in keys:
+                keys.append(item)
+    return keys
+
+
+def _split_secret_list(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [
+        item.strip()
+        for item in re.split(r"[\s,;]+", value)
+        if item.strip()
+    ]
 
 
 def _csv(value: str | None, default: str) -> list[str]:
