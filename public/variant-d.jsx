@@ -60,6 +60,11 @@ const VariantD = function VariantD() {
 
   const days = scheduleData?.days || [];
   const eventsByDay = scheduleData?.eventsByDay || {};
+  const scheduleContext = React.useMemo(() => ({
+    start: scheduleData?.requestContext?.start || days[0]?.key,
+    days: scheduleData?.requestContext?.days || scheduleData?.dayCount || days.length || 3,
+    tz: scheduleData?.requestContext?.tz || scheduleData?.timezone || 'Asia/Shanghai',
+  }), [scheduleData, days]);
   const day = days[activeDay] || days[0];
   const allEvents = day ? (eventsByDay[day.key] || []) : [];
 
@@ -189,7 +194,7 @@ const VariantD = function VariantD() {
 
       <Footer scheduleData={scheduleData} lastFetchAt={lastFetchAt} />
 
-      {selected && <DetailPanel event={selected} onClose={() => setSelected(null)} />}
+      {selected && <DetailPanel event={selected} onClose={() => setSelected(null)} scheduleContext={scheduleContext} />}
     </div>
   );
 };
@@ -203,14 +208,17 @@ function LoadingSkeleton() {
   return (
     <div className="vd-root vd-loading-root">
       <header className="vd-topbar">
-        <div className="vd-brand">
-          <div className="vd-brand-mark">SK</div>
-          <div className="vd-brand-text">
-            <div className="vd-brand-name">SportsBoard</div>
-            <div className="vd-brand-sub">正在加载赛事数据</div>
+        <div className="vd-topbar-left">
+          <div className="vd-brand">
+            <div className="vd-brand-text">
+              <div className="vd-brand-name">看球啦</div>
+            </div>
           </div>
         </div>
-        <ThemeToggle />
+        <div className="vd-topbar-center" />
+        <div className="vd-topbar-right">
+          <ThemeToggle />
+        </div>
       </header>
       <main className="vd-loading-main">
         <div className="vd-loading-line vd-loading-line-wide" />
@@ -265,10 +273,8 @@ function TopBar({ onMenu, activeDay, liveCount, loading }) {
           </span>
         </button>
         <div className="vd-brand">
-          <div className="vd-brand-mark">SK</div>
           <div className="vd-brand-text">
-            <div className="vd-brand-name">SportsBoard</div>
-            <div className="vd-brand-sub">每日 3 日预报 · 全球赛事</div>
+            <div className="vd-brand-name">看球啦</div>
           </div>
         </div>
       </div>
@@ -277,7 +283,7 @@ function TopBar({ onMenu, activeDay, liveCount, loading }) {
         <div className="vd-pill">
           <span className="vd-pill-label">{activeDay.label}</span>
           <span className="vd-pill-sep">·</span>
-          <span className="vd-pill-day">{activeDay.dayNum} {activeDay.month}</span>
+          <span className="vd-pill-day">{activeDay.dayNum} {formatMonthLabel(activeDay.month)}</span>
           <span className="vd-pill-sep">·</span>
           <span className="vd-pill-wd">{activeDay.weekday}</span>
         </div>
@@ -294,7 +300,7 @@ function TopBar({ onMenu, activeDay, liveCount, loading }) {
           <div className="vd-live-pill">
             <span className="vd-live-dot" />
             <span className="vd-live-num">{liveCount}</span>
-            <span className="vd-live-text">LIVE</span>
+            <span className="vd-live-text">直播</span>
           </div>
         )}
         <ThemeToggle />
@@ -364,7 +370,7 @@ function Sidebar({ filter, toggleSport, toggleStatus, clearAll, sportCounts, sta
           <div className="vd-side-label">状态</div>
           <div className="vd-status-grid">
             <StatusChip
-              label="Live"
+              label="直播中"
               count={statusCounts.live}
               active={filter.statuses.has('live')}
               onClick={() => toggleStatus('live')}
@@ -435,12 +441,12 @@ function DateTabs({ days, active, onSelect, eventCounts }) {
             onClick={() => onSelect(i)}
           >
             <div className="vd-tab-day-row">
-              <span className="vd-tab-num">{d.dayNum}</span>
-              <div className="vd-tab-meta">
-                <span className="vd-tab-month">{d.month}</span>
-                <span className="vd-tab-wd">{d.date}</span>
+                <span className="vd-tab-num">{d.dayNum}</span>
+                <div className="vd-tab-meta">
+                  <span className="vd-tab-month">{formatMonthLabel(d.month)}</span>
+                  <span className="vd-tab-wd">{formatShortWeekday(d)}</span>
+                </div>
               </div>
-            </div>
             <div className="vd-tab-foot">
               <span className="vd-tab-label">{d.label}</span>
               <span className="vd-tab-sep">·</span>
@@ -476,14 +482,14 @@ function HeroCard({ event, onClick }) {
         <div className="vd-hero-head">
           <div className="vd-hero-kicker">
             <span className="vd-hero-kicker-dot" />
-            <span>{event.kicker || getSportName(event)}</span>
+            <span>{getEventKicker(event)}</span>
           </div>
           <div className="vd-hero-right">
             {event.status === 'live' && (
               <div className="vd-hero-live">
                 <span className="vd-live-dot" />
                 <span className="vd-hero-clock">{event.clock}</span>
-                <span className="vd-hero-live-text">LIVE</span>
+                <span className="vd-hero-live-text">直播</span>
               </div>
             )}
             {event.status === 'upcoming' && (
@@ -510,15 +516,15 @@ function HeroCard({ event, onClick }) {
           )}
         </div>
 
-        {event.story && event.sport !== 'tennis' && (
-          <p className="vd-hero-story">"{event.story}"</p>
+        {getEventStory(event) && event.sport !== 'tennis' && (
+          <p className="vd-hero-story">{getEventStory(event)}</p>
         )}
 
         <div className="vd-hero-foot">
           <div className="vd-hero-meta">
             <span className="vd-hero-venue">
               <PinIcon />
-              {event.venue || event.circuit}
+              {displayVenue(event.venue || event.circuit)}
             </span>
             {event.broadcast && event.broadcast.length > 0 && (
               <span className="vd-hero-broadcast">
@@ -542,39 +548,69 @@ function MatchupHeroBody({ event, color }) {
   const isFinal = event.status === 'final';
   const hasScore = event.away.score !== undefined && event.away.score !== null
     && event.home.score !== undefined && event.home.score !== null;
+  const showLines = (live || isFinal) && event.linescores && event.linescores.away && event.linescores.away.length > 0;
   return (
-    <div className="vd-hero-matchup">
-      <HeroTeam team={event.away} score={event.away.score} color={color} live={live} position="away" />
-      <div className="vd-hero-matchup-center">
-        {hasScore ? (
-          <div className="vd-hero-matchup-score">
-            <span className={'vd-hero-matchup-num' + (live ? ' vd-hero-matchup-num-live' : '')}>{event.away.score}</span>
-            <span className="vd-hero-matchup-sep">–</span>
-            <span className={'vd-hero-matchup-num' + (live ? ' vd-hero-matchup-num-live' : '')}>{event.home.score}</span>
-          </div>
-        ) : (
-          <>
+    <div className="vd-hero-matchup-wrap">
+      <div className="vd-hero-matchup">
+        <HeroTeam team={event.away} score={event.away.score} color={color} live={live} position="away" />
+        <div className="vd-hero-matchup-center">
+          {hasScore ? (
+            <div className="vd-hero-matchup-score">
+              <span className={'vd-hero-matchup-num' + (live ? ' vd-hero-matchup-num-live' : '')}>{event.away.score}</span>
+              <span className="vd-hero-matchup-sep">–</span>
+              <span className={'vd-hero-matchup-num' + (live ? ' vd-hero-matchup-num-live' : '')}>{event.home.score}</span>
+            </div>
+          ) : (
+            <div className="vd-hero-vs vd-hero-vs-main">
+              <span className="vd-hero-vs-line" />
+              <span className="vd-hero-vs-text">VS</span>
+              <span className="vd-hero-vs-line" />
+            </div>
+          )}
+          {showLines && (
+            <div className="vd-hero-matchup-lines">
+              {event.linescores.away.map((v, i) => (
+                <span key={`away-${i}`} className="vd-hero-matchup-line-cell">{v}</span>
+              ))}
+              <span className="vd-hero-matchup-line-sep" />
+              {event.linescores.home.map((v, i) => (
+                <span key={`home-${i}`} className="vd-hero-matchup-line-cell">{v}</span>
+              ))}
+            </div>
+          )}
+          {live && event.clock && (
+            <div className="vd-hero-matchup-clock">{event.clock}</div>
+          )}
+        </div>
+        <HeroTeam team={event.home} score={event.home.score} color={color} live={live} position="home" />
+      </div>
+
+      <div className="vd-hero-matchup-mobile">
+        <HeroMobileTeamRow team={event.away} score={event.away.score} color={color} live={live} />
+        <HeroMobileTeamRow team={event.home} score={event.home.score} color={color} live={live} />
+        {!hasScore && (
+          <div className="vd-hero-mobile-vs">
             <span className="vd-hero-vs-line" />
             <span className="vd-hero-vs-text">VS</span>
             <span className="vd-hero-vs-line" />
-          </>
+          </div>
         )}
-        {(live || isFinal) && event.linescores && event.linescores.away && event.linescores.away.length > 0 && (
-          <div className="vd-hero-matchup-lines">
-            {event.linescores.away.map((v, i) => (
-              <span key={`away-${i}`} className="vd-hero-matchup-line-cell">{v}</span>
-            ))}
-            <span className="vd-hero-matchup-line-sep" />
-            {event.linescores.home.map((v, i) => (
-              <span key={`home-${i}`} className="vd-hero-matchup-line-cell">{v}</span>
-            ))}
+        {showLines && (
+          <div className="vd-hero-mobile-lines">
+            <div className="vd-hero-mobile-line-row">
+              <span>{event.away.code || '客'}</span>
+              {event.linescores.away.map((v, i) => <span key={`ma${i}`}>{v}</span>)}
+            </div>
+            <div className="vd-hero-mobile-line-row">
+              <span>{event.home.code || '主'}</span>
+              {event.linescores.home.map((v, i) => <span key={`mh${i}`}>{v}</span>)}
+            </div>
           </div>
         )}
         {live && event.clock && (
           <div className="vd-hero-matchup-clock">{event.clock}</div>
         )}
       </div>
-      <HeroTeam team={event.home} score={event.home.score} color={color} live={live} position="home" />
     </div>
   );
 }
@@ -584,12 +620,27 @@ function HeroTeam({ team, score, color, live, position }) {
     <div className={'vd-hero-team vd-hero-team-' + position}>
       <TeamLogo team={team} className="vd-hero-team-mark" color={color} />
       <div className="vd-hero-team-info">
-        <div className="vd-hero-team-name">{team.name}</div>
+        <div className="vd-hero-team-name">{displayTeamName(team)}</div>
         <div className="vd-hero-team-sub">
-          {team.city && <span>{team.city}</span>}
-          {team.record && <span className="vd-hero-team-dot">·</span> && <span>{team.record}</span>}
-          {team.rank && <span className="vd-hero-team-dot">·</span> && <span>#{team.rank}</span>}
+          {displayTeamCity(team) && <span>{displayTeamCity(team)}</span>}
+          {team.record && <><span className="vd-hero-team-dot">·</span><span>{team.record}</span></>}
+          {team.rank && <><span className="vd-hero-team-dot">·</span><span>第 {team.rank}</span></>}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function HeroMobileTeamRow({ team, score, color, live }) {
+  return (
+    <div className="vd-hero-mobile-row">
+      <TeamLogo team={team} className="vd-hero-mobile-mark" color={color} />
+      <div className="vd-hero-mobile-info">
+        <div className="vd-hero-mobile-name">{displayTeamName(team)}</div>
+        <div className="vd-hero-mobile-sub">{formatTeamSub(team)}</div>
+      </div>
+      <div className={'vd-hero-mobile-score' + (live ? ' vd-hero-mobile-score-live' : '')}>
+        {score !== undefined && score !== null ? score : '待定'}
       </div>
     </div>
   );
@@ -635,8 +686,8 @@ function TennisHeroBody({ event, color }) {
 function TennisHeroPlayer({ player }) {
   return (
     <div className="vd-hero-tennis-player">
-      <div className="vd-hero-team-name" style={{ fontSize: 20 }}>{player.name}</div>
-      <div className="vd-hero-team-sub">#{player.rank} · {player.tour === 'wta' ? 'WTA' : 'ATP'}</div>
+      <div className="vd-hero-team-name" style={{ fontSize: 20 }}>{displayTeamName(player)}</div>
+      <div className="vd-hero-team-sub">第 {player.rank} · {player.tour === 'wta' ? 'WTA' : 'ATP'}</div>
     </div>
   );
 }
@@ -672,14 +723,14 @@ function TennisScoreboard({ sets, setsWon, currentSet, live, color, compact, den
       </div>
     );
   }
-  const total = `Sets ${setsWon.away} – ${setsWon.home}`;
+  const total = `盘分 ${setsWon.away} – ${setsWon.home}`;
   return (
     <div
       className={'vd-ts ' + (compact ? 'vd-ts-compact' : '') + (dense ? ' vd-ts-dense' : '')}
       style={{ '--vd-ts-cols': setCount }}
     >
       <div className="vd-ts-head">
-        <span className="vd-ts-head-num">SETS</span>
+        <span className="vd-ts-head-num">盘分</span>
         <span className="vd-ts-head-total">{total}</span>
       </div>
       <div className="vd-ts-row vd-ts-row-labels">
@@ -804,9 +855,10 @@ function EventCard({ event, onClick }) {
           <MatchupCardMid event={event} />
         )}
       </div>
+      {event.sport === 'wc' && <WorldCupCardSignals event={event} />}
       <div className="vd-card-foot">
         <span className="vd-card-venue">
-          {event.venue || event.circuit}
+          {displayVenue(event.venue || event.circuit)}
         </span>
         <div className="vd-card-right">
           {isFinal ? (
@@ -823,6 +875,25 @@ function EventCard({ event, onClick }) {
   );
 }
 
+function WorldCupCardSignals({ event }) {
+  const odds = event.odds;
+  const analysis = event.analysis;
+  const quality = event.dataQuality || [];
+  if (!odds && !analysis && quality.length === 0) return null;
+  const stale = quality.some((item) => item.code === 'odds_stale');
+  const missing = quality.some((item) => item.code === 'odds_missing');
+  const balanced = odds?.confidence === 'balanced';
+  const badge = stale ? '赔率过期' : missing ? '暂无赔率' : balanced ? '市场接近' : odds ? '市场赔率' : '数据有限';
+  return (
+    <div className="vd-wc-card-signals">
+      <span className={'vd-wc-card-badge' + (stale || missing ? ' vd-wc-card-badge-warn' : '')}>{badge}</span>
+      <span className="vd-wc-card-summary">
+        {odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : (analysis?.headline || '等待更多数据')}
+      </span>
+    </div>
+  );
+}
+
 function MatchupCardMid({ event }) {
   const isLive = event.status === 'live';
   const hasScore = event.away.score !== undefined && event.away.score !== null
@@ -831,8 +902,8 @@ function MatchupCardMid({ event }) {
     && event.linescores.away && event.linescores.away.length > 0;
   // Prefer the city for cards (compact) — falls back to full name for sports
   // like tennis or world cup where the "name" already is the short form.
-  const awayLabel = event.away.city || event.away.name;
-  const homeLabel = event.home.city || event.home.name;
+  const awayLabel = displayTeamLabel(event.away);
+  const homeLabel = displayTeamLabel(event.home);
   return (
     <div className="vd-card-matchup">
       <div className="vd-card-team">
@@ -881,11 +952,11 @@ function TennisCardMid({ event }) {
     return (
       <div className="vd-card-tennis">
         <div className="vd-card-tennis-player">
-          <span className="vd-card-tennis-name">{event.away.name}</span>
+          <span className="vd-card-tennis-name">{displayTeamName(event.away)}</span>
         </div>
         <span className="vd-card-vs">VS</span>
         <div className="vd-card-tennis-player vd-card-tennis-right">
-          <span className="vd-card-tennis-name">{event.home.name}</span>
+          <span className="vd-card-tennis-name">{displayTeamName(event.home)}</span>
         </div>
       </div>
     );
@@ -914,7 +985,7 @@ function TennisCardMid({ event }) {
   return (
     <div className="vd-card-tennis">
       <div className="vd-card-tennis-head">
-        <span className="vd-card-tennis-name">{event.away.name}</span>
+        <span className="vd-card-tennis-name">{displayTeamName(event.away)}</span>
         <span className="vd-card-tennis-sets-won">{setsWon.away}</span>
       </div>
       <div className="vd-card-tennis-sets">
@@ -922,7 +993,7 @@ function TennisCardMid({ event }) {
       </div>
       <div className="vd-card-tennis-head vd-card-tennis-head-right">
         <span className="vd-card-tennis-sets-won">{setsWon.home}</span>
-        <span className="vd-card-tennis-name">{event.home.name}</span>
+        <span className="vd-card-tennis-name">{displayTeamName(event.home)}</span>
       </div>
     </div>
   );
@@ -958,11 +1029,10 @@ function Footer({ scheduleData, lastFetchAt }) {
   return (
     <footer className="vd-foot">
       <div className="vd-foot-inner">
-        <div className="vd-foot-brand">SportsBoard</div>
+        <div className="vd-foot-brand">看球啦</div>
         <div className="vd-foot-meta">
-          <div>每日 3 日预报 · 全球赛事</div>
           <div className="vd-foot-mute">
-            {scheduleData ? `Live API · ${formatTime(scheduleData.generatedAt)} · ${scheduleData.timezone}` : 'Live API'}
+            {scheduleData ? `实时数据 · ${formatTime(scheduleData.generatedAt)} · ${formatTimezone(scheduleData.timezone)}` : '实时数据'}
             {lastFetchAt ? ` · 本地刷新 ${formatTime(lastFetchAt)}` : ''}
           </div>
         </div>
@@ -974,7 +1044,7 @@ function Footer({ scheduleData, lastFetchAt }) {
 // =============================================================
 // Detail Panel
 // =============================================================
-function DetailPanel({ event, onClose }) {
+function DetailPanel({ event, onClose, scheduleContext }) {
   const color = getSportColor(event);
   React.useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
@@ -991,7 +1061,7 @@ function DetailPanel({ event, onClose }) {
         <div className="vd-dp-band" style={{ background: color }} />
         <div className="vd-dp-head">
           <div className="vd-dp-kicker">
-            <span className="vd-eyebrow" style={{ color: color }}>{event.kicker || getSportName(event)}</span>
+            <span className="vd-eyebrow" style={{ color: color }}>{getEventKicker(event)}</span>
           </div>
           <button className="vd-dp-close" onClick={onClose} aria-label="关闭">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
@@ -1000,7 +1070,7 @@ function DetailPanel({ event, onClose }) {
           </button>
         </div>
         {event.headline && (
-          <h2 className="vd-dp-title">{event.headline}</h2>
+          <h2 className="vd-dp-title">{getEventTitle(event)}</h2>
         )}
         {event.byline && (
           <div className="vd-dp-byline">{event.byline}</div>
@@ -1012,7 +1082,7 @@ function DetailPanel({ event, onClose }) {
               {event.status === 'live' && (
                 <>
                   <span className="vd-live-dot" />
-                  <span style={{ color: 'var(--live)' }}>LIVE</span>
+                  <span style={{ color: 'var(--live)' }}>直播</span>
                   <span style={{ marginLeft: 8, color: 'var(--text-primary)' }}>{event.clock}</span>
                 </>
               )}
@@ -1034,10 +1104,12 @@ function DetailPanel({ event, onClose }) {
             : <DetailMatchup event={event} color={color} />}
         </div>
 
-        {event.story && (
+        {event.sport === 'wc' && <WorldCupAnalysisPanel event={event} color={color} scheduleContext={scheduleContext} />}
+
+        {getEventStory(event) && (
           <div className="vd-dp-story" style={{ borderLeftColor: color }}>
             <div className="vd-eyebrow">本场看点</div>
-            <p>{event.story}</p>
+            <p>{getEventStory(event)}</p>
           </div>
         )}
 
@@ -1050,7 +1122,7 @@ function DetailPanel({ event, onClose }) {
         )}
 
         <div className="vd-dp-info">
-          <DetailRow label="场馆" value={event.venue || event.circuit} />
+          <DetailRow label="场馆" value={displayVenue(event.venue || event.circuit)} />
           {event.attendance && <DetailRow label="观众" value={event.attendance} />}
           {event.series && <DetailRow label="系列赛" value={event.series} />}
           {event.circuitLen && <DetailRow label="赛道长度" value={event.circuitLen} />}
@@ -1071,6 +1143,307 @@ function DetailPanel({ event, onClose }) {
           <button className="vd-dp-btn">提醒我</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
+  const odds = event.odds;
+  const analysis = event.analysis || {};
+  const quality = event.dataQuality || [];
+  const confidence = odds?.confidence || analysis.confidence || 'data_limited';
+  return (
+    <section className="vd-wc-panel" aria-label="世界杯赔率分析">
+      <div className="vd-wc-panel-head">
+        <div>
+          <div className="vd-eyebrow">市场概率 · 历史背景</div>
+          <div className="vd-wc-headline">
+            {localizeWorldCupText(analysis.headline || '目前数据还不完整，只能先看赛程和球队背景。')}
+          </div>
+        </div>
+        <span className={'vd-wc-confidence vd-wc-confidence-' + confidence}>
+          {formatWorldCupConfidence(confidence)}
+        </span>
+      </div>
+
+      <WorldCupDataQuality notices={quality} />
+
+      {odds ? (
+        <WorldCupProbabilityRows event={event} odds={odds} />
+      ) : (
+        <div className="vd-wc-empty">
+          <div className="vd-wc-empty-title">暂无当前赔率</div>
+          <div className="vd-wc-empty-text">可以先看球队背景；临近开赛时再刷新，数据可能会补齐。</div>
+        </div>
+      )}
+
+      <WorldCupContextCards contexts={event.teamContext || []} />
+      <WorldCupReasons analysis={analysis} />
+      {odds?.beginnerHelp && <WorldCupBeginnerHelp items={odds.beginnerHelp} />}
+      <WorldCupAIAnalysis event={event} color={color} scheduleContext={scheduleContext} />
+
+      {(analysis.responsibleUseText || analysis.noGuaranteeText || odds) && (
+        <div className="vd-wc-responsible">
+          {analysis.responsibleUseText || '赔率只是市场信号和看球参考，不是下注建议。'}
+          {' '}
+          {analysis.noGuaranteeText || '足球有不确定性，概率不能当成结果承诺。'}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorldCupProbabilityRows({ event, odds }) {
+  const primary = odds.primaryMarket || {};
+  const outcomes = [...(primary.outcomes || [])].sort((a, b) => {
+    const order = { home: 0, draw: 1, away: 2, advance_home: 0, advance_away: 1 };
+    return (order[a.outcomeKey] ?? 9) - (order[b.outcomeKey] ?? 9);
+  });
+  const adjusted = outcomes.some((item) => item.marginAdjustedProbability != null);
+  const movement = outcomes.find((item) => item.movement)?.movement;
+  return (
+    <div className="vd-wc-market">
+      <div className="vd-wc-market-meta">
+        <span>{formatWorldCupMarketType(primary.marketType, primary.marketLabel)}</span>
+        {primary.providerName && <span>{primary.providerName}</span>}
+        {primary.freshness?.state && <span>{formatWorldCupFreshness(primary.freshness)}</span>}
+      </div>
+      <div className="vd-wc-prob-grid">
+        {outcomes.map((outcome) => {
+          const probability = adjusted ? outcome.marginAdjustedProbability : outcome.rawImpliedProbability;
+          return (
+            <div key={outcome.outcomeKey} className="vd-wc-prob-row">
+              <div className="vd-wc-prob-main">
+                <span className="vd-wc-prob-label">{displayWorldCupOutcome(event, outcome)}</span>
+                <span className="vd-wc-odds">{formatAmericanOdds(outcome.americanOdds)}</span>
+              </div>
+              <div className="vd-wc-prob-bar" aria-hidden="true">
+                <span style={{ width: `${Math.max(4, Math.min(100, (probability || 0) * 100))}%` }} />
+              </div>
+              <div className="vd-wc-prob-val">
+                {formatPercent(probability)}
+                <span>{adjusted ? '调整后概率' : '原始隐含概率'}</span>
+              </div>
+              {outcome.movement && (
+                <div className={'vd-wc-move vd-wc-move-' + outcome.movement.direction}>
+                  {formatWorldCupMovement(outcome.movement)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {primary.overround != null && (
+        <div className="vd-wc-market-note">
+          已扣除约 {formatPercent(primary.overround, 1)} 的庄家利润，方便比较三种结果。
+        </div>
+      )}
+      {movement && (
+        <div className="vd-wc-market-note">
+          变化基准：{movement.baseline === 'previous_snapshot' ? '上次本地快照' : '开盘赔率'}。
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorldCupContextCards({ contexts }) {
+  if (!contexts || contexts.length === 0) return null;
+  return (
+    <div className="vd-wc-context">
+      {contexts.map((context) => (
+        <div key={`${context.side}-${context.teamId}`} className="vd-wc-context-card">
+          <div className="vd-wc-context-team">{context.teamId || (context.side === 'home' ? '主队' : '客队')}</div>
+          <div>{localizeWorldCupText(context.rankLabel)}</div>
+          <div>{localizeWorldCupText(context.historyLabel)}</div>
+          <div>{localizeWorldCupText(context.formLabel)}</div>
+          {context.limitations && context.limitations.length > 0 && (
+            <span className="vd-wc-low-confidence">数据有限：{localizeWorldCupText(context.limitations[0])}</span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function WorldCupReasons({ analysis }) {
+  const supporting = analysis.supportingReasons || [];
+  const caution = analysis.cautionReasons || [];
+  if (supporting.length === 0 && caution.length === 0) return null;
+  return (
+    <div className="vd-wc-reasons">
+      <WorldCupReasonList title="支持因素" reasons={supporting} />
+      <WorldCupReasonList title="风险和不确定" reasons={caution} caution />
+    </div>
+  );
+}
+
+function WorldCupReasonList({ title, reasons, caution }) {
+  if (!reasons || reasons.length === 0) return null;
+  return (
+    <div className={'vd-wc-reason-list' + (caution ? ' vd-wc-reason-list-caution' : '')}>
+      <div className="vd-wc-reason-title">{title}</div>
+      {reasons.slice(0, 4).map((reason, index) => (
+        <div key={`${reason.type}-${index}`} className="vd-wc-reason">
+          <span>{localizeWorldCupText(reason.label || '提示')}</span>
+          <p>{localizeWorldCupText(reason.summary)}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function WorldCupDataQuality({ notices }) {
+  if (!notices || notices.length === 0) return null;
+  return (
+    <div className="vd-wc-quality">
+      {notices.slice(0, 4).map((notice, index) => (
+        <span key={`${notice.code}-${index}`} className={'vd-wc-quality-pill vd-wc-quality-' + (notice.severity || 'info')}>
+          {formatDataQualityCode(notice.code)} · {notice.message}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function WorldCupBeginnerHelp({ items }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <details className="vd-wc-help">
+      <summary>新手看赔率小词典</summary>
+      <div className="vd-wc-help-list">
+        {items.map((item) => (
+          <div key={item.term} className="vd-wc-help-item">
+            <span>{translateWorldCupTerm(item.term)}</span>
+            <p>{translateWorldCupHelp(item.summary)}</p>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function WorldCupAIAnalysis({ event, color, scheduleContext }) {
+  const [state, setState] = React.useState({ status: 'idle', data: null, error: null });
+  React.useEffect(() => {
+    setState({ status: 'idle', data: null, error: null });
+  }, [event.id]);
+
+  const loading = state.status === 'loading';
+  const canRequest = event.aiAnalysisAvailable && !loading;
+  const requestAnalysis = async () => {
+    if (!canRequest) return;
+    setState({ status: 'loading', data: null, error: null });
+    try {
+      const resp = await fetch(`/api/wc/matches/${encodeURIComponent(event.id)}/ai-analysis`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scheduleContext }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.status === 'ok' && data.analysis) {
+        setState({ status: data.cacheStatus === 'hit' ? 'cached' : 'success', data, error: null });
+        return;
+      }
+      setState({
+        status: data.status || 'failed',
+        data: null,
+        error: {
+          code: data.error?.code || 'failed',
+          message: data.error?.message || 'AI 分析暂时不可用。',
+          retryable: data.error?.retryable !== false,
+          dataLimitations: data.dataLimitations || [],
+        },
+      });
+    } catch {
+      setState({
+        status: 'failed',
+        data: null,
+        error: { code: 'network_error', message: '无法连接到本地后端，请稍后再试。', retryable: true, dataLimitations: [] },
+      });
+    }
+  };
+
+  return (
+    <div className="vd-wc-ai">
+      <div className="vd-wc-ai-head">
+        <div>
+          <div className="vd-eyebrow">AI 分析</div>
+          <div className="vd-wc-ai-sub">基于本场已有赔率、球队背景和数据质量生成通俗解读。</div>
+        </div>
+        <button
+          className="vd-wc-ai-btn"
+          type="button"
+          onClick={requestAnalysis}
+          disabled={!canRequest}
+          aria-busy={loading ? 'true' : 'false'}
+          style={{ '--accent': color }}
+        >
+          {loading ? '分析中...' : 'AI 分析'}
+        </button>
+      </div>
+      {!event.aiAnalysisAvailable && (
+        <div className="vd-wc-ai-state">这场比赛的数据还不足，暂时不能生成 AI 分析。</div>
+      )}
+      {loading && <div className="vd-wc-ai-state">正在读取当前比赛数据，不会向前端暴露 API key。</div>}
+      {state.error && <WorldCupAIError error={state.error} status={state.status} />}
+      {state.data?.analysis && <WorldCupAIResult result={state.data} />}
+    </div>
+  );
+}
+
+function WorldCupAIError({ error, status }) {
+  const title = {
+    not_configured: '后端还没配置 DeepSeek key',
+    data_insufficient: '当前数据还不够完整',
+    in_progress: '这场比赛正在分析中',
+    rate_limited: 'AI 服务暂时限流',
+    failed: 'AI 分析暂时失败',
+  }[status] || 'AI 分析暂时不可用';
+  return (
+    <div className="vd-wc-ai-error">
+      <div className="vd-wc-ai-error-title">{title}</div>
+      <p>{formatWorldCupAIErrorMessage(error)}</p>
+      {error.dataLimitations && error.dataLimitations.length > 0 && (
+        <ul>
+          {error.dataLimitations.map((item) => <li key={item}>{localizeWorldCupText(item)}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function WorldCupAIResult({ result }) {
+  const analysis = result.analysis;
+  return (
+    <div className="vd-wc-ai-result">
+      <div className="vd-wc-ai-cache">
+        {result.cacheStatus === 'hit' ? '缓存结果' : '新生成'} · {formatTime(result.generatedAt)}
+      </div>
+      <div className="vd-wc-ai-summary">{analysis.summary}</div>
+      <WorldCupAISection title="市场/赔率怎么看" body={analysis.marketView} />
+      <WorldCupAISection title="历史和实力怎么看" body={analysis.historyAndStrengthView} />
+      <WorldCupAISection title="主要支持因素" items={analysis.supportingFactors} />
+      <WorldCupAISection title="主要风险或不确定" items={analysis.riskFactors} />
+      <WorldCupAISection title="给普通球迷的通俗解读" body={analysis.fanTakeaway} />
+      {analysis.dataLimitations && analysis.dataLimitations.length > 0 && (
+        <WorldCupAISection title="数据限制" items={analysis.dataLimitations} />
+      )}
+      <div className="vd-wc-ai-responsible">{analysis.responsibleUseText}</div>
+    </div>
+  );
+}
+
+function WorldCupAISection({ title, body, items }) {
+  return (
+    <div className="vd-wc-ai-section">
+      <div className="vd-wc-ai-section-title">{title}</div>
+      {body && <p>{body}</p>}
+      {items && items.length > 0 && (
+        <ul>
+          {items.map((item) => <li key={item}>{item}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
@@ -1100,8 +1473,8 @@ function DetailMatchup({ event, color }) {
       <div className="vd-dp-team">
         <TeamLogo team={event.away} className="vd-dp-team-mark" />
         <div className="vd-dp-team-info">
-          <div className="vd-dp-team-name">{event.away.name}</div>
-          <div className="vd-dp-team-sub">{event.away.city}{event.away.record && ` · ${event.away.record}`}{event.away.rank && ` · #${event.away.rank}`}</div>
+          <div className="vd-dp-team-name">{displayTeamName(event.away)}</div>
+          <div className="vd-dp-team-sub">{formatTeamSub(event.away)}</div>
         </div>
         {hasScore && (
           <div className={'vd-dp-team-score' + (isLive ? ' vd-dp-team-score-live' : '')}>
@@ -1113,8 +1486,8 @@ function DetailMatchup({ event, color }) {
       <div className="vd-dp-team">
         <TeamLogo team={event.home} className="vd-dp-team-mark" color={color} />
         <div className="vd-dp-team-info">
-          <div className="vd-dp-team-name">{event.home.name}</div>
-          <div className="vd-dp-team-sub">{event.home.city}{event.home.record && ` · ${event.home.record}`}{event.home.rank && ` · #${event.home.rank}`}</div>
+          <div className="vd-dp-team-name">{displayTeamName(event.home)}</div>
+          <div className="vd-dp-team-sub">{formatTeamSub(event.home)}</div>
         </div>
         {hasScore && (
           <div className={'vd-dp-team-score' + (isLive ? ' vd-dp-team-score-live' : '')}>
@@ -1162,13 +1535,13 @@ function DetailTennis({ event, color }) {
     return (
       <div className="vd-dp-tennis">
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-team-name">{event.away.name}</div>
-          <div className="vd-dp-team-sub">#{event.away.rank} · {event.away.tour === 'wta' ? 'WTA' : 'ATP'}</div>
+          <div className="vd-dp-team-name">{displayTeamName(event.away)}</div>
+          <div className="vd-dp-team-sub">第 {event.away.rank} · {event.away.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
         <span className="vd-dp-vs">VS</span>
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-team-name">{event.home.name}</div>
-          <div className="vd-dp-team-sub">#{event.home.rank} · {event.home.tour === 'wta' ? 'WTA' : 'ATP'}</div>
+          <div className="vd-dp-team-name">{displayTeamName(event.home)}</div>
+          <div className="vd-dp-team-sub">第 {event.home.rank} · {event.home.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
       </div>
     );
@@ -1178,13 +1551,13 @@ function DetailTennis({ event, color }) {
     <div className="vd-dp-tennis vd-dp-tennis-with-score">
       <div className="vd-dp-tennis-players">
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-team-name">{event.away.name}</div>
-          <div className="vd-dp-team-sub">#{event.away.rank} · {event.away.tour === 'wta' ? 'WTA' : 'ATP'}</div>
+          <div className="vd-dp-team-name">{displayTeamName(event.away)}</div>
+          <div className="vd-dp-team-sub">第 {event.away.rank} · {event.away.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
         <div className="vd-dp-tennis-sep" />
         <div className="vd-dp-tennis-player">
-          <div className="vd-dp-team-name">{event.home.name}</div>
-          <div className="vd-dp-team-sub">#{event.home.rank} · {event.home.tour === 'wta' ? 'WTA' : 'ATP'}</div>
+          <div className="vd-dp-team-name">{displayTeamName(event.home)}</div>
+          <div className="vd-dp-team-sub">第 {event.home.rank} · {event.home.tour === 'wta' ? 'WTA' : 'ATP'}</div>
         </div>
       </div>
       <div
@@ -1202,7 +1575,7 @@ function DetailTennis({ event, color }) {
           <span className="vd-dp-tennis-cell vd-dp-tennis-cell-total">盘</span>
         </div>
         <div className="vd-dp-tennis-row">
-          <span className="vd-dp-tennis-cell vd-dp-tennis-name-cell">{event.away.name}</span>
+          <span className="vd-dp-tennis-cell vd-dp-tennis-name-cell">{displayTeamName(event.away)}</span>
           {sets.away.map((s, i) => (
             <span
               key={i}
@@ -1219,7 +1592,7 @@ function DetailTennis({ event, color }) {
           <span className="vd-dp-tennis-cell vd-dp-tennis-cell-total">{setsWon.away}</span>
         </div>
         <div className="vd-dp-tennis-row">
-          <span className="vd-dp-tennis-cell vd-dp-tennis-name-cell">{event.home.name}</span>
+          <span className="vd-dp-tennis-cell vd-dp-tennis-name-cell">{displayTeamName(event.home)}</span>
           {sets.home.map((s, i) => (
             <span
               key={i}
@@ -1242,8 +1615,8 @@ function DetailTennis({ event, color }) {
           第 {currentSet.setNumber} 盘进行中 · {currentSet.away} – {currentSet.home}
         </div>
       )}
-      {event.story && (
-        <div className="vd-dp-tennis-story">{event.story}</div>
+      {getEventStory(event) && (
+        <div className="vd-dp-tennis-story">{getEventStory(event)}</div>
       )}
     </div>
   );
@@ -1338,8 +1711,8 @@ function ThemeToggle() {
 // Helpers
 // =============================================================
 function TeamLogo({ team, className, color }) {
-  const label = team?.name || team?.code || 'Team';
-  const fallback = team?.flag || team?.code || 'TBD';
+  const label = displayTeamName(team);
+  const fallback = team?.flag || team?.code || '待定';
   const logo = team?.logo;
   const [failedLogo, setFailedLogo] = React.useState(null);
   const style = { borderColor: color || 'var(--border-default)' };
@@ -1348,7 +1721,7 @@ function TeamLogo({ team, className, color }) {
       <span className={className} style={style}>
         <img
           src={logo}
-          alt={`${label} logo`}
+          alt={`${label} 标志`}
           loading="lazy"
           onError={() => setFailedLogo(logo)}
         />
@@ -1361,6 +1734,187 @@ function TeamLogo({ team, className, color }) {
     </span>
   );
 }
+
+const MONTH_LABELS = {
+  JAN: '1月',
+  FEB: '2月',
+  MAR: '3月',
+  APR: '4月',
+  MAY: '5月',
+  JUN: '6月',
+  JUL: '7月',
+  AUG: '8月',
+  SEP: '9月',
+  OCT: '10月',
+  NOV: '11月',
+  DEC: '12月',
+};
+
+const WEEKDAY_SHORT_LABELS = {
+  星期一: '周一',
+  星期二: '周二',
+  星期三: '周三',
+  星期四: '周四',
+  星期五: '周五',
+  星期六: '周六',
+  星期日: '周日',
+  Mon: '周一',
+  Tue: '周二',
+  Wed: '周三',
+  Thu: '周四',
+  Fri: '周五',
+  Sat: '周六',
+  Sun: '周日',
+};
+
+const TEAM_NAME_ZH = {
+  'Atlanta Braves': '亚特兰大勇士',
+  'Boston Celtics': '波士顿凯尔特人',
+  'Boston Red Sox': '波士顿红袜',
+  'Brooklyn Nets': '布鲁克林篮网',
+  'Canada': '加拿大',
+  'Chicago Bulls': '芝加哥公牛',
+  'Chicago Cubs': '芝加哥小熊',
+  'Cleveland Cavaliers': '克利夫兰骑士',
+  'Dallas Mavericks': '达拉斯独行侠',
+  'Denver Nuggets': '丹佛掘金',
+  'Detroit Pistons': '底特律活塞',
+  'England': '英格兰',
+  'Florida Panthers': '佛罗里达美洲豹',
+  'France': '法国',
+  'Golden State Warriors': '金州勇士',
+  'Houston Astros': '休斯敦太空人',
+  'Houston Rockets': '休斯敦火箭',
+  'Indiana Pacers': '印第安纳步行者',
+  'Los Angeles Clippers': '洛杉矶快船',
+  'Los Angeles Dodgers': '洛杉矶道奇',
+  'Los Angeles Lakers': '洛杉矶湖人',
+  'Memphis Grizzlies': '孟菲斯灰熊',
+  'Miami Heat': '迈阿密热火',
+  'Milwaukee Bucks': '密尔沃基雄鹿',
+  'Minnesota Timberwolves': '明尼苏达森林狼',
+  'New Orleans Pelicans': '新奥尔良鹈鹕',
+  'New York Knicks': '纽约尼克斯',
+  'New York Mets': '纽约大都会',
+  'New York Yankees': '纽约扬基',
+  'Oklahoma City Thunder': '俄克拉荷马城雷霆',
+  'Philadelphia 76ers': '费城76人',
+  'Philadelphia Phillies': '费城费城人',
+  'Phoenix Suns': '菲尼克斯太阳',
+  'Portland Trail Blazers': '波特兰开拓者',
+  'San Antonio Spurs': '圣安东尼奥马刺',
+  'San Francisco Giants': '旧金山巨人',
+  'Senegal': '塞内加尔',
+  'South Africa': '南非',
+  'St. Louis Cardinals': '圣路易斯红雀',
+  'Tampa Bay Rays': '坦帕湾光芒',
+  'Toronto Raptors': '多伦多猛龙',
+  'Utah Jazz': '犹他爵士',
+  'Washington Nationals': '华盛顿国民',
+  'Washington Wizards': '华盛顿奇才',
+  Argentina: '阿根廷',
+  Astros: '太空人',
+  Braves: '勇士',
+  Brazil: '巴西',
+  Cardinals: '红雀',
+  Celtics: '凯尔特人',
+  Cubs: '小熊',
+  Dodgers: '道奇',
+  Japan: '日本',
+  Mexico: '墨西哥',
+  Mets: '大都会',
+  Knicks: '尼克斯',
+  Oilers: '油人',
+  Panthers: '美洲豹',
+  Phillies: '费城人',
+  Rays: '光芒',
+  Nationals: '国民',
+  Giants: '巨人',
+  Spain: '西班牙',
+  Spurs: '马刺',
+  Thunder: '雷霆',
+  USA: '美国',
+  Yankees: '扬基',
+};
+
+const CITY_NAME_ZH = {
+  Atlanta: '亚特兰大',
+  Boston: '波士顿',
+  Brooklyn: '布鲁克林',
+  Chicago: '芝加哥',
+  Cleveland: '克利夫兰',
+  Dallas: '达拉斯',
+  Denver: '丹佛',
+  Detroit: '底特律',
+  Edmonton: '埃德蒙顿',
+  Florida: '佛罗里达',
+  Golden: '金州',
+  Houston: '休斯敦',
+  Indiana: '印第安纳',
+  'Los Angeles': '洛杉矶',
+  Memphis: '孟菲斯',
+  Miami: '迈阿密',
+  Milwaukee: '密尔沃基',
+  Minnesota: '明尼苏达',
+  'New Orleans': '新奥尔良',
+  'New York': '纽约',
+  'Oklahoma City': '俄克拉荷马城',
+  Philadelphia: '费城',
+  Phoenix: '菲尼克斯',
+  Portland: '波特兰',
+  'San Antonio': '圣安东尼奥',
+  'San Francisco': '旧金山',
+  'South Africa': '南非',
+  'St. Petersburg': '圣彼得堡',
+  'St. Louis': '圣路易斯',
+  'Tampa Bay': '坦帕湾',
+  Toronto: '多伦多',
+  Utah: '犹他',
+  Washington: '华盛顿',
+};
+
+const VENUE_TEXT_ZH = [
+  ['Estadio Banorte', '巴诺特体育场'],
+  ['Madison Square Garden', '麦迪逊广场花园'],
+  ['Tropicana Field', '纯品康纳球场'],
+  ['Cleveland, Ohio', '克利夫兰'],
+  ['Mexico City, Mexico', '墨西哥城'],
+  ['New York, NY', '纽约'],
+  ['San Francisco, California', '旧金山'],
+  ['St. Petersburg, Florida', '圣彼得堡'],
+  ['Tampa Bay', '坦帕湾'],
+  ['Washington, District of Columbia', '华盛顿'],
+  ['Washington, DC', '华盛顿'],
+  ['Florida', '佛罗里达'],
+  ['Ohio', '俄亥俄'],
+];
+
+const TEXT_TRANSLATIONS = [
+  [/FIFA World Cup/gi, '世界杯'],
+  [/World Cup/gi, '世界杯'],
+  [/Formula 1/gi, '一级方程式'],
+  [/Post Season/gi, '季后赛'],
+  [/Postseason/gi, '季后赛'],
+  [/Regular Season/gi, '常规赛'],
+  [/Preseason/gi, '季前赛'],
+  [/Group Stage/gi, '小组赛'],
+  [/Finals/gi, '总决赛'],
+  [/Final/gi, '决赛'],
+  [/Semifinal/gi, '半决赛'],
+  [/Semi-Final/gi, '半决赛'],
+  [/Quarterfinal/gi, '四分之一决赛'],
+  [/Quarter-Final/gi, '四分之一决赛'],
+  [/Knockout/gi, '淘汰赛'],
+  [/Grand Slam/gi, '大满贯'],
+  [/Australian Open/gi, '澳大利亚网球公开赛'],
+  [/Roland-Garros/gi, '法国网球公开赛'],
+  [/Wimbledon/gi, '温布尔登网球锦标赛'],
+  [/US Open/gi, '美国网球公开赛'],
+  [/Match/gi, '比赛'],
+  [/Round/gi, '第'],
+  [/Schedule/gi, '赛程'],
+  [/session/gi, '阶段'],
+];
 
 function getSportColor(event) {
   if (event.sport === 'tennis') {
@@ -1378,6 +1932,84 @@ function getSportName(event) {
   }
   return SPORTS[event.sport].name;
 }
+function formatMonthLabel(month) {
+  const raw = String(month || '').trim();
+  if (!raw) return '';
+  return MONTH_LABELS[raw.toUpperCase()] || raw.replace(/^0?(\d{1,2})$/, '$1月');
+}
+function formatShortWeekday(day) {
+  return WEEKDAY_SHORT_LABELS[day.weekday] || WEEKDAY_SHORT_LABELS[day.date] || day.date || '';
+}
+function localizeText(value) {
+  let text = String(value || '').trim();
+  TEXT_TRANSLATIONS.forEach(([pattern, replacement]) => {
+    text = text.replace(pattern, replacement);
+  });
+  return text;
+}
+function displayTeamName(team) {
+  const raw = team?.name || team?.code || '待定';
+  return TEAM_NAME_ZH[raw] || raw;
+}
+function displayTeamCity(team) {
+  if (!team?.city) return '';
+  return CITY_NAME_ZH[team.city] || TEAM_NAME_ZH[team.city] || team.city;
+}
+function displayTeamLabel(team) {
+  return displayTeamCity(team) || displayTeamName(team);
+}
+function displayVenue(value) {
+  if (!value) return '';
+  let text = String(value);
+  VENUE_TEXT_ZH.forEach(([from, to]) => {
+    text = text.replaceAll(from, to);
+  });
+  return text;
+}
+function formatTeamSub(team) {
+  return [
+    displayTeamCity(team),
+    team?.record,
+    team?.rank ? `第 ${team.rank}` : null,
+  ].filter(Boolean).join(' · ');
+}
+function getEventKicker(event) {
+  if (!event) return '';
+  if (event.kicker) return localizeText(event.kicker);
+  return getSportName(event);
+}
+function getEventTitle(event) {
+  if (!event) return '';
+  if (event.away && event.home && event.sport !== 'f1') {
+    return `${displayTeamName(event.away)} VS ${displayTeamName(event.home)}`;
+  }
+  return localizeText(event.headline || event.stage || getSportName(event));
+}
+function getEventStory(event) {
+  if (!event) return '';
+  if (event.story && /[\u4e00-\u9fa5]/.test(event.story)) {
+    return localizeText(event.story);
+  }
+  if (event.sport === 'f1') {
+    const stage = localizeText(event.stage || event.headline || '本阶段');
+    if (event.status === 'final') return `${stage}已经结束，赛程结果以实时数据为准。`;
+    if (event.status === 'live') return `${stage}正在进行，赛况实时更新。`;
+    return `${stage}将于 ${event.time || '待定'} 开始。`;
+  }
+  if (event.away && event.home) {
+    const matchup = `${displayTeamName(event.away)}对阵${displayTeamName(event.home)}`;
+    if (event.status === 'final') {
+      const hasScore = event.away.score !== undefined && event.away.score !== null
+        && event.home.score !== undefined && event.home.score !== null;
+      return hasScore
+        ? `${matchup}已经结束，比分 ${event.away.score} – ${event.home.score}。`
+        : `${matchup}已经结束。`;
+    }
+    if (event.status === 'live') return `${matchup}正在进行，比分和赛况实时更新。`;
+    return `${matchup}将于 ${event.time || '待定'} 开赛。`;
+  }
+  return localizeText(event.story || '');
+}
 function formatTime(value) {
   if (!value) return '-';
   try {
@@ -1386,20 +2018,140 @@ function formatTime(value) {
     return '-';
   }
 }
+function formatTimezone(value) {
+  if (value === 'Asia/Shanghai') return '北京时间';
+  return value || '';
+}
 function getSourceSummary(scheduleData) {
   const entries = Object.entries(scheduleData?.sources || {});
   if (entries.length === 0) {
-    return { primary: 'Live API', secondary: '等待数据源' };
+    return { primary: '实时数据', secondary: '等待数据源' };
   }
   const ok = entries.filter(([, info]) => ['ok', 'empty', 'stale'].includes(info.status)).length;
   const stale = entries.filter(([, info]) => info.status === 'stale').length;
   const failed = entries.length - ok;
-  const primary = `${ok}/${entries.length} sources`;
+  const primary = `${ok}/${entries.length} 个数据源可用`;
   const bits = [];
-  if (stale > 0) bits.push(`${stale} stale`);
-  if (failed > 0) bits.push(`${failed} failed`);
+  if (stale > 0) bits.push(`${stale} 个缓存数据`);
+  if (failed > 0) bits.push(`${failed} 个失败`);
   bits.push(formatTime(scheduleData.generatedAt));
   return { primary, secondary: bits.join(' · ') };
+}
+function displayWorldCupOutcome(event, outcome) {
+  const key = outcome?.outcomeKey;
+  if (key === 'draw') return '平局';
+  if (key === 'home' || key === 'advance_home') return displayTeamName(event.home || event.homeTeam);
+  if (key === 'away' || key === 'advance_away') return displayTeamName(event.away || event.awayTeam);
+  return localizeText(outcome?.label || '结果');
+}
+function localizeWorldCupText(value) {
+  let text = localizeText(value || '');
+  Object.entries(TEAM_NAME_ZH).forEach(([from, to]) => {
+    text = text.replaceAll(from, to);
+  });
+  [
+    ['Market probability', '市场概率'],
+    ['FIFA ranking', 'FIFA 排名'],
+    ['World Cup history', '世界杯历史'],
+    ['Context limit', '背景数据限制'],
+    ['Draw risk', '平局风险'],
+    ['Data quality', '数据质量'],
+    ['bookmaker margin', '庄家利润'],
+    ['movement', '变化'],
+  ].forEach(([from, to]) => {
+    text = text.replaceAll(from, to);
+  });
+  return text;
+}
+function formatPercent(value, digits = 1) {
+  if (value === undefined || value === null || Number.isNaN(Number(value))) return '-';
+  return `${(Number(value) * 100).toFixed(digits)}%`;
+}
+function formatAmericanOdds(value) {
+  if (value === undefined || value === null || value === '') return '-';
+  const num = Number(value);
+  if (Number.isNaN(num)) return String(value);
+  return num > 0 ? `+${num}` : String(num);
+}
+function formatWorldCupConfidence(value) {
+  return {
+    strong: '强势热门',
+    moderate: '中等热门',
+    slight: '小幅热门',
+    balanced: '市场接近',
+    data_limited: '数据有限',
+    stale: '赔率过期',
+  }[value] || '数据有限';
+}
+function formatWorldCupMarketType(type, label) {
+  if (type === 'three_way_result') return '90 分钟赛果';
+  if (type === 'team_to_advance') return '晋级市场';
+  return localizeText(label || '市场类型待确认');
+}
+function formatWorldCupFreshness(freshness) {
+  if (!freshness) return '';
+  if (freshness.state === 'stale') return `已过期 ${formatAge(freshness.ageSeconds)}`;
+  if (freshness.state === 'fresh') return `新鲜 ${formatAge(freshness.ageSeconds)}`;
+  return '状态未知';
+}
+function formatAge(seconds) {
+  const value = Number(seconds || 0);
+  if (value < 60) return `${Math.max(0, Math.round(value))} 秒`;
+  if (value < 3600) return `${Math.round(value / 60)} 分钟`;
+  return `${Math.round(value / 3600)} 小时`;
+}
+function formatWorldCupMovement(movement) {
+  const delta = Math.abs(Number(movement?.deltaProbabilityPoints || 0)).toFixed(1);
+  const base = movement?.baseline === 'previous_snapshot' ? '较上次快照' : '较开盘';
+  if (movement?.direction === 'flat') return `${base}基本不变`;
+  if (movement?.direction === 'toward') return `${base}升 ${delta} 个百分点`;
+  return `${base}降 ${delta} 个百分点`;
+}
+function formatDataQualityCode(code) {
+  return {
+    odds_missing: '暂无赔率',
+    odds_stale: '赔率过期',
+    odds_partial: '赔率不完整',
+    odds_conflict: '数据冲突',
+    history_missing: '历史数据有限',
+    ranking_stale: '排名需刷新',
+    market_ambiguous: '市场类型提示',
+    source_error: '数据源异常',
+    source_limited: '来源有限',
+  }[code] || '数据提示';
+}
+function formatWorldCupAIErrorMessage(error) {
+  return {
+    not_configured: '这台 SportsBoard 后端还没有配置 DeepSeek API key。',
+    data_insufficient: '当前比赛的赔率、球队背景或数据质量信息还不够完整，AI 不应该硬编。',
+    provider_error: 'AI 服务暂时没有成功返回结果，可以稍后再试。',
+    rate_limited: 'AI 服务暂时限流，可以稍后再试。',
+    invalid_provider_response: 'AI 返回内容格式不符合页面要求，所以没有展示。',
+    unsafe_output: 'AI 返回内容没有通过安全文案检查，所以没有展示。',
+    in_progress: '这场比赛已有一次 AI 分析正在进行，请稍等。',
+    network_error: '无法连接到本地后端，请稍后再试。',
+  }[error?.code] || localizeWorldCupText(error?.message || 'AI 分析暂时不可用。');
+}
+function translateWorldCupTerm(term) {
+  return {
+    'American odds': '美式赔率',
+    'Implied probability': '隐含概率',
+    'Bookmaker margin': '庄家利润',
+    '90-minute result': '90 分钟赛果',
+    Movement: '赔率变化',
+  }[term] || term;
+}
+function translateWorldCupHelp(text) {
+  const translations = [
+    ['A minus number means the market favorite; a plus number means the payout is larger because the outcome is less expected.', '负数通常代表市场更看好这一边；正数越大，代表市场认为发生概率越低。'],
+    ['The odds converted into a rough percentage before removing the bookmaker margin.', '把赔率换算成百分比，但还没扣掉市场里的庄家利润。'],
+    ['The extra percentage built into the market; adjusted probabilities remove it so outcomes are easier to compare.', '赔率市场里多出来的那部分百分比；扣掉后更容易比较三种结果。'],
+    ["Soccer's normal market for regulation time: home win, draw, or away win.", '足球常见的常规时间市场：主队胜、平局、客队胜。'],
+    ['How the market probability changed compared with a previous local snapshot or the opening number.', '和上次本地快照或开盘赔率相比，市场概率往哪边动了。'],
+  ];
+  let value = String(text || '');
+  translations.forEach(([from, to]) => { value = value.replace(from, to); });
+  return value;
 }
 function hexToRgba(hex, a) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);

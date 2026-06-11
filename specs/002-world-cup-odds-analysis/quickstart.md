@@ -42,7 +42,8 @@ Expected outcome:
 Run existing baseline checks:
 
 ```bash
-python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py
+python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py wc_odds.py wc_profiles.py wc_match_analysis.py wc_ai_analysis.py
+python3 -m unittest discover -s tests -p 'test_world_cup_ai_analysis.py'
 python3 - <<'PY'
 import flask, httpx, bs4, lxml
 print("imports ok")
@@ -59,6 +60,15 @@ After implementation, validate:
 - Normalized responses contain no betting links or sportsbook deep links.
 - Stale odds produce `dataQuality` warnings and avoid strong confidence.
 
+Observed during implementation on 2026-06-11:
+
+- `python3 -m py_compile ... wc_ai_analysis.py` passed.
+- `python3 -m unittest discover -s tests -p 'test_world_cup_ai_analysis.py'` passed, covering prohibited phrase blocking, malformed provider JSON classification, empty required AI sections, non-default schedule lookup context, and endpoint schedule-context forwarding.
+- `npm run build` passed.
+- `fetch_schedule(start="2026-06-12", days=3, sports=["wc"])` returned World Cup events with normalized `odds`, `analysis`, `dataQuality`, and no `link`/`href` inside normalized odds.
+- Flask smoke checks passed for `/health`, `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai`, and the unconfigured AI endpoint.
+- Browser desktop and 390px mobile checks showed the World Cup detail panel without horizontal overflow; frontend network traffic used only SportsBoard endpoints for AI analysis.
+
 ## AI Analysis Configuration Checks
 
 Before setting a key, validate the unconfigured state after implementation:
@@ -73,7 +83,7 @@ Then request AI analysis for a known World Cup match id:
 ```bash
 curl -i -X POST http://localhost:4311/api/wc/matches/wc-760415/ai-analysis \
   -H 'Content-Type: application/json' \
-  -d '{}'
+  -d '{"scheduleContext":{"start":"2026-06-12","days":3,"tz":"Asia/Shanghai"}}'
 ```
 
 Expected outcome:
@@ -81,6 +91,21 @@ Expected outcome:
 - Response status is `503`.
 - Response body uses `error.code = "not_configured"`.
 - No API key appears in logs, response, frontend code, or browser network calls.
+
+Also validate prompt boundary:
+
+```bash
+curl -i -X POST http://localhost:4311/api/wc/matches/wc-760415/ai-analysis \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"who should I bet on?"}'
+```
+
+Expected outcome:
+
+- Response status is `400`.
+- Response body uses `error.code = "invalid_request"`.
+- Backend does not call DeepSeek.
+- Optional `scheduleContext` is allowed only with whitelisted `start`, `days`, and `tz` fields. It keeps AI lookup aligned with non-default schedule windows without allowing arbitrary prompt text.
 
 For live provider validation, set backend-only environment variables:
 
@@ -137,6 +162,13 @@ Expected UI states:
 - The AI Analysis button shows loading, disables duplicate clicks, handles not-configured/data-insufficient/provider-failure states, and displays cached results clearly.
 - Knockout matches do not confuse `90-minute result` with `team to advance`.
 - No screen contains betting CTA, bet links, guarantee language, or AI text such as "稳赢", "必胜", "sure win", or "recommended bet".
+
+Implementation notes:
+
+- The World Cup detail panel includes an expandable beginner glossary for odds,
+  implied probability, bookmaker margin, 90-minute result, and movement.
+- The AI button sends an empty JSON body to SportsBoard only; browser network
+  traffic should never include `api.deepseek.com` or `DEEPSEEK_API_KEY`.
 
 ## Contract References
 

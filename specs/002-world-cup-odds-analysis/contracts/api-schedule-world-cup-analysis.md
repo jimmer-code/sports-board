@@ -31,6 +31,8 @@ Each `events[]` item with `sport = "wc"` may include:
   "startTime": "2026-06-12T03:00:00+08:00",
   "odds": {
     "primaryMarket": {
+      "snapshotId": "3123e130b7a70c61",
+      "eventId": "wc-760415",
       "providerName": "DraftKings",
       "sourceKey": "espn-scoreboard",
       "marketType": "three_way_result",
@@ -77,6 +79,12 @@ Each `events[]` item with `sport = "wc"` may include:
         }
       ]
     },
+    "beginnerHelp": [
+      {
+        "term": "American odds",
+        "summary": "A minus number means the market favorite; a plus number means the payout is larger because the outcome is less expected."
+      }
+    ],
     "favoriteOutcomeKey": "home",
     "favoriteLabel": "Mexico",
     "drawRiskLabel": "Draw is a real but secondary outcome",
@@ -89,7 +97,13 @@ Each `events[]` item with `sport = "wc"` may include:
       "teamId": "MEX",
       "rankLabel": "Higher current FIFA ranking",
       "formLabel": "Recent form available",
-      "historyLabel": "World Cup regular"
+      "historyLabel": "World Cup regular",
+      "limitations": [],
+      "profile": {
+        "displayName": "Mexico",
+        "fifaRank": 11,
+        "worldCupHistory": {}
+      }
     }
   ],
   "analysis": {
@@ -100,7 +114,7 @@ Each `events[]` item with `sport = "wc"` may include:
     "supportingReasons": [],
     "cautionReasons": [],
     "responsibleUseText": "Odds are market signals for context, not betting advice.",
-    "noGuaranteeText": "Football outcomes are uncertain; no result is guaranteed."
+    "noGuaranteeText": "Football outcomes are uncertain; market probabilities are not promises."
   },
   "aiAnalysisAvailable": true,
   "dataQuality": [

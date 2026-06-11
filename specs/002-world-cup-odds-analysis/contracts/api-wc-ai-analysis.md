@@ -17,7 +17,7 @@ Optional:
 - `DEEPSEEK_MODEL`: Model id. Default: `deepseek-v4-pro`.
 - `DEEPSEEK_BASE_URL`: Default: `https://api.deepseek.com`.
 - `DEEPSEEK_AI_CACHE_TTL_SECONDS`: Default: `1800`.
-- `DEEPSEEK_TIMEOUT_SECONDS`: Default: `20`.
+- `DEEPSEEK_TIMEOUT_SECONDS`: Default: `30`.
 - `DEEPSEEK_THINKING`: `enabled` or `disabled`. Default: `disabled`.
 - `DEEPSEEK_REASONING_EFFORT`: `high` or `max` when thinking mode is enabled. Default: `high`.
 
@@ -30,10 +30,24 @@ Path parameters:
 Body:
 
 ```json
-{}
+{
+  "scheduleContext": {
+    "start": "2026-06-12",
+    "days": 3,
+    "tz": "Asia/Shanghai"
+  }
+}
 ```
 
-No user prompt is accepted in v1. The backend reconstructs the current match context from trusted schedule/detail data and cache state.
+The body may also be `{}` when no schedule context is available. `scheduleContext` is optional but recommended because it keeps the AI lookup aligned with the schedule window currently shown in the UI.
+
+Accepted `scheduleContext` fields:
+
+- `start`: optional `YYYY-MM-DD` schedule start date.
+- `days`: optional integer from `1` to `7`.
+- `tz`: optional IANA timezone, for example `Asia/Shanghai`.
+
+No user prompt is accepted in v1. The backend reconstructs the current match context from trusted schedule/detail data and cache state. Any body keys other than `scheduleContext` are rejected.
 
 ## Success Response: 200
 
@@ -58,7 +72,7 @@ No user prompt is accepted in v1. The backend reconstructs the current match con
       "Only one odds provider is available.",
       "A 90-minute soccer market includes the draw, so the favorite does not need to lose for the market read to be wrong."
     ],
-    "fanTakeaway": "For a casual viewer, this looks like a match where Mexico is expected to have more control, but the safest way to read it is 'favored, not guaranteed'.",
+    "fanTakeaway": "For a casual viewer, this looks like a match where Mexico is expected to have more control, but the safest way to read it is 'favored, not a promise'.",
     "dataLimitations": [
       "Odds are from one observed provider."
     ],
@@ -94,6 +108,39 @@ Used when the same match/data-version request is already running and the backend
 ```
 
 ## Error Responses
+
+### Invalid Request: 400
+
+Used when the browser or another caller sends a custom prompt, hidden
+instructions, unsupported schedule-context fields, or invalid `start/days/tz`.
+V1 accepts only `{}` or a whitelisted `scheduleContext` because the backend
+reconstructs trusted match context.
+
+```json
+{
+  "matchId": "wc-760415",
+  "status": "invalid_request",
+  "error": {
+    "code": "invalid_request",
+    "message": "AI analysis does not accept frontend prompts or custom instructions.",
+    "retryable": false
+  }
+}
+```
+
+### Match Not Found: 404
+
+```json
+{
+  "matchId": "wc-missing",
+  "status": "not_found",
+  "error": {
+    "code": "not_found",
+    "message": "World Cup match was not found.",
+    "retryable": false
+  }
+}
+```
 
 ### API Key Not Configured: 503
 
@@ -141,6 +188,20 @@ Used when the same match/data-version request is already running and the backend
 }
 ```
 
+### Rate Limited: 429
+
+```json
+{
+  "matchId": "wc-760415",
+  "status": "rate_limited",
+  "error": {
+    "code": "rate_limited",
+    "message": "AI analysis is temporarily rate limited. Please try again later.",
+    "retryable": true
+  }
+}
+```
+
 ### Unsafe Or Invalid Output: 502
 
 ```json
@@ -176,7 +237,9 @@ Inputs not allowed:
 ## Output Validation Rules
 
 - All required analysis sections must exist.
+- Required text sections must be non-empty after whitespace cleanup.
+- `supportingFactors` and `riskFactors` must each include at least one non-empty item.
 - The response must be short enough for the match detail panel.
-- The response must not contain betting calls to action, guarantee language, stake sizing, or "sure win" phrasing.
+- The response must not contain betting calls to action, guarantee language, stake sizing, or phrases such as "sure win", "must win", "recommended bet", "投注", "押注", or "稳胆".
 - If data is missing, stale, or contradictory, the response must mention limitations.
 - Backend should return safe errors instead of showing malformed or unsafe provider output.

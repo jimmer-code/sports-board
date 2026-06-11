@@ -151,7 +151,7 @@
 - `DEEPSEEK_MODEL`: default `deepseek-v4-pro`.
 - `DEEPSEEK_BASE_URL`: default `https://api.deepseek.com`.
 - `DEEPSEEK_AI_CACHE_TTL_SECONDS`: default 1800.
-- `DEEPSEEK_TIMEOUT_SECONDS`: default 20.
+- `DEEPSEEK_TIMEOUT_SECONDS`: default 30.
 - `DEEPSEEK_THINKING`: default `disabled` for a shorter fan-facing answer unless later validation shows better quality with thinking enabled.
 
 **Alternatives considered**:

@@ -1,0 +1,59 @@
+{
+  "version": "wc_ai_analysis_samples_v1",
+  "updatedAt": "2026-06-11T00:00:00+08:00",
+  "samples": [
+    {
+      "name": "Mexico vs South Africa sample",
+      "matchId": "wc-760415",
+      "teams": {
+        "home": "Mexico",
+        "away": "South Africa"
+      },
+      "odds": {
+        "marketType": "three_way_result",
+        "marketLabel": "90-minute result",
+        "outcomes": [
+          {
+            "outcomeKey": "home",
+            "label": "Mexico win",
+            "americanOdds": -235
+          },
+          {
+            "outcomeKey": "draw",
+            "label": "Draw",
+            "americanOdds": 340
+          },
+          {
+            "outcomeKey": "away",
+            "label": "South Africa win",
+            "americanOdds": 750
+          }
+        ]
+      },
+      "expectedProbabilityChecks": {
+        "homeRawApprox": 0.7015,
+        "drawRawApprox": 0.2273,
+        "awayRawApprox": 0.1176,
+        "adjustedSumApprox": 1.0
+      },
+      "safeAiShape": {
+        "summary": "The market leans toward Mexico, but the draw still matters.",
+        "marketView": "The adjusted probabilities make Mexico the favorite, while South Africa is the underdog and the draw remains a meaningful soccer outcome.",
+        "historyAndStrengthView": "Ranking and tournament context support Mexico more than South Africa, but these are background signals rather than promises.",
+        "supportingFactors": [
+          "Mexico has the strongest current market signal.",
+          "The seeded ranking context points in the same direction."
+        ],
+        "riskFactors": [
+          "Only one observed odds provider is available.",
+          "A 90-minute soccer market includes the draw."
+        ],
+        "fanTakeaway": "For a casual viewer, read this as favored, not a promise.",
+        "dataLimitations": [
+          "Fixture data and ranking seeds should be refreshed before live use."
+        ],
+        "responsibleUseText": "This is a plain-language explanation of market and match context, not betting advice."
+      }
+    }
+  ]
+}

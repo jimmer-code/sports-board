@@ -14,10 +14,11 @@ from typing import Any
 
 from cache_maintenance import prune_cache_dir
 from sports_sources import fetch_schedule, normalize_schedule_request
+from wc_odds import refresh_world_cup_freshness
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
-SCHEDULE_CACHE_VERSION = "schedule_response_v2"
+SCHEDULE_CACHE_VERSION = "schedule_response_v5"
 SCHEDULE_FRESH_TTL = {
     "live": 30,
     "upcoming": 300,
@@ -113,6 +114,11 @@ def _build_schedule(params: dict[str, Any]) -> tuple[dict[str, Any], str, int]:
 
 def _schedule_ttl(data: dict[str, Any]) -> int:
     ttl = SCHEDULE_FRESH_TTL["live"] if data.get("hasLive") else SCHEDULE_FRESH_TTL["upcoming"]
+    for event in data.get("events", []):
+        if event.get("sport") == "wc":
+            freshness = (((event.get("odds") or {}).get("primaryMarket") or {}).get("freshness") or {})
+            if freshness.get("freshForSeconds"):
+                ttl = min(ttl, int(freshness["freshForSeconds"]))
     now = datetime.now(timezone.utc)
     for event in data.get("events", []):
         if event.get("sport") != "f1" or event.get("status") != "upcoming":
@@ -139,6 +145,7 @@ def _with_cache_meta(
     refreshing: bool,
 ) -> dict[str, Any]:
     result = copy.deepcopy(data)
+    refresh_world_cup_freshness(result)
     rounded_age = round(max(age, 0.0), 3)
     result["cacheStatus"] = status
     result["cacheAge"] = rounded_age

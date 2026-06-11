@@ -15,6 +15,9 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from cache_maintenance import prune_cache_dir
+from wc_match_analysis import enrich_event_analysis
+from wc_odds import normalize_espn_odds
+from wc_profiles import build_team_context
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
@@ -24,6 +27,7 @@ CACHE_TTL = {
     "upcoming": 300,
     "f1_calendar": 3600 * 6,
 }
+ESPN_CACHE_VERSION = "espn_v9"
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "SportsBoard/1.0 (+local dashboard)"
@@ -100,6 +104,8 @@ def fetch_schedule(
             errors[sport] = message
             continue
         sources[sport] = result["source"]
+        if sport == "wc" and result.get("oddsSource"):
+            sources["wcOdds"] = result["oddsSource"]
         events.extend(result["events"])
         warnings.extend(result["warnings"])
         if result["source"]["status"] == "error":
@@ -142,6 +148,11 @@ def fetch_schedule(
     return {
         "generatedAt": datetime.now(tz).isoformat(),
         "timezone": timezone_name,
+        "requestContext": {
+            "start": normalized["start"],
+            "days": days,
+            "tz": timezone_name,
+        },
         "dayCount": days,
         "days": day_meta,
         "sources": sources,
@@ -260,6 +271,7 @@ def _fetch_espn_sport(
         "events": all_events,
         "warnings": warnings,
         "source": _source_info("espn-api", status, message, fetched_at=fetched_at),
+        "oddsSource": _world_cup_odds_source(all_events, fetched_at) if sport == "wc" else None,
     }
 
 
@@ -282,7 +294,7 @@ def _fetch_espn_day(
     tz: ZoneInfo,
     client: httpx.Client,
 ) -> dict[str, Any]:
-    cache_key = f"espn_v6_{sport}_{league}_{query_date.strftime('%Y%m%d')}_{tz.key}"
+    cache_key = f"{ESPN_CACHE_VERSION}_{sport}_{league}_{query_date.strftime('%Y%m%d')}_{tz.key}"
     cached = _cache_get(cache_key)
     if cached and _cache_age(cached) <= cached.get("ttl", CACHE_TTL["upcoming"]):
         return {
@@ -427,6 +439,7 @@ def _normalize_match_event(raw: dict[str, Any], sport: str, root: dict[str, Any]
     event = {
         "id": f"{sport}-{raw.get('id') or competition.get('id')}",
         "sport": sport,
+        "sourceEventId": raw.get("id") or competition.get("id"),
         "dateKey": start_dt.date().isoformat(),
         "stage": stage,
         "status": status,
@@ -450,7 +463,69 @@ def _normalize_match_event(raw: dict[str, Any], sport: str, root: dict[str, Any]
     lines = _extract_linescores(home, away)
     if lines:
         event["linescores"] = lines
+    if sport == "wc":
+        event = _enrich_world_cup_event(event, raw, competition)
     return event
+
+
+def _enrich_world_cup_event(
+    event: dict[str, Any],
+    raw: dict[str, Any],
+    competition: dict[str, Any],
+) -> dict[str, Any]:
+    data_quality: list[dict[str, Any]] = []
+    captured_at = datetime.now(timezone.utc).isoformat()
+    try:
+        odds, odds_notices = normalize_espn_odds(
+            raw,
+            competition,
+            event,
+            captured_at=captured_at,
+        )
+        if odds:
+            event["odds"] = odds
+        data_quality.extend(odds_notices)
+    except Exception as exc:
+        data_quality.append({
+            "code": "source_error",
+            "severity": "warning",
+            "message": f"World Cup odds could not be normalized: {exc}",
+            "source": "espn-scoreboard",
+            "updatedAt": captured_at,
+        })
+
+    try:
+        team_context, profile_notices = build_team_context(event)
+        if team_context:
+            event["teamContext"] = team_context
+        data_quality.extend(profile_notices)
+    except Exception as exc:
+        data_quality.append({
+            "code": "source_error",
+            "severity": "warning",
+            "message": f"World Cup team context could not be loaded: {exc}",
+            "source": "curated-world-cup-seed",
+            "updatedAt": captured_at,
+        })
+
+    if data_quality:
+        event["dataQuality"] = data_quality
+    return enrich_event_analysis(event)
+
+
+def _world_cup_odds_source(events: list[dict[str, Any]], fetched_at: str | None) -> dict[str, Any]:
+    wc_events = [event for event in events if event.get("sport") == "wc"]
+    with_odds = [event for event in wc_events if event.get("odds")]
+    if with_odds:
+        status = "ok"
+        message = f"odds available for {len(with_odds)} of {len(wc_events)} World Cup events"
+    elif wc_events:
+        status = "empty"
+        message = "World Cup schedule available, but no odds are exposed by the source yet"
+    else:
+        status = "empty"
+        message = "no World Cup events in this source window"
+    return _source_info("espn-scoreboard", status, message, fetched_at=fetched_at)
 
 
 def _extract_linescores(home: dict[str, Any], away: dict[str, Any]) -> dict[str, Any] | None:
@@ -1142,3 +1217,31 @@ def _f1_story(race: dict[str, Any], label: str) -> str:
 
 def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def find_world_cup_event_by_id(
+    match_id: str,
+    *,
+    timezone_name: str = "Asia/Shanghai",
+    start: str | None = None,
+    days: int = 7,
+) -> dict[str, Any] | None:
+    wanted = str(match_id or "").strip()
+    if not wanted:
+        return None
+    aliases = {wanted}
+    if wanted.startswith("wc-"):
+        aliases.add(wanted[3:])
+    else:
+        aliases.add(f"wc-{wanted}")
+
+    data = fetch_schedule(
+        start=start,
+        days=days,
+        timezone_name=timezone_name,
+        sports=["wc"],
+    )
+    for event in data.get("events", []):
+        if event.get("id") in aliases or str(event.get("sourceEventId") or "") in aliases:
+            return event
+    return None

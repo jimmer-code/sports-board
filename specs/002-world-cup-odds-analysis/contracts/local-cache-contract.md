@@ -140,7 +140,7 @@ Purpose: Avoid repeated DeepSeek calls for the same match when the underlying ma
     "historyAndStrengthView": "Ranking and tournament context support the favorite signal.",
     "supportingFactors": [],
     "riskFactors": [],
-    "fanTakeaway": "Favored, not guaranteed.",
+    "fanTakeaway": "Favored, not a promise.",
     "dataLimitations": [],
     "responsibleUseText": "This is context, not betting advice."
   }

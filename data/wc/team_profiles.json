@@ -1,0 +1,238 @@
+{
+  "version": "wc_team_profiles_v1",
+  "updatedAt": "2026-06-11T00:00:00+08:00",
+  "source": "curated-world-cup-seed",
+  "profiles": [
+    {
+      "teamId": "MEX",
+      "displayName": "Mexico",
+      "shortName": "Mexico",
+      "aliases": ["Mexico", "MEX"],
+      "countryCode": "MEX",
+      "fifaRank": 11,
+      "fifaPoints": 1650.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": "A",
+      "recentForm": ["Qualified as co-host", "Strong home-tournament familiarity"],
+      "worldCupHistory": {
+        "appearances": 18,
+        "bestFinish": "Quarter-finals",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 group stage", "2018 round of 16", "2014 round of 16"],
+        "notes": "Consistent World Cup participant with strong home support in 2026.",
+        "confidence": "medium"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "RSA",
+      "displayName": "South Africa",
+      "shortName": "South Africa",
+      "aliases": ["South Africa", "RSA"],
+      "countryCode": "RSA",
+      "fifaRank": 59,
+      "fifaPoints": 1400.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": "A",
+      "recentForm": ["Tournament profile seed available", "Recent competitive context should be refreshed"],
+      "worldCupHistory": {
+        "appearances": 3,
+        "bestFinish": "Group stage",
+        "lastAppearance": 2010,
+        "recentFinishes": ["2010 group stage", "2002 group stage", "1998 group stage"],
+        "notes": "Historical World Cup sample is limited, so treat history as background only.",
+        "confidence": "low"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "USA",
+      "displayName": "United States",
+      "shortName": "USA",
+      "aliases": ["USA", "United States", "USMNT"],
+      "countryCode": "USA",
+      "fifaRank": 12,
+      "fifaPoints": 1645.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": "D",
+      "recentForm": ["Qualified as co-host", "Young core with tournament experience"],
+      "worldCupHistory": {
+        "appearances": 12,
+        "bestFinish": "Third place",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 round of 16", "2014 round of 16", "2010 round of 16"],
+        "notes": "Recent tournaments show a steady knockout-round baseline, but not a guarantee.",
+        "confidence": "medium"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "CAN",
+      "displayName": "Canada",
+      "shortName": "Canada",
+      "aliases": ["Canada", "CAN"],
+      "countryCode": "CAN",
+      "fifaRank": 30,
+      "fifaPoints": 1520.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": "B",
+      "recentForm": ["Qualified as co-host", "Recent World Cup experience is limited"],
+      "worldCupHistory": {
+        "appearances": 2,
+        "bestFinish": "Group stage",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 group stage", "1986 group stage"],
+        "notes": "Home-region advantage may matter, but World Cup history is still thin.",
+        "confidence": "low"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "BRA",
+      "displayName": "Brazil",
+      "shortName": "Brazil",
+      "aliases": ["Brazil", "BRA"],
+      "countryCode": "BRA",
+      "fifaRank": 5,
+      "fifaPoints": 1780.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Elite tournament pedigree", "Ranking seed should be refreshed before live use"],
+      "worldCupHistory": {
+        "appearances": 22,
+        "bestFinish": "Champion",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 quarter-finals", "2018 quarter-finals", "2014 fourth place"],
+        "notes": "Historical strength is very high, but match odds should still lead current reading.",
+        "confidence": "high"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "ARG",
+      "displayName": "Argentina",
+      "shortName": "Argentina",
+      "aliases": ["Argentina", "ARG"],
+      "countryCode": "ARG",
+      "fifaRank": 1,
+      "fifaPoints": 1900.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Defending World Cup champion", "Elite ranking seed"],
+      "worldCupHistory": {
+        "appearances": 18,
+        "bestFinish": "Champion",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 champion", "2018 round of 16", "2014 runner-up"],
+        "notes": "Strong recent and historical context, still only one part of a match read.",
+        "confidence": "high"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "FRA",
+      "displayName": "France",
+      "shortName": "France",
+      "aliases": ["France", "FRA"],
+      "countryCode": "FRA",
+      "fifaRank": 2,
+      "fifaPoints": 1850.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Recent finalist", "Elite squad-strength signal"],
+      "worldCupHistory": {
+        "appearances": 16,
+        "bestFinish": "Champion",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 runner-up", "2018 champion", "2014 quarter-finals"],
+        "notes": "Recent World Cup results support a strong baseline.",
+        "confidence": "high"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "ENG",
+      "displayName": "England",
+      "shortName": "England",
+      "aliases": ["England", "ENG"],
+      "countryCode": "ENG",
+      "fifaRank": 4,
+      "fifaPoints": 1800.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Deep recent tournament runs", "Strong ranking seed"],
+      "worldCupHistory": {
+        "appearances": 16,
+        "bestFinish": "Champion",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 quarter-finals", "2018 fourth place", "2014 group stage"],
+        "notes": "Ranking and recent tournament record are useful context, not a prediction.",
+        "confidence": "high"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "ESP",
+      "displayName": "Spain",
+      "shortName": "Spain",
+      "aliases": ["Spain", "ESP"],
+      "countryCode": "ESP",
+      "fifaRank": 8,
+      "fifaPoints": 1710.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Strong technical baseline", "Tournament seed should be refreshed"],
+      "worldCupHistory": {
+        "appearances": 16,
+        "bestFinish": "Champion",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 round of 16", "2018 round of 16", "2014 group stage"],
+        "notes": "Strong national-team history, but recent World Cup finishes are mixed.",
+        "confidence": "medium"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "JPN",
+      "displayName": "Japan",
+      "shortName": "Japan",
+      "aliases": ["Japan", "JPN"],
+      "countryCode": "JPN",
+      "fifaRank": 18,
+      "fifaPoints": 1600.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Regular knockout challenger", "Strong regional profile"],
+      "worldCupHistory": {
+        "appearances": 7,
+        "bestFinish": "Round of 16",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 round of 16", "2018 round of 16", "2014 group stage"],
+        "notes": "Recent tournaments show a credible baseline against stronger teams.",
+        "confidence": "medium"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    },
+    {
+      "teamId": "SEN",
+      "displayName": "Senegal",
+      "shortName": "Senegal",
+      "aliases": ["Senegal", "SEN"],
+      "countryCode": "SEN",
+      "fifaRank": 19,
+      "fifaPoints": 1595.0,
+      "rankingFetchedAt": "2026-06-11T00:00:00+08:00",
+      "group": null,
+      "recentForm": ["Strong African tournament profile", "World Cup sample is smaller"],
+      "worldCupHistory": {
+        "appearances": 3,
+        "bestFinish": "Quarter-finals",
+        "lastAppearance": 2022,
+        "recentFinishes": ["2022 round of 16", "2018 group stage", "2002 quarter-finals"],
+        "notes": "Capable tournament record with a smaller historical sample.",
+        "confidence": "medium"
+      },
+      "sources": ["curated-world-cup-history", "fifa-ranking-seed"]
+    }
+  ]
+}
