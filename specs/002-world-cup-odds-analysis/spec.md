@@ -1,0 +1,160 @@
+# Feature Specification: World Cup Odds Analysis
+
+**Feature Branch**: `002-world-cup-odds-analysis`
+
+**Created**: 2026-06-11
+
+**Status**: Draft
+
+**Input**: User description: "Research how football beginners can use odds analysis and historical data to judge two World Cup teams, then add a SportsBoard World Cup display that shows real-time odds and analysis."
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Understand The Match Favorite (Priority: P1)
+
+As a casual World Cup viewer who does not understand football or betting odds, I want each World Cup match to show an easy explanation of which outcome the market currently favors, how confident that signal is, and why uncertainty remains, so that I can follow the match with context instead of guessing from team names.
+
+**Why this priority**: This is the core user value. Without a beginner-readable favorite and uncertainty summary, live odds and historical data would remain confusing numbers.
+
+**Independent Test**: Can be fully tested by opening a World Cup match detail view and confirming that a first-time viewer can identify the favored outcome, draw risk, and top reasons without external football knowledge.
+
+**Acceptance Scenarios**:
+
+1. **Given** a World Cup match with current odds, **When** the user opens the match, **Then** the system shows the market-favored outcome, the draw or upset risk, and a plain-language confidence label.
+2. **Given** the market signal is close between teams, **When** the user views the analysis, **Then** the system describes the match as balanced rather than forcing a strong prediction.
+3. **Given** the match is in a knockout round, **When** both regulation-time and advancement-style markets are available, **Then** the system clearly distinguishes "90-minute result" from "team to advance" context.
+
+---
+
+### User Story 2 - Read Odds As Probabilities (Priority: P1)
+
+As a beginner, I want odds to be translated into percentages and explained in familiar terms, so that I can understand what odds imply without learning betting notation first.
+
+**Why this priority**: Raw odds are not useful to the target user. The feature must turn odds into understandable probability ranges and explain bookmaker margin.
+
+**Independent Test**: Can be tested by selecting any match with odds and verifying that every displayed market outcome includes a readable probability and a short explanation of what it means.
+
+**Acceptance Scenarios**:
+
+1. **Given** a match has odds for team A, draw, and team B, **When** the user views the odds panel, **Then** each outcome includes a market-implied probability percentage.
+2. **Given** the odds include bookmaker margin, **When** probabilities are shown, **Then** the system presents a beginner-friendly "market view after margin adjustment" rather than treating raw odds as exact truth.
+3. **Given** odds have changed since the previous snapshot, **When** the user views the panel, **Then** the system shows whether the market moved toward team A, draw, or team B.
+
+---
+
+### User Story 3 - Compare Market Signal With Football Context (Priority: P2)
+
+As a casual viewer, I want the odds summary to be compared with relevant historical and team-strength context, so that I can understand whether the market agrees with recent form and tournament history.
+
+**Why this priority**: Historical data helps users learn the sport, but it should support the market explanation rather than pretending past results guarantee the future.
+
+**Independent Test**: Can be tested by viewing a match where both teams have historical records and confirming that the analysis lists supporting and cautionary signals separately.
+
+**Acceptance Scenarios**:
+
+1. **Given** current odds and historical context are both available, **When** the user opens the analysis, **Then** the system shows the main factors supporting each side, including recent form, relative team strength, tournament record, and head-to-head context when meaningful.
+2. **Given** historical signals disagree with the odds, **When** the analysis is displayed, **Then** the system highlights the disagreement and explains that the market may be pricing newer information.
+3. **Given** head-to-head history is sparse, old, or not representative, **When** it appears in the analysis, **Then** the system labels it as low-confidence context.
+
+---
+
+### User Story 4 - Handle Missing Or Stale Data Safely (Priority: P2)
+
+As a user, I want the World Cup page to clearly show when odds or historical inputs are missing, stale, or unavailable, so that I do not mistake incomplete data for a confident prediction.
+
+**Why this priority**: Odds feeds and match data can be delayed, region-limited, or unavailable. Trust depends on visible freshness and graceful fallbacks.
+
+**Independent Test**: Can be tested by simulating missing odds, stale odds, missing team history, and partial market coverage for a World Cup match.
+
+**Acceptance Scenarios**:
+
+1. **Given** odds are unavailable for a match, **When** the user views the match, **Then** the system shows historical and schedule context while clearly saying live odds are unavailable.
+2. **Given** odds are older than the accepted freshness window, **When** the user views the match, **Then** the odds are marked stale and excluded from any confident current-market summary.
+3. **Given** only one team has enough historical context, **When** analysis is shown, **Then** the system explains the limitation and avoids overstating a prediction.
+
+---
+
+### User Story 5 - Keep The Experience Educational And Responsible (Priority: P3)
+
+As a product owner, I want the feature to educate viewers without encouraging betting behavior, so that SportsBoard remains a sports context dashboard rather than a gambling product.
+
+**Why this priority**: Showing odds introduces user-safety and trust concerns. The feature should inform, not push wagering.
+
+**Independent Test**: Can be tested by reviewing all World Cup odds screens for wording, calls to action, and safety notices.
+
+**Acceptance Scenarios**:
+
+1. **Given** odds are shown anywhere in the World Cup experience, **When** the user views that screen, **Then** the system includes a concise educational disclaimer that odds are not guarantees or betting advice.
+2. **Given** the user sees a prediction-style summary, **When** the summary appears, **Then** it uses probabilistic language and does not tell the user to place a bet.
+3. **Given** responsible gambling resources are required for the deployment audience, **When** odds are visible, **Then** a help/resource link or notice can be presented without disrupting the sports dashboard.
+
+### Edge Cases
+
+- Odds are available for one bookmaker or source only, making the market signal less robust.
+- Odds differ sharply across sources, indicating a possible stale source or unusual market movement.
+- The match market is ambiguous: regulation-time result, team to advance, outright tournament winner, handicap, or totals.
+- A match is postponed, abandoned, moved to a different venue, or starts earlier than expected.
+- A team has very limited World Cup history or changed substantially since prior tournaments.
+- Head-to-head results are old, from friendlies, or from non-comparable squads.
+- The draw is a valid outcome in group-stage or 90-minute markets but not in "to advance" markets.
+- Live odds are suspended during major match events or shortly before kickoff.
+- Historical context and odds point in opposite directions.
+- The user views the page on a small screen where tables may become hard to read.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: The system MUST provide a World Cup match analysis panel for upcoming and live World Cup matches.
+- **FR-002**: The system MUST show current odds for the primary match outcome market when available, including each outcome, source name, and last updated time.
+- **FR-003**: The system MUST translate odds into beginner-readable implied probabilities for team A, draw when applicable, and team B.
+- **FR-004**: The system MUST explain that displayed probabilities are market signals, not guaranteed outcomes.
+- **FR-005**: The system MUST show an adjusted market view that accounts for bookmaker margin whenever enough outcomes are available.
+- **FR-006**: The system MUST distinguish market types that can produce different interpretations, especially "90-minute result" versus "team to advance" in knockout matches.
+- **FR-007**: The system MUST show odds movement when a prior odds snapshot exists, including the direction of movement and whether the favorite changed.
+- **FR-008**: The system MUST summarize the likely match outlook in plain language, including favorite, underdog, draw or upset risk, and confidence level.
+- **FR-009**: The system MUST compare the current market signal with football context, including recent form, relative team strength, World Cup history, and head-to-head history when available.
+- **FR-010**: The system MUST label weak or limited historical evidence as low-confidence context.
+- **FR-011**: The system MUST identify the top supporting reasons and top caution reasons for each match analysis.
+- **FR-012**: The system MUST show data freshness and source attribution for odds and historical inputs.
+- **FR-013**: The system MUST provide a graceful unavailable state when odds, historical data, or analysis inputs cannot be loaded.
+- **FR-014**: The system MUST avoid presenting any outcome as certain or guaranteed.
+- **FR-015**: The system MUST avoid betting calls to action, affiliate-style prompts, or instructions to wager.
+- **FR-016**: The system MUST include concise responsible-use language anywhere odds are displayed.
+- **FR-017**: Users MUST be able to expand a beginner explanation that defines odds, implied probability, bookmaker margin, favorite, underdog, draw, and market movement.
+- **FR-018**: Users MUST be able to scan World Cup matches and identify which matches have current odds, stale odds, missing odds, or close/balanced markets.
+
+### Key Entities *(include if feature involves data)*
+
+- **World Cup Match**: A scheduled or live World Cup fixture with teams, start time, round/stage, venue, status, and available market context.
+- **Team Profile**: A national team with display name, ranking or strength context, recent form, tournament history, and optional head-to-head history against the opponent.
+- **Odds Snapshot**: A time-stamped set of odds for one match, source, market type, and outcomes.
+- **Market Outcome**: A possible result within a market, such as team A win, draw, team B win, team to advance, over/under, or handicap side.
+- **Implied Probability**: A user-facing probability derived from odds, including raw and margin-adjusted forms when possible.
+- **Analysis Signal**: A single evidence item used in the explanation, such as market movement, recent form, team strength, World Cup record, head-to-head, goals trend, or expected chance quality.
+- **Analysis Summary**: The beginner-readable match outlook, confidence level, supporting reasons, caution reasons, and data limitations.
+- **Data Quality Notice**: A visible warning or note for stale, missing, partial, conflicting, or ambiguous data.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: At least 90% of first-time test users can identify the market-favored outcome and the main uncertainty for a match within 30 seconds.
+- **SC-002**: 100% of displayed odds include source attribution and last updated time.
+- **SC-003**: 100% of stale or missing odds states are visibly labeled before any match outlook is shown.
+- **SC-004**: At least 85% of first-time test users correctly understand that the analysis is probabilistic and not a guaranteed prediction.
+- **SC-005**: At least 80% of first-time test users can explain the difference between raw odds and implied probability after using the beginner explanation.
+- **SC-006**: For matches with complete odds and historical inputs, users can compare the market signal and historical context without opening another page.
+- **SC-007**: No odds display includes betting calls to action, wager instructions, or guaranteed-outcome language during content review.
+- **SC-008**: The World Cup match list remains usable on mobile and desktop, with no odds or analysis text overlapping controls or match details.
+
+## Assumptions
+
+- The first version is educational and informational; it does not support placing bets.
+- The primary market for match-level analysis is the soccer three-way result market for regulation time when available.
+- Knockout matches may also show a separate advancement-style interpretation when such a market is available.
+- Historical data is used as context and explanation, not as a promise that past patterns will repeat.
+- Head-to-head history is treated cautiously because national-team samples are often small and squads change.
+- Data source availability, freshness, and licensing will be confirmed during planning before implementation.
+- Existing SportsBoard World Cup schedule cards and match detail patterns will remain the entry point for this feature.
+- The dashboard continues to use the project's existing default timezone behavior unless a later planning decision changes it.
