@@ -966,7 +966,7 @@ function WorldCupCardSignals({ event }) {
       : balanced ? '市场接近'
         : odds ? '市场赔率' : null;
   const summary = consensus
-    ? `${odds.sourceSummary?.bookmakerCount || odds.primaryMarket?.bookmakerCount || 1} 家 · ${odds.sourceSummary?.marketCount || odds.markets?.length || 1} 盘口 · ${odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : '暂无方向'}`
+    ? `${odds.sourceSummary?.bookmakerCount || odds.primaryMarket?.bookmakerCount || 1} 家来源·${odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : '暂无方向'}`
     : (odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : (analysis?.headline || null));
   if (!badge && !summary) return null;
   return (
@@ -1136,7 +1136,13 @@ function DetailPanel({ event, onClose, scheduleContext }) {
   React.useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', h);
-    return () => document.removeEventListener('keydown', h);
+    // Lock body scroll while modal is open, restore previous overflow on close.
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', h);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [onClose]);
   return (
     <div className="vd-dp-overlay" onClick={onClose}>
@@ -1159,8 +1165,15 @@ function DetailPanel({ event, onClose, scheduleContext }) {
         {event.headline && (
           <h2 className="vd-dp-title">{getEventTitle(event)}</h2>
         )}
-        {event.byline && (
-          <div className="vd-dp-byline">{event.byline}</div>
+        {getEventStory(event) && (
+          <p className="vd-dp-headline">{getEventStory(event)}</p>
+        )}
+        {event.tags && event.tags.length > 0 && (
+          <div className="vd-dp-head-meta">
+            {event.tags.map((t) => (
+              <span key={t} className="vd-dp-tag">#{t}</span>
+            ))}
+          </div>
         )}
         <div className="vd-dp-status">
           <div>
@@ -1191,39 +1204,34 @@ function DetailPanel({ event, onClose, scheduleContext }) {
             : <DetailMatchup event={event} color={color} />}
         </div>
 
-        {event.sport === 'wc' && <WorldCupAnalysisPanel event={event} color={color} scheduleContext={scheduleContext} />}
-
-        {getEventStory(event) && (
-          <div className="vd-dp-story" style={{ borderLeftColor: color }}>
-            <div className="vd-eyebrow">本场看点</div>
-            <p>{getEventStory(event)}</p>
+        <div className="vd-dp-grid">
+          <div className="vd-dp-col-main">
+            {event.sport === 'wc' && <WorldCupAnalysisPanel event={event} color={color} scheduleContext={scheduleContext} />}
+            {event.sport === 'wc' && (event.analysis?.responsibleUseText || event.analysis?.noGuaranteeText || event.odds) && (
+              <div className="vd-dp-footnote">赔率仅供参考，不构成操作建议。</div>
+            )}
           </div>
-        )}
-
-        {event.tags && event.tags.length > 0 && (
-          <div className="vd-dp-tags">
-            {event.tags.map((t) => (
-              <span key={t} className="vd-dp-tag">#{t}</span>
-            ))}
-          </div>
-        )}
-
-        <div className="vd-dp-info">
-          <DetailRow label="场馆" value={displayVenue(event.venue || event.circuit)} />
-          {event.attendance && <DetailRow label="观众" value={event.attendance} />}
-          {event.series && <DetailRow label="系列赛" value={event.series} />}
-          {event.circuitLen && <DetailRow label="赛道长度" value={event.circuitLen} />}
-          {event.laps && <DetailRow label="圈数" value={event.laps + ' 圈'} />}
-        </div>
-
-        {event.broadcast && event.broadcast.length > 0 && (
-          <div className="vd-dp-broadcast">
-            <div className="vd-eyebrow">转播</div>
-            <div className="vd-dp-bc-list">
-              {event.broadcast.map((b) => <span key={b} className="vd-dp-bc">{b}</span>)}
+          <aside className="vd-dp-col-side">
+            {event.sport === 'wc' && <WorldCupContextCards contexts={event.teamContext || []} />}
+            {event.sport === 'wc' && event.odds?.beginnerHelp && <WorldCupBeginnerHelp items={event.odds.beginnerHelp} />}
+            <div className="vd-dp-info">
+              <DetailRow label="场馆" value={displayVenue(event.venue || event.circuit)} />
+              {event.attendance && <DetailRow label="观众" value={event.attendance} />}
+              {event.series && <DetailRow label="系列赛" value={event.series} />}
+              {event.circuitLen && <DetailRow label="赛道长度" value={event.circuitLen} />}
+              {event.laps && <DetailRow label="圈数" value={event.laps + ' 圈'} />}
             </div>
-          </div>
-        )}
+
+            {event.broadcast && event.broadcast.length > 0 && (
+              <div className="vd-dp-broadcast">
+                <div className="vd-eyebrow">转播</div>
+                <div className="vd-dp-bc-list">
+                  {event.broadcast.map((b) => <span key={b} className="vd-dp-bc">{b}</span>)}
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
 
       </div>
     </div>
@@ -1238,9 +1246,9 @@ function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
     <section className="vd-wc-panel" aria-label="世界杯赔率分析">
       <div className="vd-wc-panel-head">
         <div>
-          <div className="vd-eyebrow">赔率情报 · FIFA / 世界杯履历</div>
+          <div className="vd-eyebrow">赔率</div>
           <div className="vd-wc-headline">
-            {localizeWorldCupText(analysis.headline || '数据尚不完整，先看赛程和 FIFA / 世界杯履历。')}
+            {localizeWorldCupText(analysis.headline || '数据尚不完整，先看赛程和两队历史。')}
           </div>
         </div>
         {confidence !== 'data_limited' && confidence !== 'stale' && (
@@ -1259,13 +1267,7 @@ function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
         </div>
       )}
 
-      <WorldCupContextCards contexts={event.teamContext || []} />
-      {odds?.beginnerHelp && <WorldCupBeginnerHelp items={odds.beginnerHelp} />}
       <WorldCupAIAnalysis event={event} color={color} scheduleContext={scheduleContext} />
-
-      {(analysis.responsibleUseText || analysis.noGuaranteeText || odds) && (
-        <div className="vd-wc-responsible">赔率仅供参考，不构成操作建议。</div>
-      )}
     </section>
   );
 }
@@ -1278,14 +1280,9 @@ function WorldCupProbabilityRows({ event, odds }) {
   );
   const sourceStats = [
     {
-      label: '数据源',
+      label: '来源',
       value: sourceSummary.bookmakerCount || primary.bookmakerCount || '-',
       hint: sourceSummary.mode === 'multi_bookmaker' ? '多来源共识' : '单来源',
-    },
-    {
-      label: '盘口数',
-      value: sourceSummary.marketCount || (odds.markets || []).length || (primary.marketKey ? 1 : '-'),
-      hint: uniqueMarketKeys(sourceSummary.markets || []).slice(0, 3).map(formatWorldCupMarketKey).join(' / ') || '主市场',
     },
     {
       label: '更新',
@@ -1307,21 +1304,24 @@ function WorldCupProbabilityRows({ event, odds }) {
         </span>
       </div>
 
-      <div className="vd-wc-intel-stats">
-        {sourceStats.map((item) => (
-          <div key={item.label} className="vd-wc-stat">
-            <span>{item.label}</span>
+      <div className="vd-wc-intel-meta">
+        {sourceStats.map((item, i) => (
+          <span key={item.label} className="vd-wc-intel-meta-item" title={item.hint}>
+            <span className="vd-wc-intel-meta-label">{item.label}</span>
             <strong>{item.value}</strong>
-            <small>{item.hint}</small>
-          </div>
+            {i < sourceStats.length - 1 && <span className="vd-wc-intel-meta-sep" aria-hidden="true">·</span>}
+          </span>
         ))}
       </div>
 
       <WorldCupMarketCard event={event} market={primary} primary />
 
       {secondaryGroups.length > 0 && (
-        <div className="vd-wc-secondary">
-          <div className="vd-wc-section-title">盘口分市场</div>
+        <details className="vd-wc-accordion">
+          <summary>
+            盘口分市场
+            <span className="vd-wc-accordion-count">{secondaryGroups.length}</span>
+          </summary>
           <div className="vd-wc-secondary-grid">
             {secondaryGroups.map((group) => (
               group.grouped
@@ -1329,13 +1329,7 @@ function WorldCupProbabilityRows({ event, odds }) {
                 : <WorldCupMarketCard key={group.market.marketId || group.market.marketGroupKey || group.market.marketKey} event={event} market={group.market} />
             ))}
           </div>
-        </div>
-      )}
-
-        {sourceSummary.fallbackSources && sourceSummary.fallbackSources.length > 0 && (
-        <div className="vd-wc-market-note">
-          备用来源：{sourceSummary.fallbackSources.join(', ')}
-        </div>
+        </details>
       )}
     </div>
   );
@@ -1420,7 +1414,6 @@ function WorldCupMarketGroup({ event, group }) {
 
 function WorldCupMarketCard({ event, market, primary = false }) {
   if (!market) return null;
-  const movement = (market.outcomes || []).find((item) => item.movement)?.movement;
   return (
     <div className={'vd-wc-market-card' + (primary ? ' vd-wc-market-card-primary' : '')}>
       <div className="vd-wc-market-card-head">
@@ -1430,7 +1423,6 @@ function WorldCupMarketCard({ event, market, primary = false }) {
           </div>
           <div className="vd-wc-market-sub">
             {market.bookmakerCount ? `${market.bookmakerCount} 家来源` : market.providerName}
-            {market.favoriteAgreement != null ? ` · 方向一致度 ${formatPercent(market.favoriteAgreement, 0)}` : ''}
           </div>
         </div>
         {market.marketKey && <span className="vd-wc-market-key">{formatWorldCupMarketKey(market.marketKey)}</span>}
@@ -1439,17 +1431,7 @@ function WorldCupMarketCard({ event, market, primary = false }) {
         <div className="vd-wc-line-note">{localizeWorldCupText(formatLineSummary(market.lineSummary))}</div>
       )}
       <WorldCupOutcomeRows event={event} market={market} />
-      {market.overround != null && (
-        <div className="vd-wc-market-note">
-          庄家利润约 {formatPercent(market.overround, 1)}，已去水展示。
-        </div>
-      )}
-      {movement && (
-        <div className="vd-wc-market-note">
-          变动基准：{movement.baseline === 'previous_snapshot' ? '上次快照' : '开盘'}。
-        </div>
-      )}
-      {primary && market.disagreement?.message && (
+      {primary && market.disagreement?.message && market.disagreement?.level !== 'low' && (
         <div className="vd-wc-market-note">{localizeWorldCupText(market.disagreement.message)}</div>
       )}
     </div>
@@ -1479,12 +1461,10 @@ function WorldCupOutcomeRows({ event, market, compact = false }) {
             </div>
             <div className="vd-wc-prob-val">
               {formatPercent(probability)}
-              <span>市场概率</span>
+              <span>赢面</span>
             </div>
             {!compact && (
               <div className="vd-wc-prob-meta">
-                {outcome.meanNoVigProbability != null && <span>均值 {formatPercent(outcome.meanNoVigProbability)}</span>}
-                {outcome.noVigProbabilityRange != null && <span>来源区间 {formatProbabilityRange(outcome.noVigProbabilityRange)}</span>}
                 {outcome.bookmakerCount != null && <span>{outcome.bookmakerCount} 家报价</span>}
                 {outcome.point != null && <span>盘口 {formatSignedNumber(outcome.point)}</span>}
               </div>
@@ -1508,7 +1488,6 @@ function LegacyWorldCupProbabilityRows({ event, odds }) {
     return (order[a.outcomeKey] ?? 9) - (order[b.outcomeKey] ?? 9);
   });
   const adjusted = outcomes.some((item) => item.marginAdjustedProbability != null);
-  const movement = outcomes.find((item) => item.movement)?.movement;
   return (
     <div className="vd-wc-market">
       <div className="vd-wc-market-meta">
@@ -1530,7 +1509,7 @@ function LegacyWorldCupProbabilityRows({ event, odds }) {
               </div>
               <div className="vd-wc-prob-val">
                 {formatPercent(probability)}
-                <span>{adjusted ? '调整后概率' : '原始隐含概率'}</span>
+                <span>赢面</span>
               </div>
               {outcome.movement && (
                 <div className={'vd-wc-move vd-wc-move-' + outcome.movement.direction}>
@@ -1541,16 +1520,6 @@ function LegacyWorldCupProbabilityRows({ event, odds }) {
           );
         })}
       </div>
-      {primary.overround != null && (
-        <div className="vd-wc-market-note">
-          庄家利润约 {formatPercent(primary.overround, 1)}，已去水展示。
-        </div>
-      )}
-      {movement && (
-        <div className="vd-wc-market-note">
-          变动基准：{movement.baseline === 'previous_snapshot' ? '上次快照' : '开盘'}。
-        </div>
-      )}
     </div>
   );
 }
@@ -1563,21 +1532,61 @@ function isContextLabelUseful(label) {
   return !CONTEXT_STATUS_NOISE.test(text);
 }
 
+const WC_BEST_FINISH_ZH = {
+  Winners: '冠军',
+  'Runners-up': '亚军',
+  'Second place': '亚军',
+  'Third place': '季军',
+  'Fourth place': '殿军',
+  'Semi-finals': '四强',
+  'Quarter-finals': '八强',
+  'Round of 16': '16 强',
+  'Round of 32': '32 强',
+  'Group stage': '小组赛',
+  'Did not qualify': '未晋级',
+  'Not qualified': '未晋级',
+  Unknown: '暂无数据',
+};
+
+function translateWorldCupBestFinish(finish) {
+  if (!finish) return '暂无数据';
+  return WC_BEST_FINISH_ZH[finish] || finish;
+}
+
 function WorldCupContextCards({ contexts }) {
   if (!contexts || contexts.length === 0) return null;
   return (
-    <div className="vd-wc-context">
-      {contexts.map((context) => {
-        const rank = localizeWorldCupText(context.rankLabel || 'FIFA 排名：资料待补全');
-        const history = localizeWorldCupText(context.historyLabel || '世界杯最好成绩：资料待补全');
-        return (
-          <div key={`${context.side}-${context.teamId}`} className="vd-wc-context-card">
-            <div className="vd-wc-context-team">{TEAM_NAME_ZH[context.teamId] || COUNTRY_CODE_ZH[context.teamId] || COUNTRY_CODE_ZH[(context.teamId || '').toUpperCase()] || context.teamId || (context.side === 'home' ? '主队' : '客队')}</div>
-            <div>{rank}</div>
-            <div>{history}</div>
-          </div>
-        );
-      })}
+    <div className="vd-wc-context-merged">
+      <div className="vd-eyebrow vd-wc-context-merged-head">FIFA / 世界杯履历</div>
+      <div className="vd-wc-context-merged-grid">
+        {contexts.map((context) => {
+          const profile = context.profile || {};
+          const rank = profile.fifaRank || context.rankLabel?.match(/第\s*(\d+)/)?.[1] || null;
+          const finishRaw = profile.worldCupHistory?.bestFinish || context.historyLabel;
+          const finish = translateWorldCupBestFinish(finishRaw);
+          const teamName = displayTeamName({ code: context.teamId, name: profile.displayName });
+          const teamCode = displayTeamAbbreviation({ code: context.teamId });
+          return (
+            <div key={`${context.side}-${context.teamId}`} className="vd-wc-context-col">
+              <div className="vd-wc-context-team">
+                {teamName}
+                {teamCode && <span className="vd-dp-team-code">{teamCode}</span>}
+              </div>
+              <div className="vd-wc-context-compact">
+                <span className="vd-wc-context-compact-item">
+                  <span className="vd-wc-context-compact-label">FIFA</span>
+                  <strong>{rank ? `第 ${rank}` : '暂无'}</strong>
+                </span>
+                <span className="vd-wc-context-compact-sep" aria-hidden="true">·</span>
+                <span className="vd-wc-context-compact-item">
+                  <span className="vd-wc-context-compact-label">世界杯最佳</span>
+                  <strong>{finish}</strong>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1661,7 +1670,13 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
       {!event.aiAnalysisAvailable && (
         <div className="vd-wc-ai-state">数据不足，暂无法生成 AI 分析。</div>
       )}
-      {loading && <div className="vd-wc-ai-state">分析中，请稍候…</div>}
+      {loading && (
+        <div className="vd-wc-ai-skeleton" aria-busy="true">
+          <div className="vd-wc-ai-skel-line vd-wc-ai-skel-line-lg" />
+          <div className="vd-wc-ai-skel-line" />
+          <div className="vd-wc-ai-skel-line vd-wc-ai-skel-line-short" />
+        </div>
+      )}
       {state.error && <WorldCupAIError error={state.error} status={state.status} />}
       {state.data?.analysis && <WorldCupAIResult result={state.data} />}
     </div>
@@ -1691,19 +1706,44 @@ function WorldCupAIError({ error, status }) {
 
 function WorldCupAIResult({ result }) {
   const analysis = result.analysis;
+  const hasDetailSections = analysis.marketView || analysis.historyAndStrengthView
+    || (analysis.supportingFactors && analysis.supportingFactors.length)
+    || (analysis.riskFactors && analysis.riskFactors.length);
   return (
     <div className="vd-wc-ai-result">
       <div className="vd-wc-ai-cache">
         {result.cacheStatus === 'hit' ? '缓存' : '新生成'} · {formatTime(result.generatedAt)}
       </div>
-      <div className="vd-wc-ai-summary">{analysis.summary}</div>
-      <WorldCupAISection title="市场解读" body={analysis.marketView} />
-      <WorldCupAISection title="历史与实力" body={analysis.historyAndStrengthView} />
-      <WorldCupAISection title="支持因素" items={analysis.supportingFactors} />
-      <WorldCupAISection title="风险因素" items={analysis.riskFactors} />
-      <WorldCupAISection title="一句话总结" body={analysis.fanTakeaway} />
+      {analysis.summary && (
+        <div className="vd-wc-ai-summary">{analysis.summary}</div>
+      )}
+      {analysis.fanTakeaway && (
+        <div className="vd-wc-ai-takeaway">
+          <span className="vd-wc-ai-takeaway-label">一句话</span>
+          <p>{analysis.fanTakeaway}</p>
+        </div>
+      )}
+      {hasDetailSections && (
+        <details className="vd-wc-accordion">
+          <summary>
+            完整分析
+            <span className="vd-wc-accordion-count">4</span>
+          </summary>
+          <div className="vd-wc-ai-detail">
+            <WorldCupAISection title="市场解读" body={analysis.marketView} />
+            <WorldCupAISection title="历史与实力" body={analysis.historyAndStrengthView} />
+            <WorldCupAISection title="支持因素" items={analysis.supportingFactors} />
+            <WorldCupAISection title="风险因素" items={analysis.riskFactors} />
+          </div>
+        </details>
+      )}
       {analysis.dataLimitations && analysis.dataLimitations.length > 0 && (
-        <WorldCupAISection title="数据限制" items={analysis.dataLimitations} />
+        <div className="vd-wc-ai-limitations">
+          <span className="vd-wc-ai-limitations-label">数据限制</span>
+          <ul>
+            {analysis.dataLimitations.map((item) => <li key={item}>{localizeWorldCupText(item)}</li>)}
+          </ul>
+        </div>
       )}
       <div className="vd-wc-ai-responsible">{analysis.responsibleUseText}</div>
     </div>
@@ -1749,7 +1789,12 @@ function DetailMatchup({ event, color }) {
       <div className="vd-dp-team">
         <TeamLogo team={event.away} className="vd-dp-team-mark" />
         <div className="vd-dp-team-info">
-          <div className="vd-dp-team-name">{displayTeamName(event.away)}</div>
+          <div className="vd-dp-team-name">
+            {displayTeamName(event.away)}
+            {displayTeamAbbreviation(event.away) && (
+              <span className="vd-dp-team-code">{displayTeamAbbreviation(event.away)}</span>
+            )}
+          </div>
           <div className="vd-dp-team-sub">{formatTeamSub(event.away)}</div>
         </div>
         {hasScore && (
@@ -1762,7 +1807,12 @@ function DetailMatchup({ event, color }) {
       <div className="vd-dp-team">
         <TeamLogo team={event.home} className="vd-dp-team-mark" color={color} />
         <div className="vd-dp-team-info">
-          <div className="vd-dp-team-name">{displayTeamName(event.home)}</div>
+          <div className="vd-dp-team-name">
+            {displayTeamName(event.home)}
+            {displayTeamAbbreviation(event.home) && (
+              <span className="vd-dp-team-code">{displayTeamAbbreviation(event.home)}</span>
+            )}
+          </div>
           <div className="vd-dp-team-sub">{formatTeamSub(event.home)}</div>
         </div>
         {hasScore && (
@@ -1998,6 +2048,37 @@ const COUNTRY_CODE_ZH = {
   CHN: '中国', NGA: '尼日利亚', ALG: '阿尔及利亚', EGY: '埃及', CIV: '科特迪瓦',
   ITA: '意大利', SWE: '瑞典', NOR: '挪威',   CZE: '捷克', CZECH: '捷克',
   AUT: '奥地利', SCO: '苏格兰', IRL: '爱尔兰', NZL: '新西兰',
+  BIH: '波黑', HAI: '海地', TUR: '土耳其', HON: '洪都拉斯', CRC: '哥斯达黎加',
+  UKR: '乌克兰', NIR: '北爱尔兰', SVK: '斯洛伐克', ROU: '罗马尼亚',
+  NIR2: '北爱尔兰',
+};
+
+// Map English full country/team names to Chinese.
+const COUNTRY_NAME_ZH = {
+  'United States': '美国', USA: '美国',
+  'South Korea': '韩国', Korea: '韩国',
+  'Bosnia-Herzegovina': '波黑', 'Bosnia and Herzegovina': '波黑',
+  'Czechia': '捷克', 'Czech Republic': '捷克',
+  'Türkiye': '土耳其', Turkey: '土耳其',
+  'South Africa': '南非',
+  'Haiti': '海地', 'Scotland': '苏格兰', 'Switzerland': '瑞士',
+  'Morocco': '摩洛哥', 'Brazil': '巴西', 'Canada': '加拿大',
+  'Australia': '澳大利亚', 'Qatar': '卡塔尔', 'Paraguay': '巴拉圭',
+  'Mexico': '墨西哥', 'England': '英格兰', 'France': '法国',
+  'Germany': '德国', 'Spain': '西班牙', 'Portugal': '葡萄牙',
+  'Netherlands': '荷兰', 'Belgium': '比利时', 'Croatia': '克罗地亚',
+  'Japan': '日本', 'Argentina': '阿根廷', 'Uruguay': '乌拉圭',
+  'Colombia': '哥伦比亚', 'Peru': '秘鲁', 'Chile': '智利',
+  'Poland': '波兰', 'Denmark': '丹麦', 'Sweden': '瑞典',
+  'Norway': '挪威', 'Italy': '意大利', 'Austria': '奥地利',
+  'Ireland': '爱尔兰', 'Wales': '威尔士', 'Iran': '伊朗',
+  'Saudi Arabia': '沙特', 'Egypt': '埃及', 'Nigeria': '尼日利亚',
+  'Algeria': '阿尔及利亚', 'Cameroon': '喀麦隆', 'Ghana': '加纳',
+  'Senegal': '塞内加尔', 'Tunisia': '突尼斯', 'Ecuador': '厄瓜多尔',
+  'Costa Rica': '哥斯达黎加', 'Panama': '巴拿马', 'Bolivia': '玻利维亚',
+  'Honduras': '洪都拉斯', 'Ukraine': '乌克兰',
+  'New Zealand': '新西兰', 'China': '中国', 'China PR': '中国',
+  'Ivory Coast': '科特迪瓦', "Côte d'Ivoire": '科特迪瓦',
 };
 
 function TeamLogo({ team, className, color }) {
@@ -2245,14 +2326,47 @@ function localizeText(value) {
   return text;
 }
 function displayTeamName(team) {
-  const raw = team?.name || COUNTRY_CODE_ZH[team?.code] || COUNTRY_CODE_ZH[(team?.code || '').toUpperCase()] || team?.code || '待定';
-  return TEAM_NAME_ZH[raw] || raw;
+  if (!team) return '待定';
+  const code = team.code || '';
+  const name = team.name || '';
+  // Try in order: explicit Chinese name → country code → country full name → raw name
+  const candidates = [
+    name,
+    COUNTRY_CODE_ZH[code],
+    COUNTRY_CODE_ZH[code.toUpperCase()],
+    COUNTRY_NAME_ZH[name],
+    COUNTRY_NAME_ZH[code],
+    code,
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (TEAM_NAME_ZH[c]) return TEAM_NAME_ZH[c];
+    if (COUNTRY_NAME_ZH[c]) return COUNTRY_NAME_ZH[c];
+    if (COUNTRY_CODE_ZH[c]) return COUNTRY_CODE_ZH[c];
+  }
+  return candidates[0] || '待定';
+}
+
+function displayTeamAbbreviation(team) {
+  if (!team) return '';
+  const code = (team.code || '').toUpperCase();
+  if (!code) return '';
+  // Only show 3-letter FIFA-style codes
+  if (/^[A-Z]{2,4}$/.test(code)) return code;
+  return '';
 }
 function displayTeamCity(team) {
   if (!team?.city) return '';
-  return CITY_NAME_ZH[team.city] || TEAM_NAME_ZH[team.city] || team.city;
+  return CITY_NAME_ZH[team.city]
+    || COUNTRY_NAME_ZH[team.city]
+    || TEAM_NAME_ZH[team.city]
+    || COUNTRY_CODE_ZH[team.city]
+    || team.city;
 }
 function displayTeamLabel(team) {
+  // For country sports (soccer/wc), "city" is the country — don't surface a duplicate.
+  if (team?.sport === 'wc' || team?.sport === 'soccer') {
+    return displayTeamName(team);
+  }
   return displayTeamCity(team) || displayTeamName(team);
 }
 function displayTeamCode(code) {
@@ -2268,11 +2382,33 @@ function displayVenue(value) {
   return text;
 }
 function formatTeamSub(team) {
-  return [
-    displayTeamCity(team),
-    team?.record,
-    team?.rank ? `第 ${team.rank}` : null,
-  ].filter(Boolean).join(' · ');
+  const parts = [];
+  const isCountry = team?.sport === 'wc' || team?.sport === 'soccer';
+  if (!isCountry) {
+    const city = displayTeamCity(team);
+    if (city) parts.push(city);
+  }
+  if (team?.record) {
+    parts.push(formatRecord(team.record, team.sport));
+  }
+  if (team?.rank) {
+    parts.push(`第 ${team.rank} 种子`);
+  }
+  return parts.join(' · ');
+}
+
+function formatRecord(record, sport) {
+  if (record == null) return '';
+  const parts = String(record).split('-');
+  if (sport === 'wc' || sport === 'soccer' || parts.length === 3) {
+    const [w, d, l] = parts;
+    return `${w}胜${d}平${l}负`;
+  }
+  if (parts.length === 2) {
+    const [w, l] = parts;
+    return `${w}胜${l}负`;
+  }
+  return record;
 }
 function getEventKicker(event) {
   if (!event) return '';
@@ -2354,6 +2490,9 @@ function localizeWorldCupText(value) {
   Object.entries(TEAM_NAME_ZH).forEach(([from, to]) => {
     text = text.replaceAll(from, to);
   });
+  Object.entries(COUNTRY_NAME_ZH).forEach(([from, to]) => {
+    if (from) text = text.replaceAll(from, to);
+  });
   text = text.replace(/Over\s+(\d+\.?\d*)\s*goals?/gi, '大$1球');
   text = text.replace(/Under\s+(\d+\.?\d*)\s*goals?/gi, '小$1球');
   text = text.replace(/Over\s+(\d+\.?\d*)/g, '大$1');
@@ -2388,19 +2527,29 @@ function formatAmericanOdds(value) {
   if (Number.isNaN(num)) return String(value);
   return num > 0 ? `+${num}` : String(num);
 }
+function americanToDecimal(value) {
+  const num = Number(value);
+  if (Number.isNaN(num) || num === 0) return null;
+  if (num > 0) return 1 + num / 100;
+  return 1 + 100 / Math.abs(num);
+}
+function formatDecimalOdds(value) {
+  const dec = americanToDecimal(value);
+  if (dec == null) return '-';
+  return dec.toFixed(2);
+}
 function formatConsensusOdds(outcome) {
   const primary = outcome.medianAmericanOdds ?? outcome.americanOdds;
   const best = outcome.bestAmericanOdds;
   const worst = outcome.worstAmericanOdds;
   if (best != null && worst != null && best !== worst) {
-    const w = Number(worst);
-    const b = Number(best);
-    if (!Number.isNaN(w) && !Number.isNaN(b) && w < 0 && b > 0) {
-      return `${formatAmericanOdds(worst)} 至 ${formatAmericanOdds(best)}，各来源接近`;
+    const decW = americanToDecimal(worst);
+    const decB = americanToDecimal(best);
+    if (decW != null && decB != null) {
+      return `${formatDecimalOdds(worst)} ~ ${formatDecimalOdds(best)}`;
     }
-    return `${formatAmericanOdds(worst)} 至 ${formatAmericanOdds(best)}`;
   }
-  return formatAmericanOdds(primary);
+  return formatDecimalOdds(primary);
 }
 function formatProbabilityRange(value) {
   if (value === undefined || value === null || Number.isNaN(Number(value))) return '-';
@@ -2467,10 +2616,10 @@ function formatAge(seconds) {
 }
 function formatWorldCupMovement(movement) {
   const delta = Math.abs(Number(movement?.deltaProbabilityPoints || 0)).toFixed(1);
-  const base = movement?.baseline === 'previous_snapshot' ? '较上次' : '较开盘';
+  const base = movement?.baseline === 'previous_snapshot' ? '比上次' : '比开盘';
   if (movement?.direction === 'flat') return `${base}基本持平`;
-  if (movement?.direction === 'toward') return `${base}升 ${delta} 点`;
-  return `${base}降 ${delta} 点`;
+  if (movement?.direction === 'toward') return `${base}上升 ${delta}%`;
+  return `${base}下降 ${delta}%`;
 }
 function buildWorldCupConsensusSummary(event, odds) {
   const primary = odds.primaryMarket || {};
@@ -2484,7 +2633,7 @@ function buildWorldCupConsensusSummary(event, odds) {
     ? `${bookmakerCount} 家来源、${marketCount || 1} 个盘口`
     : '当前可读赔率';
   if (!favorite) return `${base}；暂无明确方向。`;
-  return `${base}；更看好 ${favorite}，以去水概率展示。`;
+  return `${base}；更看好 ${favorite}。`;
 }
 function formatLineSummary(summary) {
   if (!summary) return '';
