@@ -74,7 +74,7 @@ def analyze_match(match: dict[str, Any]) -> tuple[dict[str, Any], int]:
     if not match or match.get("sport") != "wc":
         raise AIAnalysisError(
             "not_found",
-            "World Cup match was not found.",
+            "未找到该世界杯比赛。",
             http_status=404,
             status="not_found",
             retryable=False,
@@ -84,14 +84,14 @@ def analyze_match(match: dict[str, Any]) -> tuple[dict[str, Any], int]:
     if not config["apiKey"]:
         raise AIAnalysisError(
             "not_configured",
-            "AI analysis is not configured on this SportsBoard instance.",
+            "本 SportsBoard 实例未配置 AI 分析服务。",
             http_status=503,
             status="not_configured",
             retryable=False,
         )
     raise AIAnalysisError(
         "deprecated_endpoint",
-        "Use /api/world-cup/matches/{matchId}/prediction/explanation so AI can explain stored model output only.",
+        "请使用 /api/world-cup/matches/{matchId}/prediction/explanation，让 AI 仅解释已存储的模型输出。",
         http_status=410,
         status="deprecated_endpoint",
         retryable=False,
@@ -214,22 +214,22 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
         "poissonBaseline": analysis.get("poissonMatrix"),
         "dataQuality": data_quality,
         "instructions": {
-            "task": "Select one scoreline and commit. Write 2-3 sentences of conversational Chinese reasoning that cites at least one concrete signal. Output one commonScript and one upsetScript alternative with their poissonProb.",
-            "audience": "ordinary football fans, World Cup dashboard viewers",
+            "task": "选择一个比分并明确拍板。用 2-3 句口语化中文解释，必须引用至少一个具体信号。输出一个 commonScript 和一个 upsetScript 备选，附 poissonProb。",
+            "audience": "普通球迷、世界杯仪表盘用户",
             "tone": "口语化、敢拍板、不打太极。不要用「可能/或许」这种模糊词。",
-            "mayOverrideBaseline": "Yes — the Poisson matrix is a baseline, not a verdict. When context supports an upset (rank gap small, draw probability elevated, recent form signals, World Cup history quirk, source disagreement), pick the upset.",
+            "mayOverrideBaseline": "可以覆盖泊松基线——当上下文支持冷门（排名差距小、平局概率升高、近期状态信号、世界杯历史异象、来源分歧）时，就该选冷门。",
             "doNot": [
-                "do not give betting advice, stake sizing, or 'recommended bet' phrasing",
-                "do not use any prohibited phrase, even in a negative sentence: sure win, guaranteed, must win, must bet, recommended bet, stake, 投注, 押注, 稳胆, 下注, 稳赢, 必胜",
-                "do not invent facts or cite signals that are not in the input data",
-                "do not include sportsbook links or calls to action",
-                "do not output a self-rated confidence percentage, certainty label, or probability for the picked score",
+                "不要给出下注建议、注码建议或「推荐投注」之类的措辞",
+                "不要使用任何禁词，即使是否定句：sure win、guaranteed、must win、must bet、recommended bet、stake、投注、押注、稳胆、下注、稳赢、必胜",
+                "不要编造数据中没有的事实或信号",
+                "不要包含博彩公司链接或行动号召",
+                "不要输出自评的 confidence 百分比、确定性标签或对所选比分的概率值",
             ],
             "analysisPriority": [
-                "read the Poisson baseline first to see the statistical landscape",
-                "then weigh soft signals: rank gap, World Cup history, recent form, source disagreement, market movement",
-                "commit to a single scoreline that reflects the dominant signal",
-                "explain in 2-3 sentences why this score and not the more obvious one (if applicable)",
+                "先看泊松基线，了解整体统计分布",
+                "再权衡软信号：排名差距、世界杯历史、近期状态、来源分歧、盘口变动",
+                "拍板一个能反映主要信号的比分",
+                "用 2-3 句解释为什么是这个比分，而不是更直观的那个（如果适用）",
             ],
             "requiredFields": list(REQUIRED_ANALYSIS_FIELDS),
             "pickTypeValues": sorted(VALID_PICK_TYPES),
@@ -237,7 +237,7 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
         },
     }
     if not limitations and not primary:
-        limitations.append("No current odds are available.")
+        limitations.append("暂无当前可用的赔率。")
     return context, [str(item) for item in limitations if item]
 
 
@@ -250,17 +250,17 @@ def validate_ai_output(raw: Any, limitations: list[str] | None = None) -> dict[s
     data = _coerce_json_object(raw)
     missing = [field for field in REQUIRED_ANALYSIS_FIELDS if field not in data]
     if missing:
-        raise _invalid_provider_response("Score prediction did not include the required sections.")
+        raise _invalid_provider_response("比分预测缺少必要字段。")
     pick = _clean_text(data.get("pick"))
     if not VALID_SCORE_PATTERN.match(pick):
-        raise _invalid_provider_response("Score prediction pick must be in 'X-Y' format.")
+        raise _invalid_provider_response("比分预测必须是 'X-Y' 格式。")
     pick_type = str(data.get("pickType") or "").strip().lower()
     if pick_type not in VALID_PICK_TYPES:
-        raise _invalid_provider_response("Score prediction pickType must be one of favorite/draw/upset.")
+        raise _invalid_provider_response("比分预测的 pickType 必须是 favorite、draw 或 upset 之一。")
     common = _clean_script(data.get("commonScript"))
     upset = _clean_script(data.get("upsetScript"))
     if not common or not upset:
-        raise _invalid_provider_response("Score prediction alternatives must include score and poissonProb.")
+        raise _invalid_provider_response("比分预测备选必须包含 score 和 poissonProb。")
     result = {
         "pick": pick,
         "pickType": pick_type,
@@ -272,12 +272,12 @@ def validate_ai_output(raw: Any, limitations: list[str] | None = None) -> dict[s
     }
     empty_text = [field for field in REQUIRED_TEXT_FIELDS if not result.get(field)]
     if empty_text:
-        raise _invalid_provider_response("Score prediction included empty required sections.")
+        raise _invalid_provider_response("比分预测存在空的必填项。")
     result["responsibleUseText"] = RESPONSIBLE_USE_TEXT
     if has_prohibited_wording(result):
         raise AIAnalysisError(
             "unsafe_output",
-            "Score prediction was not shown because it did not meet SportsBoard's safety rules.",
+            "比分预测未通过 SportsBoard 安全规则校验，未予展示。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -295,7 +295,7 @@ def source_constrained_score_judgement(context: dict[str, Any]) -> dict[str, Any
     except AIAnalysisError as exc:
         status = "unsafe" if exc.code in {"unsafe_output", "invalid_provider_response"} else "unavailable"
         fallback = _baseline_judgement(context, ai_status=status)
-        fallback["riskNotes"].append(exc.message)
+        fallback["riskNotes"].append(f"AI 判断失败：{exc.message}")
         return fallback
 
 
@@ -304,7 +304,7 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
     required = ("primaryScore", "upsetScore", "reasoning", "marketComparison", "riskNotes")
     missing = [field for field in required if field not in data]
     if missing:
-        raise _invalid_provider_response("AI score judgement did not include the required sections.")
+        raise _invalid_provider_response("AI 比分判断缺少必要字段。")
     allowed = _allowed_score_labels(context)
     primary = _score_choice(data.get("primaryScore"), allowed, source="ai_judgement")
     upset = _score_choice(data.get("upsetScore"), allowed, source="ai_judgement", required=False)
@@ -317,13 +317,13 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
         "riskNotes": _clean_list(data.get("riskNotes")),
     }
     if not result["reasoning"]:
-        raise _invalid_provider_response("AI score judgement reasoning was empty.")
+        raise _invalid_provider_response("AI 比分判断的理由为空。")
     supplied_signals = set(_context_signal_strings(context))
     cited = set(_clean_list(data.get("citedSignals")))
     if cited and not cited.issubset(supplied_signals):
         raise AIAnalysisError(
             "unsafe_output",
-            "AI score judgement cited a signal that was not supplied by SportsBoard.",
+            "AI 引用了一个 SportsBoard 未提供的信号。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -331,7 +331,7 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
     if has_prohibited_wording(result):
         raise AIAnalysisError(
             "unsafe_output",
-            "AI score judgement was not shown because it did not meet SportsBoard's safety rules.",
+            "AI 比分判断未通过 SportsBoard 安全规则校验，未予展示。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -349,18 +349,18 @@ def _baseline_judgement(context: dict[str, Any], *, ai_status: str) -> dict[str,
         upset = _score_choice(upset_watch.get("scoreline"), allowed, source="deterministic_baseline", required=False)
     warnings = list(context.get("dataWarnings") or [])
     if ai_status == "not_configured":
-        warnings.append("AI provider is not configured; deterministic baseline is shown as fallback.")
+        warnings.append("AI 服务未配置，当前显示按赔率推算的基线比分。")
     return {
         "aiStatus": ai_status,
         "primaryScore": primary,
         "upsetScore": upset,
         "reasoning": [
-            "Deterministic baseline is used because AI judgement is unavailable.",
-            f"Baseline selected {primary['label']} from the score matrix.",
+            "AI 判断暂不可用，采用按赔率推算的基线比分。",
+            f"基线从比分矩阵中选择了 {primary['label']}。",
         ],
         "marketComparison": [
-            (context.get("bookmakerView") or {}).get("summary") or "Bookmaker view unavailable.",
-            (context.get("polymarketView") or {}).get("summary") or "Polymarket view unavailable.",
+            (context.get("bookmakerView") or {}).get("summary") or "暂无赔率数据。",
+            (context.get("polymarketView") or {}).get("summary") or "暂无相关预测市场。",
         ],
         "riskNotes": warnings,
     }
@@ -373,13 +373,12 @@ def _call_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str
             {
                 "role": "system",
                 "content": (
-                    "You produce a source-constrained World Cup score judgement for SportsBoard. "
-                    "Use only the supplied JSON context. Choose primaryScore and upsetScore from "
-                    "allowedScorelines only. Do not invent injuries, lineups, tactics, odds, "
-                    "Polymarket markets, probabilities, or hidden facts. Return JSON with "
-                    "primaryScore, upsetScore, reasoning array, marketComparison array, "
-                    "riskNotes array, and citedSignals array. Avoid betting advice, guarantee "
-                    "language, wager instructions, calls to action, and confidence percentages."
+                    "你为 SportsBoard 生成世界杯比分判断。只能使用提供的 JSON 上下文。"
+                    "primaryScore 和 upsetScore 必须从 allowedScorelines 中选择。"
+                    "不得编造伤病、首发、战术、赔率、Polymarket 市场、概率或隐藏信息。"
+                    "返回 JSON，包含 primaryScore、upsetScore、reasoning 数组、marketComparison 数组、"
+                    "riskNotes 数组和 citedSignals 数组。避免下注建议、保证性措辞、投注指令、"
+                    "行动号召和自信百分比。所有说明文字使用中文。"
                 ),
             },
             {
@@ -407,7 +406,7 @@ def _call_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str
         if response.status_code == 429:
             raise AIAnalysisError(
                 "rate_limited",
-                "AI score judgement is temporarily rate limited.",
+                "AI 比分判断请求过于频繁，请稍后再试。",
                 http_status=429,
                 status="rate_limited",
                 retryable=True,
@@ -417,18 +416,18 @@ def _call_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str
     except AIAnalysisError:
         raise
     except json.JSONDecodeError as exc:
-        raise _invalid_provider_response("AI provider response was not valid JSON.") from exc
+        raise _invalid_provider_response("AI 返回的内容不是有效 JSON。") from exc
     except httpx.HTTPError as exc:
         raise AIAnalysisError(
             "provider_error",
-            "AI score judgement could not be generated right now.",
+            "AI 比分判断服务暂时不可用，请稍后再试。",
             http_status=502,
             status="failed",
             retryable=True,
         ) from exc
     content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content"))
     if not content:
-        raise _invalid_provider_response("AI score judgement did not include readable content.")
+        raise _invalid_provider_response("AI 返回的内容无可读文本。")
     return _coerce_json_object(content)
 
 
@@ -543,7 +542,7 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
                     'pick (string "X-Y"), pickType (favorite/draw/upset), '
                     "reasoning (2-3 句中文), commonScript ({score, poissonProb}), "
                     "upsetScript ({score, poissonProb}), responsibleUseText (string). "
-                    "Use the supplied responsibleUseText exactly."
+                    "请直接使用提供的 responsibleUseText 字段，不要改写。"
                 ),
             },
             {
@@ -570,7 +569,7 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
         if response.status_code == 429:
             raise AIAnalysisError(
                 "rate_limited",
-                "AI analysis is temporarily rate limited. Please try again later.",
+                "AI 分析请求过于频繁，请稍后再试。",
                 http_status=429,
                 status="rate_limited",
                 retryable=True,
@@ -580,20 +579,20 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
     except AIAnalysisError:
         raise
     except json.JSONDecodeError as exc:
-        raise _invalid_provider_response("AI provider response was not valid JSON.") from exc
+        raise _invalid_provider_response("AI 返回的内容不是有效 JSON。") from exc
     except httpx.HTTPError as exc:
         raise AIAnalysisError(
             "provider_error",
-            "AI analysis could not be generated right now. Please try again later.",
+            "AI 分析服务暂时不可用，请稍后再试。",
             http_status=502,
             status="failed",
             retryable=True,
         ) from exc
     if not isinstance(data, dict):
-        raise _invalid_provider_response("AI provider response was not a JSON object.")
+        raise _invalid_provider_response("AI 返回的内容不是 JSON 对象。")
     content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content"))
     if not content:
-        raise _invalid_provider_response("AI analysis did not include readable content.")
+        raise _invalid_provider_response("AI 返回的内容无可读文本。")
     return _coerce_json_object(content)
 
 
@@ -662,7 +661,7 @@ def _coerce_json_object(raw: Any) -> dict[str, Any]:
     if not text:
         raise AIAnalysisError(
             "invalid_provider_response",
-            "AI analysis response was empty.",
+            "AI 返回的内容为空。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -672,13 +671,13 @@ def _coerce_json_object(raw: Any) -> dict[str, Any]:
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", text, flags=re.S)
         if not match:
-            raise _invalid_provider_response("AI analysis response was not valid JSON.")
+            raise _invalid_provider_response("AI 返回的内容不是有效 JSON。")
         try:
             parsed = json.loads(match.group(0))
         except json.JSONDecodeError as exc:
-            raise _invalid_provider_response("AI analysis response was not valid JSON.") from exc
+            raise _invalid_provider_response("AI 返回的内容不是有效 JSON。") from exc
     if not isinstance(parsed, dict):
-        raise _invalid_provider_response("AI analysis response was not a JSON object.")
+        raise _invalid_provider_response("AI 返回的内容不是 JSON 对象。")
     return parsed
 
 
@@ -765,7 +764,7 @@ def explain_model_prediction(match_id: str, *, force: bool = False) -> tuple[dic
             "matchId": match_id,
             "status": prediction.get("status", "data_insufficient"),
             "explanation": None,
-            "message": "AI explanation is unavailable because the model prediction is unavailable.",
+            "message": "模型预测暂不可用，因此 AI 解释也无法生成。",
             "prediction": prediction,
         }, 422 if prediction.get("status") == "data_insufficient" else 404
 
@@ -775,7 +774,7 @@ def explain_model_prediction(match_id: str, *, force: bool = False) -> tuple[dic
             "matchId": match_id,
             "status": "not_configured",
             "explanation": None,
-            "message": "AI explanation is unavailable.",
+            "message": "AI 解释服务未配置。",
             "prediction": prediction,
         }, 503
 
@@ -807,7 +806,7 @@ def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str,
     data = _coerce_json_object(raw)
     missing = [field for field in NARRATIVE_FIELDS if field not in data]
     if missing:
-        raise _invalid_provider_response("AI narrative did not include the required sections.")
+        raise _invalid_provider_response("AI 解释缺少必要字段。")
     notes = _clean_list(data.get("analystNotes"))
     result = {
         "summary": _clean_text(data.get("summary")),
@@ -817,7 +816,7 @@ def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str,
         "responsibleUseText": RESPONSIBLE_USE_TEXT,
     }
     if not result["summary"]:
-        raise _invalid_provider_response("AI narrative summary was empty.")
+        raise _invalid_provider_response("AI 解释摘要为空。")
     allowed_scores = {
         (prediction.get("primaryScoreline") or {}).get("label"),
         *[item.get("label") for item in prediction.get("alternativeScorelines") or []],
@@ -827,7 +826,7 @@ def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str,
     if mentioned_scores - allowed_scores:
         raise AIAnalysisError(
             "unsafe_output",
-            "AI explanation introduced a scoreline that was not in the model output.",
+            "AI 解释引入了模型输出中不存在的比分。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -835,7 +834,7 @@ def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str,
     if has_prohibited_wording(result):
         raise AIAnalysisError(
             "unsafe_output",
-            "AI explanation was not shown because it did not meet SportsBoard's safety rules.",
+            "AI 解释未通过 SportsBoard 安全规则校验，未予展示。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -846,7 +845,7 @@ def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str,
 def _narrative_context(prediction: dict[str, Any]) -> dict[str, Any]:
     return {
         "schemaVersion": NARRATIVE_SCHEMA_VERSION,
-        "task": "Explain the supplied SportsBoard model output only. Do not choose or change scorelines, probabilities, injuries, lineups, or tactical facts.",
+        "task": "仅解释提供的 SportsBoard 模型输出。不得选择或修改比分、概率、伤病、首发或战术事实。所有说明文字使用中文。",
         "prediction": prediction,
         "allowedScorelines": [
             (prediction.get("primaryScoreline") or {}).get("label"),
@@ -864,11 +863,10 @@ def _call_deepseek_for_narrative(config: dict[str, Any], context: dict[str, Any]
             {
                 "role": "system",
                 "content": (
-                    "You explain a deterministic football score model. You are not allowed to "
-                    "choose scores, change probabilities, invent injuries, invent lineups, or add "
-                    "tactical facts. Use only the supplied model output. Return JSON with summary, "
-                    "analystNotes (array), upsetWatch, and dataQuality. Avoid betting advice, "
-                    "guarantee language, wager instructions, and calls to action."
+                    "你负责解释一个确定性足球比分模型。不得选择比分、修改概率、编造伤病、"
+                    "编造首发或添加战术事实。只能使用提供的模型输出。返回 JSON，包含 "
+                    "summary、analystNotes 数组、upsetWatch 和 dataQuality。避免下注建议、"
+                    "保证性措辞、投注指令和行动号召。所有说明文字使用中文。"
                 ),
             },
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, sort_keys=True)},
@@ -889,7 +887,7 @@ def _call_deepseek_for_narrative(config: dict[str, Any], context: dict[str, Any]
         if response.status_code == 429:
             raise AIAnalysisError(
                 "rate_limited",
-                "AI explanation is temporarily rate limited. Please try again later.",
+                "AI 解释请求过于频繁，请稍后再试。",
                 http_status=429,
                 status="rate_limited",
                 retryable=True,
@@ -899,18 +897,18 @@ def _call_deepseek_for_narrative(config: dict[str, Any], context: dict[str, Any]
     except AIAnalysisError:
         raise
     except json.JSONDecodeError as exc:
-        raise _invalid_provider_response("AI provider response was not valid JSON.") from exc
+        raise _invalid_provider_response("AI 返回的内容不是有效 JSON。") from exc
     except httpx.HTTPError as exc:
         raise AIAnalysisError(
             "provider_error",
-            "AI explanation could not be generated right now. Please try again later.",
+            "AI 解释服务暂时不可用，请稍后再试。",
             http_status=502,
             status="failed",
             retryable=True,
         ) from exc
     content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content"))
     if not content:
-        raise _invalid_provider_response("AI explanation did not include readable content.")
+        raise _invalid_provider_response("AI 返回的内容无可读文本。")
     return _coerce_json_object(content)
 
 

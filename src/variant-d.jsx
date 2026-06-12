@@ -1235,52 +1235,67 @@ function DetailPanel({ event, onClose, scheduleContext }) {
 
         <div className="vd-dp-grid">
           <div className="vd-dp-col-main">
-            {event.sport === 'wc' && <WorldCupAnalysisPanel event={event} color={color} scheduleContext={scheduleContext} />}
-            {event.sport === 'wc' && (event.analysis?.responsibleUseText || event.analysis?.noGuaranteeText || event.odds) && (
-              <div className="vd-dp-footnote">赔率仅供参考，不构成操作建议。</div>
+            {event.sport === 'wc' && (
+              <>
+                <div className="vd-dp-block vd-dp-block-odds">
+                  <WorldCupAnalysisPanel event={event} color={color} />
+                </div>
+                {/* "赔率仅供参考，不构成操作建议。" disclaimer footnote removed — UI cleanup per user. */}
+                <div className="vd-dp-block vd-dp-block-prediction">
+                  <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
+                </div>
+              </>
             )}
           </div>
           <aside className="vd-dp-col-side">
-            {event.sport === 'wc' && <WorldCupPolymarketPanel event={event} />}
-            {event.sport === 'wc' && <WorldCupContextCards contexts={event.teamContext || []} />}
-            {event.sport === 'wc' && event.odds?.beginnerHelp && <WorldCupBeginnerHelp items={event.odds.beginnerHelp} />}
-            <div className="vd-dp-info">
-              <DetailRow label="场馆" value={displayVenue(event.venue || event.circuit)} />
-              {event.attendance && <DetailRow label="观众" value={event.attendance} />}
-              {event.series && <DetailRow label="系列赛" value={event.series} />}
-              {event.circuitLen && <DetailRow label="赛道长度" value={event.circuitLen} />}
-              {event.laps && <DetailRow label="圈数" value={event.laps + ' 圈'} />}
-            </div>
-
-            {event.broadcast && event.broadcast.length > 0 && (
-              <div className="vd-dp-broadcast">
-                <div className="vd-eyebrow">转播</div>
-                <div className="vd-dp-bc-list">
-                  {event.broadcast.map((b) => <span key={b} className="vd-dp-bc">{b}</span>)}
+            {event.sport === 'wc' && (
+              <>
+                <div className="vd-dp-block vd-dp-block-poly">
+                  <WorldCupPolymarketPanel event={event} />
                 </div>
-              </div>
+                <div className="vd-dp-block vd-dp-block-context">
+                  <WorldCupContextCards contexts={event.teamContext || []} />
+                </div>
+                {/* 赔率术语速查 (WorldCupBeginnerHelp) intentionally removed — UI cleanup per user. */}
+              </>
             )}
+            <div className="vd-dp-block vd-dp-block-info">
+              <div className="vd-dp-info">
+                <DetailRow label="场馆" value={displayVenue(event.venue || event.circuit)} />
+                {event.attendance && <DetailRow label="观众" value={event.attendance} />}
+                {event.series && <DetailRow label="系列赛" value={event.series} />}
+                {event.circuitLen && <DetailRow label="赛道长度" value={event.circuitLen} />}
+                {event.laps && <DetailRow label="圈数" value={event.laps + ' 圈'} />}
+              </div>
+
+              {/* 转播 (broadcast) block intentionally removed — UI cleanup per user. */}
+            </div>
           </aside>
         </div>
+
+        {event.sport === 'wc' && (
+          <div className="vd-dp-block vd-dp-block-db-health">
+            <WorldCupDatabaseHealth event={event} />
+          </div>
+        )}
 
       </div>
     </div>
   );
 }
 
-function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
+function WorldCupAnalysisPanel({ event, color }) {
   const odds = event.odds;
   const analysis = event.analysis || {};
   const confidence = odds?.confidence || analysis.confidence || 'data_limited';
+  const primary = odds?.primaryMarket || {};
+  const sourceSummary = odds?.sourceSummary || {};
+  const sourceCount = sourceSummary.bookmakerCount || primary.bookmakerCount;
+  const disagreement = primary.disagreement;
   return (
-    <section className="vd-wc-panel" aria-label="世界杯赔率分析">
-      <div className="vd-wc-panel-head">
-        <div>
-          <div className="vd-eyebrow">赔率</div>
-          <div className="vd-wc-headline">
-            {localizeWorldCupText(analysis.headline || '数据尚不完整，先看赛程和两队历史。')}
-          </div>
-        </div>
+    <section className="vd-wc-poly vd-wc-odds" aria-label="世界杯赔率">
+      <div className="vd-wc-poly-head">
+        <div className="vd-eyebrow">赔率</div>
         {confidence !== 'data_limited' && confidence !== 'stale' && (
           <span className={'vd-wc-confidence vd-wc-confidence-' + confidence}>
             {formatWorldCupConfidence(confidence)}
@@ -1288,20 +1303,254 @@ function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
         )}
       </div>
 
-      <WorldCupDatabaseHealth event={event} />
+      {analysis.headline && (
+        <div className="vd-wc-odds-summary">
+          {localizeWorldCupText(analysis.headline)}
+        </div>
+      )}
 
       {odds ? (
-        <WorldCupProbabilityRows event={event} odds={odds} />
+        <WorldCupCompactOdds event={event} odds={odds} />
       ) : (
-        <div className="vd-wc-empty">
-          <div className="vd-wc-empty-title">暂无赔率</div>
-          <div className="vd-wc-empty-text">先看 FIFA / 世界杯履历，临近开赛再刷新。</div>
+        <div className="vd-wc-poly-empty">
+          <div className="vd-wc-poly-empty-text">暂无赔率。先看 FIFA / 世界杯履历，临近开赛再刷新。</div>
         </div>
       )}
 
       <WorldCupDataQualityNotices notices={event.dataQuality || []} />
-      <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
+
+      {odds && (
+        <div className="vd-wc-odds-footer">
+          <div className="vd-wc-odds-source-meta">
+            {sourceCount || '-'} 家平台 · {formatWorldCupDisagreement(disagreement)}
+          </div>
+        </div>
+      )}
     </section>
+  );
+}
+
+function WorldCupCompactOdds({ event, odds }) {
+  const primary = odds.primaryMarket || {};
+  const secondaryGroups = groupSecondaryWorldCupMarkets(
+    (odds.markets || []).filter((market) => market && market.marketKey !== primary.marketKey),
+  );
+  return (
+    <div className="vd-wc-odds-body">
+      <div className="vd-wc-poly-section">
+        <div className="vd-wc-poly-section-title">
+          {formatWorldCupMarketType(primary.marketType, primary.marketLabel)}
+        </div>
+        <WorldCupCompactOutcomeRows event={event} market={primary} />
+      </div>
+
+      {secondaryGroups.length > 0 && (
+        <details className="vd-wc-accordion vd-wc-accordion-compact">
+          <summary>
+            更多盘口
+            <span className="vd-wc-accordion-count">{secondaryGroups.length}</span>
+          </summary>
+          <div className="vd-wc-secondary-grid">
+            {secondaryGroups.map((group) => (
+              group.grouped
+                ? <WorldCupCompactMarketGroup key={group.groupKey} event={event} group={group} />
+                : <WorldCupCompactMarketCard key={group.market.marketId || group.market.marketGroupKey || group.market.marketKey} event={event} market={group.market} />
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function WorldCupCompactOutcomeRows({ event, market }) {
+  const outcomes = [...(market.outcomes || [])];
+  if (outcomes.length === 2 && isTwoOutcomeWorldCupMarket(market.marketType)) {
+    return <WorldCupTwoOutcomeBar event={event} market={market} outcomes={outcomes} />;
+  }
+  outcomes.sort((a, b) => {
+    const order = { home: 0, draw: 1, away: 2, advance_home: 0, advance_away: 1, over: 0, under: 1, yes: 0, no: 1 };
+    return (order[a.outcomeKey] ?? 9) - (order[b.outcomeKey] ?? 9);
+  });
+  return (
+    <div className="vd-wc-poly-prob-grid">
+      {outcomes.map((outcome) => (
+        <WorldCupProbRow
+          key={outcome.outcomeKey}
+          event={event}
+          market={market}
+          outcome={outcome}
+        />
+      ))}
+    </div>
+  );
+}
+
+function WorldCupProbRow({ event, market, outcome }) {
+  const probability = outcome.medianNoVigProbability
+    ?? outcome.noVigProbability
+    ?? outcome.marginAdjustedProbability
+    ?? outcome.rawImpliedProbability;
+  const label = displayWorldCupOutcome(event, outcome, market);
+  const oddsText = formatConsensusOdds(outcome);
+  const hasOdds = oddsText && oddsText !== '-';
+  return (
+    <div className="vd-wc-poly-prob-row">
+      <div className="vd-wc-poly-prob-top">
+        <span className="vd-wc-poly-prob-label">
+          {label}
+          {hasOdds && <span className="vd-wc-odds-val">{oddsText}</span>}
+        </span>
+        <span className="vd-wc-poly-prob-val">{formatPercent(probability)}</span>
+      </div>
+      <div className="vd-wc-poly-prob-bar" aria-hidden="true">
+        <span style={{ width: `${Math.max(2, Math.min(100, (probability || 0) * 100))}%` }} />
+      </div>
+      {outcome.movement && (
+        <div className={'vd-wc-move vd-wc-move-' + outcome.movement.direction}>
+          {formatWorldCupMovement(outcome.movement)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isTwoOutcomeWorldCupMarket(marketType) {
+  return marketType === 'handicap'
+    || marketType === 'total_goals'
+    || marketType === 'both_teams_to_score'
+    || marketType === 'draw_no_bet'
+    || marketType === 'team_to_advance';
+}
+
+function displayWorldCupTwoOutcomeName(event, outcome, market) {
+  if (market?.marketType === 'handicap') {
+    const key = outcome?.outcomeKey;
+    if (key === 'home' || key === 'advance_home') {
+      return displayTeamName(event.home || event.homeTeam);
+    }
+    if (key === 'away' || key === 'advance_away') {
+      return displayTeamName(event.away || event.awayTeam);
+    }
+  }
+  return displayWorldCupOutcome(event, outcome, market);
+}
+
+function WorldCupTwoOutcomeBar({ event, market, outcomes }) {
+  const ordered = [...(outcomes || [])].sort((a, b) => {
+    const order = { home: 0, advance_home: 0, over: 0, yes: 0, away: 1, advance_away: 1, under: 1, no: 1 };
+    return (order[a.outcomeKey] ?? 9) - (order[b.outcomeKey] ?? 9);
+  });
+  const [left, right] = ordered;
+  const leftProb = left?.medianNoVigProbability
+    ?? left?.noVigProbability
+    ?? left?.marginAdjustedProbability
+    ?? left?.rawImpliedProbability
+    ?? 0;
+  const rightProb = right?.medianNoVigProbability
+    ?? right?.noVigProbability
+    ?? right?.marginAdjustedProbability
+    ?? right?.rawImpliedProbability
+    ?? 0;
+  const leftPct = Math.max(0, Math.min(100, (Number(leftProb) || 0) * 100));
+  const rightPct = Math.max(0, Math.min(100, (Number(rightProb) || 0) * 100));
+  const leftFavored = leftPct >= rightPct;
+  const leftName = displayWorldCupTwoOutcomeName(event, left, market);
+  const rightName = displayWorldCupTwoOutcomeName(event, right, market);
+  // Skip the odds span entirely when there's no real odds (formatConsensusOdds
+  // returns "-" for Polymarket since prediction markets don't carry book odds);
+  // keeps the bookmaker panel rendering real ranges like "1.44 ~ 1.62".
+  const leftOdds = formatConsensusOdds(left);
+  const rightOdds = formatConsensusOdds(right);
+  const hasLeftOdds = leftOdds && leftOdds !== '-';
+  const hasRightOdds = rightOdds && rightOdds !== '-';
+  return (
+    <div className="vd-wc-2way" role="group" aria-label="两结果盘口对比">
+      <div className="vd-wc-2way-side vd-wc-2way-side-left">
+        <div className="vd-wc-2way-name">{leftName}</div>
+        <div className="vd-wc-2way-meta">
+          {hasLeftOdds && <span className="vd-wc-2way-odds">{leftOdds}</span>}
+          <span className="vd-wc-2way-pct">{formatPercent(leftProb)}</span>
+        </div>
+      </div>
+      <div className="vd-wc-2way-bar" aria-hidden="true">
+        <span
+          className={leftFavored ? 'vd-wc-2way-seg vd-wc-2way-seg-favored' : 'vd-wc-2way-seg vd-wc-2way-seg-under'}
+          style={{ width: `${leftPct}%` }}
+        />
+        <span
+          className={!leftFavored ? 'vd-wc-2way-seg vd-wc-2way-seg-favored' : 'vd-wc-2way-seg vd-wc-2way-seg-under'}
+          style={{ width: `${rightPct}%` }}
+        />
+      </div>
+      <div className="vd-wc-2way-side vd-wc-2way-side-right">
+        <div className="vd-wc-2way-name">{rightName}</div>
+        <div className="vd-wc-2way-meta">
+          <span className="vd-wc-2way-pct">{formatPercent(rightProb)}</span>
+          {hasRightOdds && <span className="vd-wc-2way-odds">{rightOdds}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WorldCupCompactMarketCard({ event, market }) {
+  if (!market) return null;
+  return (
+    <div className="vd-wc-market-card vd-wc-market-card-compact">
+      <div className="vd-wc-market-card-head">
+        <div>
+          <div className="vd-wc-market-title">
+            {formatWorldCupMarketType(market.marketType, market.marketLabel)}
+          </div>
+          <div className="vd-wc-market-sub">
+            {market.bookmakerCount ? `${market.bookmakerCount} 家平台` : market.providerName}
+          </div>
+        </div>
+        {shouldShowMarketKeyBadge(market.marketType, market.marketKey) && (
+          <span className="vd-wc-market-key">{formatWorldCupMarketKey(market.marketKey)}</span>
+        )}
+      </div>
+      {market.marketType === 'handicap' && (
+        <div className="vd-wc-market-note">{formatWorldCupHandicapNote()}</div>
+      )}
+      <WorldCupCompactOutcomeRows event={event} market={market} />
+    </div>
+  );
+}
+
+function WorldCupCompactMarketGroup({ event, group }) {
+  const markets = group.markets || [];
+  return (
+    <div className="vd-wc-market-card vd-wc-market-group vd-wc-market-group-compact">
+      <div className="vd-wc-market-card-head">
+        <div>
+          <div className="vd-wc-market-title">
+            {formatWorldCupMarketType(group.marketType, group.marketLabel)}
+          </div>
+          <div className="vd-wc-market-sub">
+            {group.marketCount} 条盘口 · 最多 {group.maxBookmakerCount || '-'} 家平台
+          </div>
+        </div>
+        {shouldShowMarketKeyBadge(group.marketType, group.marketKey) && (
+          <span className="vd-wc-market-key">{formatWorldCupMarketKey(group.marketKey)}</span>
+        )}
+      </div>
+      {group.marketType === 'handicap' && (
+        <div className="vd-wc-market-note">{formatWorldCupHandicapNote()}</div>
+      )}
+      <div className="vd-wc-line-stack">
+        {markets.map((market) => (
+          <div key={market.marketId || market.marketGroupKey || market.lineSignature} className="vd-wc-line-block">
+            <div className="vd-wc-line-block-head">
+              <span>{formatWorldCupLineTitle(event, market)}</span>
+              <small>{market.bookmakerCount ? `${market.bookmakerCount} 家平台` : '平台有限'}</small>
+            </div>
+            <WorldCupCompactOutcomeRows event={event} market={market} />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1805,40 +2054,57 @@ function WorldCupPolymarketPanel({ event }) {
       {probabilities && (
         <div className="vd-wc-poly-section">
           <div className="vd-wc-poly-section-title">90 分钟赛果</div>
-          <div className="vd-wc-poly-prob-grid">
-            <PolymarketProbRow label={`${homeLabel} 胜`} value={probabilities.home} />
-            <PolymarketProbRow label="平局" value={probabilities.draw} />
-            <PolymarketProbRow label={`${awayLabel} 胜`} value={probabilities.away} />
-          </div>
+          <WorldCupCompactOutcomeRows
+            event={event}
+            market={{
+              marketType: 'three_way_result',
+              outcomes: [
+                { outcomeKey: 'home', label: homeLabel, medianNoVigProbability: probabilities.home },
+                { outcomeKey: 'draw', label: '平局', medianNoVigProbability: probabilities.draw },
+                { outcomeKey: 'away', label: awayLabel, medianNoVigProbability: probabilities.away },
+              ],
+            }}
+          />
         </div>
       )}
 
       {spread && spread.point != null && (
         <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">让球盘</div>
-          <div className="vd-wc-poly-line">
-            <span className="vd-wc-poly-line-val">{homeLabel} {formatSignedNumber(spread.point)}</span>
-            <span className="vd-wc-poly-line-odds">
-              <span>{formatPercent(spread.homePrice)}</span>
-              <span className="vd-wc-poly-line-sep">/</span>
-              <span>{formatPercent(spread.awayPrice)}</span>
+          <div className="vd-wc-poly-section-title">
+            让球盘
+            <span className="vd-wc-odds-section-meta">
+              {homeLabel} {formatSignedNumber(spread.point)} / {awayLabel} {formatSignedNumber(-spread.point)}
             </span>
           </div>
-          <div className="vd-wc-poly-line-sub">{spread.homeOutcome} / {spread.awayOutcome}</div>
+          <WorldCupCompactOutcomeRows
+            event={event}
+            market={{
+              marketType: 'handicap',
+              outcomes: [
+                { outcomeKey: 'home', label: homeLabel, medianNoVigProbability: spread.homePrice },
+                { outcomeKey: 'away', label: awayLabel, medianNoVigProbability: spread.awayPrice },
+              ],
+            }}
+          />
         </div>
       )}
 
       {total && total.point != null && (
         <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">大小球</div>
-          <div className="vd-wc-poly-line">
-            <span className="vd-wc-poly-line-val">O/U {total.point}</span>
-            <span className="vd-wc-poly-line-odds">
-              <span>大 {formatPercent(total.overPrice)}</span>
-              <span className="vd-wc-poly-line-sep">/</span>
-              <span>小 {formatPercent(total.underPrice)}</span>
-            </span>
+          <div className="vd-wc-poly-section-title">
+            大小球
+            <span className="vd-wc-odds-section-meta">O/U {total.point}</span>
           </div>
+          <WorldCupCompactOutcomeRows
+            event={event}
+            market={{
+              marketType: 'total_goals',
+              outcomes: [
+                { outcomeKey: 'over', label: `大 ${total.point}球`, medianNoVigProbability: total.overPrice },
+                { outcomeKey: 'under', label: `小 ${total.point}球`, medianNoVigProbability: total.underPrice },
+              ],
+            }}
+          />
         </div>
       )}
 
@@ -1848,21 +2114,6 @@ function WorldCupPolymarketPanel({ event }) {
           <ArrowIcon />
         </a>
       )}
-    </div>
-  );
-}
-
-function PolymarketProbRow({ label, value }) {
-  const pct = value != null ? Math.round(value * 100) : 0;
-  return (
-    <div className="vd-wc-poly-prob-row">
-      <div className="vd-wc-poly-prob-top">
-        <span className="vd-wc-poly-prob-label">{label}</span>
-        <span className="vd-wc-poly-prob-val">{formatPercent(value)}</span>
-      </div>
-      <div className="vd-wc-poly-prob-bar" aria-hidden="true">
-        <span style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
-      </div>
     </div>
   );
 }

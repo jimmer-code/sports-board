@@ -30,7 +30,7 @@ def prediction_for_match(match_id: str) -> dict[str, Any]:
     with get_connection() as conn:
         match = get_match(conn, match_id)
         if not match:
-            return _error(match_id, "not_found", "World Cup match was not found.", status="not_found")
+            return _error(match_id, "not_found", "未找到该世界杯比赛。", status="not_found")
         prior = latest_market_prior(conn, match_id)
         inputs = build_model_inputs(match, prior)
         digest = input_hash(inputs)
@@ -73,7 +73,7 @@ def _latest_valid_prediction(
 def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> dict[str, Any]:
     warnings = []
     if not prior:
-        warnings.append("No complete bookmaker three-way market prior is available.")
+        warnings.append("暂无完整的胜平负赔率数据。")
     return {
         "modelVersion": MODEL_VERSION,
         "matchId": match["id"],
@@ -101,11 +101,11 @@ def calculate_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         draw_p = float(probabilities["draw"])
         away_p = float(probabilities["away"])
     except (TypeError, ValueError):
-        return _data_insufficient(match_id, inputs, warnings + ["Bookmaker prior probabilities are not numeric."])
+        return _data_insufficient(match_id, inputs, warnings + ["赔率概率数据不是数字。"])
 
     total = home_p + draw_p + away_p
     if total <= 0:
-        return _data_insufficient(match_id, inputs, warnings + ["Bookmaker prior probabilities are empty."])
+        return _data_insufficient(match_id, inputs, warnings + ["赔率概率数据为空。"])
     home_p, draw_p, away_p = home_p / total, draw_p / total, away_p / total
     lam_home, lam_away = expected_goals_from_prior(home_p, draw_p, away_p)
     matrix = poisson_score_matrix(lam_home, lam_away, max_goals=5)
@@ -191,7 +191,7 @@ def calculate_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         "source": prior.get("source"),
     }
     if has_unsafe_wording(result):
-        return _error(match_id, "unsafe_output", "Prediction wording did not pass safety validation.", status="failed")
+        return _error(match_id, "unsafe_output", "预测文案未通过 SportsBoard 安全规则校验，未予展示。", status="failed")
     return result
 
 
@@ -258,7 +258,7 @@ def bookmaker_view_from_prior(prior: dict[str, Any], market_agreement: dict[str,
         "agreement": market_agreement.get("level") if market_agreement else "unknown",
         "disagreementLevel": _disagreement_label(market_agreement.get("maxProbabilityDelta") if market_agreement else None),
         "probabilities": probabilities,
-        "summary": "Bookmaker no-vig prior is available." if probabilities else "No bookmaker prior is available.",
+        "summary": "已获取去除平台利润后的赔率概率。" if probabilities else "暂无赔率数据。",
         "source": (prior or {}).get("source"),
     }
 
@@ -294,7 +294,7 @@ def upset_watch_from_matrix(market: dict[str, float], alternatives: list[dict[st
     return {
         "side": underdog,
         "scoreline": top,
-        "basis": "Model alternative scoreline has enough probability mass to monitor as an upset-watch scenario.",
+        "basis": "模型备选比分中有足够概率，值得关注为冷门场景。"
     }
 
 
@@ -378,8 +378,8 @@ def _data_insufficient(match_id: str, inputs: dict[str, Any], warnings: list[str
         "bookmakerView": {"status": "unavailable"},
         "polymarketView": {"status": "not_evaluated"},
         "marketComparison": [],
-        "riskNotes": warnings or ["Minimum model inputs are unavailable."],
-        "dataWarnings": warnings or ["Minimum model inputs are unavailable."],
+        "riskNotes": warnings or ["模型所需最低输入暂不可用。"],
+        "dataWarnings": warnings or ["模型所需最低输入暂不可用。"],
         "upsetWatch": None,
     }
 
@@ -409,9 +409,9 @@ def _polymarket_summary(signals: dict[str, Any]) -> str:
     mapped = len(signals.get("signals") or [])
     candidates = len(signals.get("candidates") or [])
     if mapped:
-        return f"{mapped} mapped Polymarket signal(s) are available as separate prediction-market context."
+        return f"已映射 {mapped} 个 Polymarket 信号，作为独立的预测市场参考。"
     if candidates:
-        return f"{candidates} low-confidence Polymarket candidate(s) are visible but not auto-merged."
+        return f"发现 {candidates} 个低置信度 Polymarket 候选，但未自动合并。"
     if status == "no_mapped_markets":
-        return "No mapped Polymarket market is available for this match."
-    return "Polymarket signal is unavailable."
+        return "暂无这场比赛的映射 Polymarket 市场。"
+    return "Polymarket 信号暂不可用。"

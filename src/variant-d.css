@@ -2393,27 +2393,40 @@ a { color: inherit; text-decoration: none; }
   font-size: 11px;
   white-space: nowrap;
 }
-.vd-wc-poly-section { display: flex; flex-direction: column; gap: 6px; }
+.vd-wc-poly-section { display: flex; flex-direction: column; gap: 8px; }
 .vd-wc-poly-section-title {
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.02em;
+  /* Strong, primary-color label so the user immediately knows what the
+     data below represents. Previously secondary/11px → too faint. */
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+.vd-wc-poly-section:first-of-type .vd-wc-poly-section-title {
+  /* The first section sits right under the panel head — no extra divider. */
+  border-top: 0;
+  padding-top: 0;
 }
 .vd-wc-poly-prob-grid {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
-.vd-wc-poly-prob-row { display: flex; flex-direction: column; gap: 4px; }
+.vd-wc-poly-prob-row { display: flex; flex-direction: column; gap: 5px; }
 .vd-wc-poly-prob-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .vd-wc-poly-prob-label {
-  color: var(--text-secondary);
+  color: var(--text-primary);
+  font-weight: 600;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2421,11 +2434,13 @@ a { color: inherit; text-decoration: none; }
 }
 .vd-wc-poly-prob-val {
   color: var(--text-primary);
-  font-weight: 900;
+  font-weight: 800;
+  font-size: 14px;
   flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
 }
 .vd-wc-poly-prob-bar {
-  height: 4px;
+  height: 5px;
   border-radius: 999px;
   background: var(--border-subtle);
   overflow: hidden;
@@ -2437,6 +2452,70 @@ a { color: inherit; text-decoration: none; }
   background: var(--accent);
   min-width: 2px;
 }
+
+/* ----- Two-outcome bar (让球 / 大小 / BTTS / 平局退钱 / 谁能晋级) ----- */
+.vd-wc-2way {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0 2px;
+}
+.vd-wc-2way-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.vd-wc-2way-side-left { align-items: flex-start; }
+.vd-wc-2way-side-right { align-items: flex-end; text-align: right; }
+.vd-wc-2way-name {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.vd-wc-2way-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  font-weight: 800;
+}
+.vd-wc-2way-side-left .vd-wc-2way-meta { flex-direction: row; }
+.vd-wc-2way-side-right .vd-wc-2way-meta { flex-direction: row-reverse; }
+.vd-wc-2way-pct {
+  color: var(--text-primary);
+  font-weight: 900;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.vd-wc-2way-odds {
+  color: var(--text-tertiary);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.vd-wc-2way-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+  display: flex;
+  width: 100%;
+  min-width: 60px;
+}
+.vd-wc-2way-seg {
+  display: block;
+  height: 100%;
+  transition: width 0.18s ease;
+}
+.vd-wc-2way-seg-favored { background: var(--accent); }
+.vd-wc-2way-seg-under { background: var(--border-strong, var(--border-default)); opacity: 0.55; }
 .vd-wc-poly-line {
   display: flex;
   justify-content: space-between;
@@ -2475,6 +2554,55 @@ a { color: inherit; text-decoration: none; }
   text-decoration: none;
 }
 .vd-wc-poly-link:hover { text-decoration: underline; }
+
+/* ----- Compact odds panel (matches Polymarket / context card style) ----- */
+.vd-wc-odds-summary {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.vd-wc-odds-section-meta {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-left: auto;
+  letter-spacing: 0;
+}
+.vd-wc-odds-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vd-wc-odds-source-meta {
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.vd-wc-odds-footer .vd-wc-db-health {
+  margin: 0;
+}
+.vd-wc-odds-val {
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 800;
+  margin-left: 6px;
+}
+.vd-wc-odds-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vd-wc-market-card-compact {
+  padding: 10px;
+  gap: 8px;
+}
+.vd-wc-market-group-compact {
+  gap: 10px;
+}
 
 .vd-wc-ai {
   border: 1px solid var(--border-default);
@@ -3146,6 +3274,28 @@ a { color: inherit; text-decoration: none; }
   min-width: 0;
 }
 .vd-dp-col-side > .vd-wc-help { margin-top: 0; }
+
+.vd-dp-block { min-width: 0; }
+.vd-dp-block-odds,
+.vd-dp-block-footnote,
+.vd-dp-block-prediction { grid-column: 1; }
+.vd-dp-block-poly,
+.vd-dp-block-context,
+.vd-dp-block-help,
+.vd-dp-block-info { grid-column: 2; }
+.vd-dp-block-db-health {
+  grid-column: 1 / -1;
+  margin-top: 16px;
+}
+
+.vd-dp-block-info .vd-dp-info,
+.vd-dp-block-info .vd-dp-broadcast {
+  margin: 0;
+}
+.vd-dp-block-info .vd-dp-info {
+  padding-top: 0;
+  border-top: 0;
+}
 .vd-dp-head {
   display: flex;
   align-items: flex-start;
@@ -3661,18 +3811,35 @@ a { color: inherit; text-decoration: none; }
   .vd-hero-team-score { font-size: 44px; letter-spacing: -2px; }
 
   /* Detail modal: collapse to single column on tablet */
-  .vd-dp-overlay { padding: 16px; }
-  .vd-dp-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-    padding: 0 20px 24px;
+  .vd-dp-overlay { padding: 8px; }
+  .vd-dp {
+    max-width: 100%;
   }
-  .vd-dp-col-side { order: 2; }
-  .vd-dp-col-main { order: 1; }
+  .vd-dp-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    /* Same edge-leaning treatment as the phone breakpoint: small gutter
+       so cards stretch wide on iPad mini / large phones in landscape. */
+    padding: 0 12px 24px;
+    /* Override desktop align-items:start so flex column children fill the
+       cross-axis (full width) instead of shrinking to content width. */
+    align-items: stretch;
+  }
+  .vd-dp-col-main,
+  .vd-dp-col-side { display: contents; }
+  .vd-dp-block { grid-column: auto !important; order: 5; }
+  .vd-dp-block-prediction { order: 1; }
+  .vd-dp-block-poly { order: 2; }
+  .vd-dp-block-context { order: 3; }
+  .vd-dp-block-odds { order: 4; }
+  .vd-dp-block-footnote { order: 5; }
+  .vd-dp-block-info { order: 6; }
+  .vd-dp-block-db-health { order: 7; margin-top: 0; }
   .vd-dp-headline,
   .vd-dp-head-meta { margin-left: 20px; margin-right: 20px; }
-  .vd-dp-status { margin-left: 20px; margin-right: 20px; }
-  .vd-dp-body { padding: 0 20px; }
+  .vd-dp-status { margin-left: 12px; margin-right: 12px; }
+  .vd-dp-body { padding: 0 12px; }
   .vd-dp-title { margin-left: 20px; }
   .vd-dp-byline { margin-left: 20px; margin-right: 20px; }
   .vd-dp-head { padding: 20px 20px 0; }
@@ -3808,13 +3975,36 @@ a { color: inherit; text-decoration: none; }
     height: 40px;
   }
   .vd-dp-grid {
-    padding: 0 16px 24px;
-    gap: 18px;
+    display: flex;
+    flex-direction: column;
+    /* Cards span nearly edge-to-edge on phones (8px gutter keeps the rounded
+       corners breathing without wasting horizontal space). */
+    padding: 0 8px 24px;
+    gap: 14px;
+    /* Override desktop align-items:start so flex column children fill the
+       cross-axis (full width) instead of shrinking to content width.
+       Without this, .vd-dp-block-odds / -poly / -context only take their
+       natural content width (~189px on a 390px screen) and leave the right
+       half of the screen empty. */
+    align-items: stretch;
   }
+  .vd-dp-col-main,
+  .vd-dp-col-side { display: contents; }
+  .vd-dp-block { grid-column: auto !important; order: 5; }
+  .vd-dp-block-prediction { order: 1; }
+  .vd-dp-block-poly { order: 2; }
+  .vd-dp-block-context { order: 3; }
+  .vd-dp-block-odds { order: 4; }
+  .vd-dp-block-footnote { order: 5; }
+  .vd-dp-block-info { order: 6; }
+  .vd-dp-block-db-health { order: 7; margin-top: 0; }
+  /* Header text keeps its 16px text margin for readability;
+     card-shaped rows (.vd-dp-status, .vd-dp-body matchup) match the
+     8px grid gutter so every card column is the same width. */
   .vd-dp-headline,
   .vd-dp-head-meta { margin-left: 16px; margin-right: 16px; }
-  .vd-dp-status { margin-left: 16px; margin-right: 16px; }
-  .vd-dp-body { padding: 0 16px; }
+  .vd-dp-status { margin-left: 8px; margin-right: 8px; }
+  .vd-dp-body { padding: 0 8px; }
   .vd-dp-title { margin-left: 16px; font-size: 20px; }
   .vd-dp-byline { margin-left: 16px; margin-right: 16px; }
   .vd-dp-head { padding: 16px 16px 0; }
@@ -3823,12 +4013,32 @@ a { color: inherit; text-decoration: none; }
     margin: 16px 0 0;
     padding: 14px;
   }
+  .vd-wc-poly,
+  .vd-wc-prediction,
+  .vd-wc-ai,
+  .vd-wc-context-merged,
+  .vd-wc-help {
+    padding: 12px;
+  }
   .vd-wc-panel-head,
   .vd-wc-ai-head,
-  .vd-wc-prediction-head,
   .vd-wc-intel-top {
     flex-direction: column;
     align-items: stretch;
+  }
+  .vd-wc-prediction-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .vd-wc-prediction-head > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .vd-wc-prediction-btn {
+    flex: 0 0 auto;
+    align-self: center;
   }
   .vd-wc-confidence,
   .vd-wc-ai-btn,
@@ -3840,9 +4050,11 @@ a { color: inherit; text-decoration: none; }
     grid-template-columns: 1fr;
   }
   .vd-wc-context,
-  .vd-wc-reasons,
-  .vd-wc-context-merged-grid {
+  .vd-wc-reasons {
     grid-template-columns: 1fr;
+  }
+  .vd-wc-context-merged-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .vd-wc-prob-row {
     grid-template-columns: 1fr;
@@ -3851,6 +4063,22 @@ a { color: inherit; text-decoration: none; }
   }
   .vd-wc-prob-val {
     text-align: left;
+  }
+  .vd-wc-2way {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .vd-wc-2way-name { font-size: 12px; }
+  .vd-wc-2way-pct { font-size: 11.5px; }
+  .vd-wc-2way-odds { font-size: 10px; }
+  .vd-wc-poly-prob-row {
+    min-width: 0;
+  }
+  .vd-wc-poly-prob-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
   .vd-wc-card-signals {
     align-items: flex-start;
@@ -3876,6 +4104,33 @@ a { color: inherit; text-decoration: none; }
     padding: 0 18px;
   }
   .vd-dp-footnote { padding: 10px 0 0; }
+
+  /* Matchup header: tighter on mobile */
+  .vd-dp-team {
+    padding: 12px 14px;
+    gap: 12px;
+  }
+  .vd-dp-team-mark {
+    width: 38px;
+    height: 38px;
+    font-size: 12px;
+  }
+  .vd-dp-team-name { font-size: 15px; }
+  .vd-dp-team-code { font-size: 9.5px; padding: 1px 5px; }
+  .vd-dp-team-sub { font-size: 10.5px; }
+  .vd-dp-team-score { font-size: 26px; }
+  .vd-dp-matchup-sep { margin: 0 14px; }
+  .vd-dp-matchup-lines {
+    padding: 10px 14px 12px;
+  }
+
+  /* Score prediction button: smaller on mobile */
+  .vd-wc-prediction-btn {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+  .vd-wc-prediction-sub { font-size: 11px; }
 }
 
 /* ================================================================
