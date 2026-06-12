@@ -316,7 +316,7 @@ def _summary_for_confidence(label: str, confidence: str, primary: dict[str, Any]
     if confidence == "stale":
         return f"上次赔率更看好 {label}，数据已过期。"
     if confidence == "data_limited":
-        return "数据有限。"
+        return "市场分歧较高，暂以盘口概率为主。"
     if primary.get("sourceKey") == "the-odds-api" and primary.get("bookmakerCount"):
         return f"{primary.get('bookmakerCount')} 家来源更看好 {label}。"
     return f"市场更看好 {label}。"

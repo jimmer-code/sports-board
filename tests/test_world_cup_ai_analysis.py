@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from wc_ai_analysis import AIAnalysisError, _coerce_json_object, build_prompt_context, validate_ai_output
 from wc_match_analysis import RESPONSIBLE_USE_TEXT, has_prohibited_wording
 from wc_odds import _odds_api_window, fetch_the_odds_api_events, normalize_the_odds_api_odds, parse_odds_price
-from wc_profiles import build_team_context, load_profile_coverage
+from wc_profiles import build_team_context, load_profile_coverage, load_team_profiles
 import sports_sources
 from sports_sources import find_world_cup_event_by_id
 from server import app
@@ -501,8 +501,12 @@ class WorldCupAISafetyTests(unittest.TestCase):
 
     def test_world_cup_profile_coverage_tracks_all_qualified_teams(self) -> None:
         coverage = load_profile_coverage()
+        profiles = load_team_profiles()
         ids = {item["teamId"] for item in coverage}
+        profile_ids = {item["teamId"] for item in profiles}
         self.assertEqual(len(coverage), 48)
+        self.assertEqual(len(profiles), 48)
+        self.assertEqual(ids, profile_ids)
         self.assertIn("PAR", ids)
         contexts, notices = build_team_context({
             "home": {"name": "United States", "code": "USA"},
@@ -511,24 +515,29 @@ class WorldCupAISafetyTests(unittest.TestCase):
 
         self.assertEqual(len(contexts), 2)
         paraguay = next(item for item in contexts if item["teamId"] == "PAR")
-        self.assertEqual(paraguay["profileCoverage"]["historyStatus"], "partial")
-        self.assertTrue(any(notice["code"] == "profile_gap" for notice in notices))
+        self.assertEqual(paraguay["profileCoverage"]["historyStatus"], "complete")
+        self.assertIn("FIFA 排名", paraguay["rankLabel"])
+        self.assertIn("世界杯最好成绩", paraguay["historyLabel"])
+        self.assertFalse(any(notice["code"] == "profile_gap" for notice in notices))
 
-    def test_coverage_only_team_is_not_reported_as_seeded_profile(self) -> None:
+    def test_korea_czechia_profiles_include_rank_and_world_cup_history(self) -> None:
         contexts, notices = build_team_context({
             "home": {"name": "South Korea", "code": "KOR"},
             "away": {"name": "Czechia", "code": "CZE"},
         })
 
         self.assertEqual(len(contexts), 2)
-        for context in contexts:
-            self.assertFalse(context["profileCoverage"]["profileAvailable"])
-            self.assertIn("资料待补全", context["rankLabel"])
-            self.assertIn("资料待补全", context["historyLabel"])
-            self.assertEqual(context["corePlayers"], [])
-            self.assertEqual(context["styleTags"], [])
-            self.assertEqual(context["limitations"], [])
-        self.assertTrue(all("只有参赛席位覆盖清单" in notice["message"] for notice in notices))
+        korea = next(item for item in contexts if item["teamId"] == "KOR")
+        czechia = next(item for item in contexts if item["teamId"] == "CZE")
+        self.assertEqual(korea["profile"]["fifaRank"], 25)
+        self.assertEqual(czechia["profile"]["fifaRank"], 40)
+        self.assertEqual(korea["rankLabel"], "FIFA 排名较强：第 25")
+        self.assertEqual(korea["historyLabel"], "世界杯最好成绩：第四名")
+        self.assertEqual(czechia["rankLabel"], "FIFA 排名：第 40")
+        self.assertEqual(czechia["historyLabel"], "世界杯最好成绩：亚军")
+        self.assertEqual(korea["limitations"], [])
+        self.assertEqual(czechia["limitations"], [])
+        self.assertEqual(notices, [])
 
 
 if __name__ == "__main__":

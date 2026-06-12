@@ -9,6 +9,7 @@ from typing import Any
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "wc" / "team_profiles.json"
 COVERAGE_PATH = Path(__file__).resolve().parent / "data" / "wc" / "team_profile_coverage.json"
+DISPLAYED_PROFILE_FIELDS = {"fifaRank", "worldCupHistory"}
 
 
 def build_team_context(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -31,7 +32,7 @@ def build_team_context(event: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
                 })
             continue
         contexts.append(_context_from_profile(side, team, profile, coverage))
-        if coverage and coverage.get("missingFields"):
+        if coverage and DISPLAYED_PROFILE_FIELDS.intersection(coverage.get("missingFields") or []):
             notices.append(_profile_gap_notice(team, coverage))
     if len(contexts) == 1:
         notices.append({
@@ -345,6 +346,7 @@ def _translate_finish(value: Any) -> str:
         "Group stage": "小组赛",
         "Third place": "季军",
         "Fourth place": "第四名",
+        "Debut": "首次参赛",
     }
     return replacements.get(text, text)
 

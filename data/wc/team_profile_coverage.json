@@ -1,10 +1,12 @@
 {
   "version": "wc_team_profile_coverage_v1",
-  "updatedAt": "2026-06-12T00:00:00+08:00",
+  "updatedAt": "2026-06-12T11:58:00+08:00",
   "expectedTeamCount": 48,
   "sources": [
-    "https://www.fifa.com/en/tournaments/mens/worldcup/canadamexicousa2026/standings",
-    "https://www.britannica.com/sports/2026-FIFA-World-Cup-Teams"
+    "https://inside.fifa.com/fifa-world-ranking/men",
+    "https://inside.fifa.com/fifa-world-ranking/{TEAM}?gender=men",
+    "https://www.fifa.com/en/tournaments/mens/worldcup/canadamexicousa2026/articles/*-team-profile-history",
+    "curated-world-cup-history-seed"
   ],
   "coverageFields": [
     "fifaRank",
@@ -15,53 +17,867 @@
     "styleTags"
   ],
   "teams": [
-    {"teamId": "MEX", "displayName": "Mexico", "group": "A", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "RSA", "displayName": "South Africa", "group": "A", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "KOR", "displayName": "South Korea", "group": "A", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "CZE", "displayName": "Czechia", "group": "A", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "partial", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "CAN", "displayName": "Canada", "group": "B", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "BIH", "displayName": "Bosnia and Herzegovina", "group": "B", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "partial", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "QAT", "displayName": "Qatar", "group": "B", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "partial", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "SUI", "displayName": "Switzerland", "group": "B", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "BRA", "displayName": "Brazil", "group": "C", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "MAR", "displayName": "Morocco", "group": "C", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "HAI", "displayName": "Haiti", "group": "C", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "SCO", "displayName": "Scotland", "group": "C", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "USA", "displayName": "United States", "group": "D", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "PAR", "displayName": "Paraguay", "group": "D", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "AUS", "displayName": "Australia", "group": "D", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "TUR", "displayName": "Turkiye", "group": "D", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "GER", "displayName": "Germany", "group": "E", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "complete", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "CUW", "displayName": "Curacao", "group": "E", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "CIV", "displayName": "Cote d'Ivoire", "group": "E", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "ECU", "displayName": "Ecuador", "group": "E", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "partial", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "NED", "displayName": "Netherlands", "group": "F", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "complete", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "JPN", "displayName": "Japan", "group": "F", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "SWE", "displayName": "Sweden", "group": "F", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "TUN", "displayName": "Tunisia", "group": "F", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "BEL", "displayName": "Belgium", "group": "G", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "complete", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "EGY", "displayName": "Egypt", "group": "G", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "IRN", "displayName": "Iran", "group": "G", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "NZL", "displayName": "New Zealand", "group": "G", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "ESP", "displayName": "Spain", "group": "H", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "CPV", "displayName": "Cabo Verde", "group": "H", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "KSA", "displayName": "Saudi Arabia", "group": "H", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "URU", "displayName": "Uruguay", "group": "H", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "complete", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "FRA", "displayName": "France", "group": "I", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "SEN", "displayName": "Senegal", "group": "I", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "IRQ", "displayName": "Iraq", "group": "I", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "NOR", "displayName": "Norway", "group": "I", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "ARG", "displayName": "Argentina", "group": "J", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "ALG", "displayName": "Algeria", "group": "J", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "AUT", "displayName": "Austria", "group": "J", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "JOR", "displayName": "Jordan", "group": "J", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "POR", "displayName": "Portugal", "group": "K", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "complete", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "COD", "displayName": "DR Congo", "group": "K", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "UZB", "displayName": "Uzbekistan", "group": "K", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "COL", "displayName": "Colombia", "group": "K", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "ENG", "displayName": "England", "group": "L", "qualifiedStatus": "qualified", "rankingStatus": "fresh", "recentFormStatus": "partial", "historyStatus": "complete", "corePlayersStatus": "partial", "injuryStatus": "planned", "styleStatus": "partial", "missingFields": ["injuries"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "CRO", "displayName": "Croatia", "group": "L", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "complete", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "GHA", "displayName": "Ghana", "group": "L", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"},
-    {"teamId": "PAN", "displayName": "Panama", "group": "L", "qualifiedStatus": "qualified", "rankingStatus": "planned", "recentFormStatus": "planned", "historyStatus": "partial", "corePlayersStatus": "planned", "injuryStatus": "planned", "styleStatus": "planned", "missingFields": ["fifaRank", "recentForm", "corePlayers", "injuries", "styleTags"], "lastReviewedAt": "2026-06-12T00:00:00+08:00"}
+    {
+      "teamId": "MEX",
+      "displayName": "Mexico",
+      "group": "A",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "RSA",
+      "displayName": "South Africa",
+      "group": "A",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "KOR",
+      "displayName": "South Korea",
+      "group": "A",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "CZE",
+      "displayName": "Czechia",
+      "group": "A",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "CAN",
+      "displayName": "Canada",
+      "group": "B",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "BIH",
+      "displayName": "Bosnia and Herzegovina",
+      "group": "B",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "QAT",
+      "displayName": "Qatar",
+      "group": "B",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "SUI",
+      "displayName": "Switzerland",
+      "group": "B",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "BRA",
+      "displayName": "Brazil",
+      "group": "C",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "MAR",
+      "displayName": "Morocco",
+      "group": "C",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "HAI",
+      "displayName": "Haiti",
+      "group": "C",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "SCO",
+      "displayName": "Scotland",
+      "group": "C",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "USA",
+      "displayName": "United States",
+      "group": "D",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "PAR",
+      "displayName": "Paraguay",
+      "group": "D",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "AUS",
+      "displayName": "Australia",
+      "group": "D",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "TUR",
+      "displayName": "Turkiye",
+      "group": "D",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "GER",
+      "displayName": "Germany",
+      "group": "E",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "CUW",
+      "displayName": "Curacao",
+      "group": "E",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "CIV",
+      "displayName": "Cote d'Ivoire",
+      "group": "E",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "ECU",
+      "displayName": "Ecuador",
+      "group": "E",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "NED",
+      "displayName": "Netherlands",
+      "group": "F",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "JPN",
+      "displayName": "Japan",
+      "group": "F",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "SWE",
+      "displayName": "Sweden",
+      "group": "F",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "TUN",
+      "displayName": "Tunisia",
+      "group": "F",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "BEL",
+      "displayName": "Belgium",
+      "group": "G",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "EGY",
+      "displayName": "Egypt",
+      "group": "G",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "IRN",
+      "displayName": "Iran",
+      "group": "G",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "NZL",
+      "displayName": "New Zealand",
+      "group": "G",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "ESP",
+      "displayName": "Spain",
+      "group": "H",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "CPV",
+      "displayName": "Cabo Verde",
+      "group": "H",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "KSA",
+      "displayName": "Saudi Arabia",
+      "group": "H",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "URU",
+      "displayName": "Uruguay",
+      "group": "H",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "FRA",
+      "displayName": "France",
+      "group": "I",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "SEN",
+      "displayName": "Senegal",
+      "group": "I",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "IRQ",
+      "displayName": "Iraq",
+      "group": "I",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "NOR",
+      "displayName": "Norway",
+      "group": "I",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "ARG",
+      "displayName": "Argentina",
+      "group": "J",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "ALG",
+      "displayName": "Algeria",
+      "group": "J",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "AUT",
+      "displayName": "Austria",
+      "group": "J",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "JOR",
+      "displayName": "Jordan",
+      "group": "J",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "POR",
+      "displayName": "Portugal",
+      "group": "K",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "COD",
+      "displayName": "DR Congo",
+      "group": "K",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "UZB",
+      "displayName": "Uzbekistan",
+      "group": "K",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "COL",
+      "displayName": "Colombia",
+      "group": "K",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "ENG",
+      "displayName": "England",
+      "group": "L",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "partial",
+      "historyStatus": "complete",
+      "corePlayersStatus": "partial",
+      "injuryStatus": "planned",
+      "styleStatus": "partial",
+      "missingFields": [
+        "injuries"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "CRO",
+      "displayName": "Croatia",
+      "group": "L",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "GHA",
+      "displayName": "Ghana",
+      "group": "L",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    },
+    {
+      "teamId": "PAN",
+      "displayName": "Panama",
+      "group": "L",
+      "qualifiedStatus": "qualified",
+      "rankingStatus": "fresh",
+      "recentFormStatus": "planned",
+      "historyStatus": "complete",
+      "corePlayersStatus": "planned",
+      "injuryStatus": "planned",
+      "styleStatus": "planned",
+      "missingFields": [
+        "recentForm",
+        "corePlayers",
+        "injuries",
+        "styleTags"
+      ],
+      "lastReviewedAt": "2026-06-12T11:58:00+08:00"
+    }
   ]
 }

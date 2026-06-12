@@ -18,7 +18,7 @@ from wc_odds import refresh_world_cup_freshness
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
-SCHEDULE_CACHE_VERSION = "schedule_response_v7"
+SCHEDULE_CACHE_VERSION = "schedule_response_v9"
 SCHEDULE_FRESH_TTL = {
     "live": 30,
     "upcoming": 300,
