@@ -38,10 +38,6 @@ REQUIRED_NESTED_FIELDS = (
 VALID_PICK_TYPES = {"favorite", "draw", "upset"}
 VALID_SCORE_PATTERN = re.compile(r"^\d{1,2}-\d{1,2}$")
 
-_inflight_lock = threading.Lock()
-_inflight_keys: set[str] = set()
-
-
 class AIAnalysisError(Exception):
     def __init__(
         self,
@@ -93,55 +89,13 @@ def analyze_match(match: dict[str, Any]) -> tuple[dict[str, Any], int]:
             status="not_configured",
             retryable=False,
         )
-
-    prompt_context, limitations = build_prompt_context(match)
-    if _insufficient_for_ai(prompt_context):
-        raise AIAnalysisError(
-            "data_insufficient",
-            "There is not enough match context to generate a useful AI analysis yet.",
-            http_status=422,
-            status="data_insufficient",
-            retryable=True,
-            data_limitations=limitations or ["No current odds or team context is available."],
-        )
-
-    data_hash = data_version_hash(prompt_context)
-    cache_key = _cache_key(match["id"], data_hash, config["model"])
-    cached = _read_cache(cache_key, config["cacheTtlSeconds"])
-    if cached:
-        return _response(match["id"], config["model"], data_hash, cached["result"], "hit", cached.get("generatedAt")), 200
-
-    with _inflight_lock:
-        if cache_key in _inflight_keys:
-            raise AIAnalysisError(
-                "in_progress",
-                "AI analysis is already running for this match.",
-                http_status=202,
-                status="in_progress",
-                retryable=True,
-            )
-        _inflight_keys.add(cache_key)
-
-    try:
-        result = _call_deepseek(config, prompt_context)
-        validated = validate_ai_output(result, limitations)
-        generated_at = _now_iso()
-        _write_cache(cache_key, {
-            "version": "wc_ai_analysis_v2",
-            "matchId": match["id"],
-            "dataVersionHash": data_hash,
-            "provider": "deepseek",
-            "model": config["model"],
-            "promptSchemaVersion": PROMPT_SCHEMA_VERSION,
-            "createdAt": time.time(),
-            "generatedAt": generated_at,
-            "ttl": config["cacheTtlSeconds"],
-            "result": validated,
-        })
-        return _response(match["id"], config["model"], data_hash, validated, "miss", generated_at), 200
-    finally:
-        with _inflight_lock:
-            _inflight_keys.discard(cache_key)
+    raise AIAnalysisError(
+        "deprecated_endpoint",
+        "Use /api/world-cup/matches/{matchId}/prediction/explanation so AI can explain stored model output only.",
+        http_status=410,
+        status="deprecated_endpoint",
+        retryable=False,
+    )
 
 
 def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -329,6 +283,213 @@ def validate_ai_output(raw: Any, limitations: list[str] | None = None) -> dict[s
             retryable=True,
         )
     return result
+
+
+def source_constrained_score_judgement(context: dict[str, Any]) -> dict[str, Any]:
+    config = deepseek_config()
+    if not config["apiKey"]:
+        return _baseline_judgement(context, ai_status="not_configured")
+    try:
+        raw = _call_deepseek_for_score_judgement(config, context)
+        return validate_score_judgement_output(raw, context)
+    except AIAnalysisError as exc:
+        status = "unsafe" if exc.code in {"unsafe_output", "invalid_provider_response"} else "unavailable"
+        fallback = _baseline_judgement(context, ai_status=status)
+        fallback["riskNotes"].append(exc.message)
+        return fallback
+
+
+def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[str, Any]:
+    data = _coerce_json_object(raw)
+    required = ("primaryScore", "upsetScore", "reasoning", "marketComparison", "riskNotes")
+    missing = [field for field in required if field not in data]
+    if missing:
+        raise _invalid_provider_response("AI score judgement did not include the required sections.")
+    allowed = _allowed_score_labels(context)
+    primary = _score_choice(data.get("primaryScore"), allowed, source="ai_judgement")
+    upset = _score_choice(data.get("upsetScore"), allowed, source="ai_judgement", required=False)
+    result = {
+        "aiStatus": "ready",
+        "primaryScore": primary,
+        "upsetScore": upset,
+        "reasoning": _clean_list(data.get("reasoning")),
+        "marketComparison": _clean_list(data.get("marketComparison")),
+        "riskNotes": _clean_list(data.get("riskNotes")),
+    }
+    if not result["reasoning"]:
+        raise _invalid_provider_response("AI score judgement reasoning was empty.")
+    supplied_signals = set(_context_signal_strings(context))
+    cited = set(_clean_list(data.get("citedSignals")))
+    if cited and not cited.issubset(supplied_signals):
+        raise AIAnalysisError(
+            "unsafe_output",
+            "AI score judgement cited a signal that was not supplied by SportsBoard.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        )
+    if has_prohibited_wording(result):
+        raise AIAnalysisError(
+            "unsafe_output",
+            "AI score judgement was not shown because it did not meet SportsBoard's safety rules.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        )
+    return result
+
+
+def _baseline_judgement(context: dict[str, Any], *, ai_status: str) -> dict[str, Any]:
+    baseline = context.get("baselineModel") or {}
+    allowed = _allowed_score_labels(context)
+    primary = _score_choice(baseline.get("primaryScoreline"), allowed, source="deterministic_baseline")
+    upset_watch = context.get("upsetWatch") or {}
+    upset = None
+    if upset_watch.get("scoreline"):
+        upset = _score_choice(upset_watch.get("scoreline"), allowed, source="deterministic_baseline", required=False)
+    warnings = list(context.get("dataWarnings") or [])
+    if ai_status == "not_configured":
+        warnings.append("AI provider is not configured; deterministic baseline is shown as fallback.")
+    return {
+        "aiStatus": ai_status,
+        "primaryScore": primary,
+        "upsetScore": upset,
+        "reasoning": [
+            "Deterministic baseline is used because AI judgement is unavailable.",
+            f"Baseline selected {primary['label']} from the score matrix.",
+        ],
+        "marketComparison": [
+            (context.get("bookmakerView") or {}).get("summary") or "Bookmaker view unavailable.",
+            (context.get("polymarketView") or {}).get("summary") or "Polymarket view unavailable.",
+        ],
+        "riskNotes": warnings,
+    }
+
+
+def _call_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        "model": config["model"],
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You produce a source-constrained World Cup score judgement for SportsBoard. "
+                    "Use only the supplied JSON context. Choose primaryScore and upsetScore from "
+                    "allowedScorelines only. Do not invent injuries, lineups, tactics, odds, "
+                    "Polymarket markets, probabilities, or hidden facts. Return JSON with "
+                    "primaryScore, upsetScore, reasoning array, marketComparison array, "
+                    "riskNotes array, and citedSignals array. Avoid betting advice, guarantee "
+                    "language, wager instructions, calls to action, and confidence percentages."
+                ),
+            },
+            {
+                "role": "user",
+                "content": json.dumps({
+                    **context,
+                    "allowedScorelines": sorted(_allowed_score_labels(context)),
+                    "availableSignals": _context_signal_strings(context),
+                }, ensure_ascii=False, sort_keys=True),
+            },
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.2,
+    }
+    try:
+        with httpx.Client(timeout=float(config["timeoutSeconds"])) as client:
+            response = client.post(
+                f"{config['baseUrl']}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {config['apiKey']}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+        if response.status_code == 429:
+            raise AIAnalysisError(
+                "rate_limited",
+                "AI score judgement is temporarily rate limited.",
+                http_status=429,
+                status="rate_limited",
+                retryable=True,
+            )
+        response.raise_for_status()
+        data = response.json()
+    except AIAnalysisError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise _invalid_provider_response("AI provider response was not valid JSON.") from exc
+    except httpx.HTTPError as exc:
+        raise AIAnalysisError(
+            "provider_error",
+            "AI score judgement could not be generated right now.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        ) from exc
+    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content"))
+    if not content:
+        raise _invalid_provider_response("AI score judgement did not include readable content.")
+    return _coerce_json_object(content)
+
+
+def _allowed_score_labels(context: dict[str, Any]) -> set[str]:
+    baseline = context.get("baselineModel") or {}
+    labels = {
+        (baseline.get("primaryScoreline") or {}).get("label"),
+        *[item.get("label") for item in baseline.get("alternativeScorelines") or []],
+        *[item.get("label") for item in baseline.get("scoreMatrixSummary") or []],
+    }
+    upset = context.get("upsetWatch") or {}
+    if isinstance(upset.get("scoreline"), dict):
+        labels.add(upset["scoreline"].get("label"))
+    return {label for label in labels if label}
+
+
+def _score_choice(value: Any, allowed: set[str], *, source: str, required: bool = True) -> dict[str, Any] | None:
+    if value is None and not required:
+        return None
+    if isinstance(value, str):
+        label = value.strip()
+    elif isinstance(value, dict):
+        label = str(value.get("label") or value.get("score") or "").strip()
+        if not label and value.get("homeGoals") is not None and value.get("awayGoals") is not None:
+            label = f"{value.get('homeGoals')}-{value.get('awayGoals')}"
+    else:
+        label = ""
+    if not VALID_SCORE_PATTERN.match(label):
+        raise _invalid_provider_response("AI score judgement score must be in 'X-Y' format.")
+    if label not in allowed:
+        raise AIAnalysisError(
+            "unsafe_output",
+            "AI score judgement selected a score that was not supplied by the baseline candidates.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        )
+    home, away = [int(part) for part in label.split("-")]
+    return {
+        "label": label,
+        "homeGoals": home,
+        "awayGoals": away,
+        "source": source,
+        "confidenceLabel": "moderate" if source == "ai_judgement" else "baseline_fallback",
+    }
+
+
+def _context_signal_strings(context: dict[str, Any]) -> list[str]:
+    signals = []
+    baseline = context.get("baselineModel") or {}
+    if baseline.get("primaryScoreline"):
+        signals.append(f"baseline:{baseline['primaryScoreline'].get('label')}")
+    bookmaker = context.get("bookmakerView") or {}
+    if bookmaker.get("agreement"):
+        signals.append(f"bookmaker:{bookmaker.get('agreement')}")
+    polymarket = context.get("polymarketView") or {}
+    if polymarket.get("status"):
+        signals.append(f"polymarket:{polymarket.get('status')}")
+    for warning in context.get("dataWarnings") or []:
+        signals.append(f"warning:{warning}")
+    return signals
 
 
 def error_response(match_id: str, exc: AIAnalysisError) -> tuple[dict[str, Any], int]:
@@ -589,3 +750,187 @@ def _now_iso() -> str:
 
 def _slug(value: Any) -> str:
     return re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(value or "")).strip("_") or "unknown"
+
+
+NARRATIVE_SCHEMA_VERSION = "wc_ai_narrative_v1"
+NARRATIVE_FIELDS = ("summary", "analystNotes", "upsetWatch", "dataQuality")
+
+
+def explain_model_prediction(match_id: str, *, force: bool = False) -> tuple[dict[str, Any], int]:
+    from wc_predictions import prediction_for_match
+
+    prediction = prediction_for_match(match_id)
+    if prediction.get("status") != "ok":
+        return {
+            "matchId": match_id,
+            "status": prediction.get("status", "data_insufficient"),
+            "explanation": None,
+            "message": "AI explanation is unavailable because the model prediction is unavailable.",
+            "prediction": prediction,
+        }, 422 if prediction.get("status") == "data_insufficient" else 404
+
+    config = deepseek_config()
+    if not config["apiKey"]:
+        return {
+            "matchId": match_id,
+            "status": "not_configured",
+            "explanation": None,
+            "message": "AI explanation is unavailable.",
+            "prediction": prediction,
+        }, 503
+
+    context = _narrative_context(prediction)
+    data_hash = data_version_hash(context)
+    cache_key = f"narrative_{match_id}_{data_hash}_{_slug(config['model'])}"
+    cached = None if force else _read_cache(cache_key, config["cacheTtlSeconds"])
+    if cached:
+        return _narrative_response(match_id, config["model"], data_hash, cached["result"], "hit", cached.get("generatedAt"), prediction), 200
+
+    raw = _call_deepseek_for_narrative(config, context)
+    narrative = validate_narrative_output(raw, prediction)
+    generated_at = _now_iso()
+    _write_cache(cache_key, {
+        "version": NARRATIVE_SCHEMA_VERSION,
+        "matchId": match_id,
+        "dataVersionHash": data_hash,
+        "provider": "deepseek",
+        "model": config["model"],
+        "createdAt": time.time(),
+        "generatedAt": generated_at,
+        "ttl": config["cacheTtlSeconds"],
+        "result": narrative,
+    })
+    return _narrative_response(match_id, config["model"], data_hash, narrative, "miss", generated_at, prediction), 200
+
+
+def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str, Any]:
+    data = _coerce_json_object(raw)
+    missing = [field for field in NARRATIVE_FIELDS if field not in data]
+    if missing:
+        raise _invalid_provider_response("AI narrative did not include the required sections.")
+    notes = _clean_list(data.get("analystNotes"))
+    result = {
+        "summary": _clean_text(data.get("summary")),
+        "analystNotes": notes[:4],
+        "upsetWatch": _clean_text(data.get("upsetWatch")),
+        "dataQuality": _clean_text(data.get("dataQuality")),
+        "responsibleUseText": RESPONSIBLE_USE_TEXT,
+    }
+    if not result["summary"]:
+        raise _invalid_provider_response("AI narrative summary was empty.")
+    allowed_scores = {
+        (prediction.get("primaryScoreline") or {}).get("label"),
+        *[item.get("label") for item in prediction.get("alternativeScorelines") or []],
+    }
+    allowed_scores.discard(None)
+    mentioned_scores = set(re.findall(r"\b\d{1,2}-\d{1,2}\b", json.dumps(result, ensure_ascii=False)))
+    if mentioned_scores - allowed_scores:
+        raise AIAnalysisError(
+            "unsafe_output",
+            "AI explanation introduced a scoreline that was not in the model output.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        )
+    if has_prohibited_wording(result):
+        raise AIAnalysisError(
+            "unsafe_output",
+            "AI explanation was not shown because it did not meet SportsBoard's safety rules.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        )
+    return result
+
+
+def _narrative_context(prediction: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schemaVersion": NARRATIVE_SCHEMA_VERSION,
+        "task": "Explain the supplied SportsBoard model output only. Do not choose or change scorelines, probabilities, injuries, lineups, or tactical facts.",
+        "prediction": prediction,
+        "allowedScorelines": [
+            (prediction.get("primaryScoreline") or {}).get("label"),
+            *[item.get("label") for item in prediction.get("alternativeScorelines") or []],
+        ],
+        "requiredFields": list(NARRATIVE_FIELDS),
+        "responsibleUseText": RESPONSIBLE_USE_TEXT,
+    }
+
+
+def _call_deepseek_for_narrative(config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        "model": config["model"],
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You explain a deterministic football score model. You are not allowed to "
+                    "choose scores, change probabilities, invent injuries, invent lineups, or add "
+                    "tactical facts. Use only the supplied model output. Return JSON with summary, "
+                    "analystNotes (array), upsetWatch, and dataQuality. Avoid betting advice, "
+                    "guarantee language, wager instructions, and calls to action."
+                ),
+            },
+            {"role": "user", "content": json.dumps(context, ensure_ascii=False, sort_keys=True)},
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.3,
+    }
+    try:
+        with httpx.Client(timeout=float(config["timeoutSeconds"])) as client:
+            response = client.post(
+                f"{config['baseUrl']}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {config['apiKey']}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+        if response.status_code == 429:
+            raise AIAnalysisError(
+                "rate_limited",
+                "AI explanation is temporarily rate limited. Please try again later.",
+                http_status=429,
+                status="rate_limited",
+                retryable=True,
+            )
+        response.raise_for_status()
+        data = response.json()
+    except AIAnalysisError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise _invalid_provider_response("AI provider response was not valid JSON.") from exc
+    except httpx.HTTPError as exc:
+        raise AIAnalysisError(
+            "provider_error",
+            "AI explanation could not be generated right now. Please try again later.",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        ) from exc
+    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content"))
+    if not content:
+        raise _invalid_provider_response("AI explanation did not include readable content.")
+    return _coerce_json_object(content)
+
+
+def _narrative_response(
+    match_id: str,
+    model: str,
+    data_hash: str,
+    narrative: dict[str, Any],
+    cache_status: str,
+    generated_at: str | None,
+    prediction: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "matchId": match_id,
+        "status": "ok",
+        "provider": "deepseek",
+        "model": model,
+        "generatedAt": generated_at or _now_iso(),
+        "cacheStatus": cache_status,
+        "dataVersionHash": data_hash,
+        "explanation": narrative,
+        "prediction": prediction,
+    }

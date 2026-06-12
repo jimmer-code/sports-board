@@ -56,16 +56,27 @@ Optional backend-only odds environment variables:
 For local development, `python3 server.py` reads `.env` from the repository root.
 Keep provider keys in `.env` only; the file is ignored by git.
 Local development uses real provider responses only. Do not configure
-`ODDS_API_FIXTURE_PATH` or substitute demo odds payloads; if The Odds API is
-unavailable, SportsBoard should display the real fallback/error state.
+demo odds payloads; if The Odds API is unavailable, SportsBoard should display
+the real fallback/error state.
 
 When multi-bookmaker odds are available, World Cup match details show bookmaker
 count, market count, median and mean no-vig probabilities, source ranges,
 favorite agreement, disagreement labels, and separate market cards for result,
 spread/handicap, and total-goals markets.
 
-The optional AI analysis button is backend-only. Configure these environment
-variables on the Flask process, never in frontend code:
+World Cup database-backed detail and prediction APIs initialize a local SQLite
+database at `instance/sportsboard.sqlite3` by default. The `instance/` directory
+is ignored by git. Useful local checks:
+
+```bash
+curl "http://127.0.0.1:4311/api/world-cup/status"
+curl -X POST "http://127.0.0.1:4311/api/world-cup/sync" \
+  -H "Content-Type: application/json" \
+  -d '{"scope":"all_safe","force":false}'
+```
+
+The optional AI explanation endpoint is backend-only. Configure these
+environment variables on the Flask process, never in frontend code:
 
 - `DEEPSEEK_API_KEY`: required for live AI analysis
 - `DEEPSEEK_MODEL`: optional model id, defaults to `deepseek-chat`
@@ -76,8 +87,9 @@ variables on the Flask process, never in frontend code:
 - `DEEPSEEK_REASONING_EFFORT`: optional, defaults to `high`
 
 The frontend calls only SportsBoard endpoints such as
-`/api/wc/matches/<id>/ai-analysis`. It never sends arbitrary prompts and never
-receives the DeepSeek API key.
+`/api/world-cup/matches/<id>/prediction/explanation`. It never sends arbitrary
+prompts and never receives the DeepSeek API key. Scorelines and probabilities
+come from the local model output, not from AI.
 
 ## API
 

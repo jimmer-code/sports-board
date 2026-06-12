@@ -89,12 +89,170 @@ def api_schedule():
         timezone_name=timezone_name,
         sports=sports,
     )
+    if "wc" in sports and not result.get("error"):
+        try:
+            from wc_sync import record_schedule_response
+            record_schedule_response(result)
+        except Exception:
+            result.setdefault("warnings", []).append("World Cup database sync could not persist the current schedule response.")
+
     if request.args.get("view") in {"dashboard", "compact"}:
         result = _dashboard_schedule_response(result)
 
     if result.get("error"):
         return jsonify(result), result.get("httpStatus", 502)
     return jsonify(result)
+
+
+@app.route("/api/world-cup/status")
+def api_world_cup_status():
+    from wc_database import get_connection, initialize_database, status_payload
+
+    try:
+        initialize_database()
+        with get_connection() as conn:
+            return jsonify(_wc_contract_response(status_payload(conn)))
+    except Exception as exc:
+        return jsonify(_wc_contract_error("database_unavailable", str(exc), retryable=True)), 503
+
+
+@app.route("/api/world-cup/sync", methods=["POST"])
+def api_world_cup_sync():
+    from wc_sync import sync_world_cup_scope
+
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
+    scope = str(body.get("scope") or "all_safe")
+    force = bool(body.get("force") is True)
+    result = sync_world_cup_scope(scope, force=force)
+    if result.get("alreadyRunning"):
+        return jsonify(_wc_contract_response({
+            "syncRunId": result.get("syncRunId"),
+            "status": "running",
+            "scope": result.get("scope"),
+        })), 409
+    if result.get("status") == "failed":
+        error = result.get("error") or {}
+        status = 400 if error.get("code") == "invalid_scope" else 502
+        return jsonify(_wc_contract_error(error.get("code") or "sync_failed", error.get("message") or "World Cup sync failed.", retryable=error.get("retryable", True))), status
+    return jsonify(_wc_contract_response({
+        "syncRunId": result.get("syncRunId"),
+        "status": "running" if result.get("status") == "running" else result.get("status", "success"),
+        "scope": result.get("scope"),
+        "result": result.get("result"),
+    })), 202
+
+
+@app.route("/api/world-cup/sync/runs")
+def api_world_cup_sync_runs():
+    from wc_sync import recent_sync_runs
+
+    try:
+        limit = int(request.args.get("limit", 20))
+    except ValueError:
+        return jsonify(_wc_contract_error("invalid_request", "limit must be an integer.", retryable=False)), 400
+    runs = recent_sync_runs(
+        limit=limit,
+        provider=request.args.get("provider"),
+        scope=request.args.get("scope"),
+    )
+    return jsonify(_wc_contract_response({"runs": runs}))
+
+
+@app.route("/api/world-cup/teams")
+def api_world_cup_teams():
+    from wc_database import get_connection, initialize_database, list_teams
+
+    initialize_database()
+    with get_connection() as conn:
+        return jsonify(_wc_contract_response({"teams": list_teams(conn)}, expectedTeamCount=48))
+
+
+@app.route("/api/world-cup/teams/<team_id>")
+def api_world_cup_team(team_id):
+    from wc_database import get_connection, get_team, initialize_database
+
+    initialize_database()
+    with get_connection() as conn:
+        team = get_team(conn, team_id)
+    if not team:
+        return jsonify(_wc_contract_error("not_found", "World Cup team was not found.", retryable=False)), 404
+    return jsonify(_wc_contract_response({"team": team}))
+
+
+@app.route("/api/world-cup/matches")
+def api_world_cup_matches():
+    from wc_database import get_connection, initialize_database, list_matches
+
+    initialize_database()
+    with get_connection() as conn:
+        matches = list_matches(
+            conn,
+            from_date=request.args.get("from"),
+            to_date=request.args.get("to"),
+            team_id=request.args.get("teamId"),
+        )
+    return jsonify(_wc_contract_response({"matches": matches}))
+
+
+@app.route("/api/world-cup/matches/<match_id>")
+def api_world_cup_match(match_id):
+    from wc_database import get_connection, get_match, initialize_database
+
+    initialize_database()
+    with get_connection() as conn:
+        match = get_match(conn, match_id)
+    if not match:
+        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
+    return jsonify(_wc_contract_response({"match": match}))
+
+
+@app.route("/api/world-cup/matches/<match_id>/prediction")
+def api_world_cup_prediction(match_id):
+    from wc_predictions import prediction_for_match
+
+    result = prediction_for_match(match_id)
+    status = result.get("status")
+    if status == "not_found":
+        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
+    return jsonify(_wc_contract_response({"prediction": result})), 200 if status != "failed" else 502
+
+
+@app.route("/api/world-cup/matches/<match_id>/polymarket")
+def api_world_cup_polymarket(match_id):
+    from wc_database import get_connection, initialize_database, list_polymarket_signals
+
+    initialize_database()
+    with get_connection() as conn:
+        payload = list_polymarket_signals(conn, match_id)
+    if payload.get("status") == "match_not_found":
+        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
+    return jsonify(_wc_contract_response({"polymarket": payload}))
+
+
+@app.route("/api/world-cup/matches/<match_id>/prediction/explanation")
+def api_world_cup_prediction_explanation(match_id):
+    from wc_ai_analysis import AIAnalysisError, error_response, explain_model_prediction
+
+    try:
+        payload, status = explain_model_prediction(match_id, force=False)
+        return jsonify(_wc_contract_response(payload)), status
+    except AIAnalysisError as exc:
+        payload, status = error_response(match_id, exc)
+        return jsonify(_wc_contract_response(payload)), status
+
+
+@app.route("/api/world-cup/matches/<match_id>/prediction/explanation/refresh", methods=["POST"])
+def api_world_cup_prediction_explanation_refresh(match_id):
+    from wc_ai_analysis import AIAnalysisError, error_response, explain_model_prediction
+
+    try:
+        payload, status = explain_model_prediction(match_id, force=True)
+        return jsonify(_wc_contract_response(payload)), status
+    except AIAnalysisError as exc:
+        payload, status = error_response(match_id, exc)
+        return jsonify(_wc_contract_response(payload)), status
 
 
 @app.route("/api/wc/matches/<match_id>/ai-analysis", methods=["POST"])
@@ -375,6 +533,28 @@ def _keep_keys(target: dict[str, Any], allowed: set[str]) -> None:
     for key in list(target.keys()):
         if key not in allowed:
             target.pop(key, None)
+
+
+def _wc_contract_response(data: dict[str, Any], **meta) -> dict[str, Any]:
+    safe_meta = {
+        "generatedAt": datetime.now(ZoneInfo("UTC")).isoformat(),
+        "warnings": [],
+    }
+    safe_meta.update(meta)
+    return {"data": data, "meta": safe_meta}
+
+
+def _wc_contract_error(code: str, message: str, *, retryable: bool) -> dict[str, Any]:
+    return {
+        "error": {
+            "code": code,
+            "message": message,
+            "retryable": retryable,
+        },
+        "meta": {
+            "generatedAt": datetime.now(ZoneInfo("UTC")).isoformat(),
+        },
+    }
 
 
 def _error(message, status):

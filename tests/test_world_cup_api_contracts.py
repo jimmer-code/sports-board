@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from server import app
+from wc_database import get_connection, transaction, upsert_schedule_events
+
+
+def _wc_event():
+    return {
+        "id": "wc-contract-1",
+        "sport": "wc",
+        "sourceEventId": "contract-1",
+        "stage": "Group Stage",
+        "status": "upcoming",
+        "startTime": "2026-06-13T03:00:00+08:00",
+        "headline": "Home vs Away",
+        "venue": "Contract Stadium",
+        "home": {"name": "Home", "code": "HOM"},
+        "away": {"name": "Away", "code": "AWY"},
+        "odds": {
+            "primaryMarket": {
+                "marketId": "m1",
+                "marketKey": "h2h",
+                "marketType": "three_way_result",
+                "sourceKey": "contract-provider",
+                "capturedAt": "2026-06-12T00:00:00Z",
+                "outcomes": [
+                    {"outcomeKey": "home", "rawImpliedProbability": 0.5},
+                    {"outcomeKey": "draw", "rawImpliedProbability": 0.25},
+                    {"outcomeKey": "away", "rawImpliedProbability": 0.25},
+                ],
+            },
+        },
+    }
+
+
+def test_world_cup_status_contract_uses_temp_database(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
+    response = app.test_client().get("/api/world-cup/status")
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["data"]["database"]["ready"] is True
+    assert body["data"]["coverage"]["teamsExpected"] == 48
+
+
+def test_world_cup_prediction_not_found_contract(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
+    response = app.test_client().get("/api/world-cup/matches/nope/prediction")
+    assert response.status_code == 404
+    assert response.get_json()["error"]["code"] == "not_found"
+
+
+def test_world_cup_prediction_contract_exposes_ai_and_baseline(monkeypatch, tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(db_path))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    app.test_client().get("/api/world-cup/status")
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [_wc_event()],
+                source={"source": "contract-provider", "status": "ok", "fetchedAt": "2026-06-12T00:00:00Z"},
+            )
+
+    response = app.test_client().get("/api/world-cup/matches/wc-contract-1/prediction")
+    assert response.status_code == 200
+    prediction = response.get_json()["data"]["prediction"]
+    assert prediction["aiStatus"] == "not_configured"
+    assert prediction["primaryScore"]["source"] == "deterministic_baseline"
+    assert prediction["baselineModel"]["primaryScoreline"]["label"]
+    assert prediction["bookmakerView"]["status"] == "available"
+    assert "polymarketView" in prediction
+
+
+def test_world_cup_sync_accepts_polymarket_public_scope(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
+    monkeypatch.setattr("wc_polymarket.fetch_world_cup_events", lambda: [])
+    response = app.test_client().post("/api/world-cup/sync", json={"scope": "polymarket_events"})
+    assert response.status_code == 202
+    body = response.get_json()
+    assert body["data"]["scope"] == "polymarket_events"
+    assert body["data"]["result"]["status"] == "success"
+
+
+def test_built_assets_do_not_contain_backend_secret_names():
+    dist = Path("dist")
+    if not dist.exists():
+        return
+    combined = "\n".join(path.read_text(encoding="utf-8", errors="ignore") for path in dist.rglob("*") if path.is_file())
+    assert "ODDS_API_KEY" not in combined
+    assert "ODDS_API_KEYS" not in combined
+    assert "DEEPSEEK_API_KEY" not in combined

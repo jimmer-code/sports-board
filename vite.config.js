@@ -11,8 +11,8 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:4311',
-      '/health': 'http://127.0.0.1:4311',
+      '/api': 'http://127.0.0.1:4312',
+      '/health': 'http://127.0.0.1:4312',
     },
   },
 });

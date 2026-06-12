@@ -6,6 +6,7 @@ __pycache__/
 venv/
 env/
 cache/
+instance/
 .pytest_cache/
 .mypy_cache/
 .playwright-mcp/
