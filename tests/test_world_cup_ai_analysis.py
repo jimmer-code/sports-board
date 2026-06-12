@@ -217,6 +217,98 @@ class WorldCupAISafetyTests(unittest.TestCase):
             days=2,
         )
 
+    def test_schedule_dashboard_view_trims_duplicate_and_bulky_fields(self) -> None:
+        event = {
+            "id": "wc-compact",
+            "sport": "wc",
+            "home": {"name": "Mexico"},
+            "away": {"name": "South Africa"},
+            "homeTeam": {"name": "Mexico"},
+            "awayTeam": {"name": "South Africa"},
+            "odds": {
+                "primaryMarket": {
+                    "marketKey": "h2h",
+                    "marketType": "three_way_result",
+                    "bookmakerKeys": ["a", "b"],
+                    "bookmakerMarkets": [{"bookmakerKey": "a"}],
+                    "outcomes": [
+                        {
+                            "outcomeKey": "home",
+                            "label": "Mexico win",
+                            "americanOdds": -120,
+                            "medianAmericanOdds": -120,
+                            "prices": [{"bookmakerKey": "a", "americanOdds": -118}],
+                        }
+                    ],
+                },
+                "markets": [
+                    {
+                        "marketKey": "h2h",
+                        "marketType": "three_way_result",
+                        "bookmakerKeys": ["a", "b"],
+                        "bookmakerMarkets": [{"bookmakerKey": "a"}],
+                        "outcomes": [
+                            {
+                                "outcomeKey": "home",
+                                "label": "Mexico win",
+                                "americanOdds": -120,
+                                "prices": [{"bookmakerKey": "a", "americanOdds": -118}],
+                            }
+                        ],
+                    }
+                ],
+                "fallbackPrimaryMarket": {"providerName": "DraftKings"},
+                "secondaryMarkets": [{"marketKey": "totals"}],
+                "sourceSummary": {
+                    "mode": "multi_bookmaker",
+                    "bookmakerCount": 2,
+                    "marketCount": 1,
+                    "marketIds": ["h2h"],
+                },
+            },
+            "teamContext": [
+                {
+                    "side": "home",
+                    "teamId": "MEX",
+                    "rankLabel": "FIFA 排名：第 11",
+                    "profile": {
+                        "displayName": "Mexico",
+                        "fifaRank": 11,
+                        "worldCupHistory": {"bestFinish": "Quarter-finals", "notes": "large"},
+                        "corePlayers": ["Player"],
+                    },
+                    "strengthSignals": [{"type": "ranking"}],
+                    "profileCoverage": {"historyStatus": "complete"},
+                }
+            ],
+        }
+        payload = {
+            "days": [{"key": "2026-07-01"}],
+            "events": [dict(event)],
+            "eventsByDay": {"2026-07-01": [event]},
+            "sources": {},
+            "warnings": [],
+            "hasLive": False,
+        }
+
+        with patch("schedule_response_cache.get_schedule_response", return_value=payload):
+            response = app.test_client().get("/api/schedule?days=3&view=dashboard")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["view"], "dashboard")
+        self.assertNotIn("events", body)
+        trimmed = body["eventsByDay"]["2026-07-01"][0]
+        self.assertNotIn("homeTeam", trimmed)
+        self.assertNotIn("fallbackPrimaryMarket", trimmed["odds"])
+        self.assertNotIn("secondaryMarkets", trimmed["odds"])
+        self.assertNotIn("marketIds", trimmed["odds"]["sourceSummary"])
+        self.assertNotIn("bookmakerMarkets", trimmed["odds"]["primaryMarket"])
+        self.assertNotIn("bookmakerKeys", trimmed["odds"]["markets"][0])
+        self.assertNotIn("prices", trimmed["odds"]["primaryMarket"]["outcomes"][0])
+        self.assertEqual(trimmed["teamContext"][0]["profile"]["worldCupHistory"]["bestFinish"], "Quarter-finals")
+        self.assertNotIn("strengthSignals", trimmed["teamContext"][0])
+
     def test_odds_api_fixture_normalizes_multi_market_consensus(self) -> None:
         odds, notices = normalize_the_odds_api_odds(
             fixture_odds_event("fixture-mex-rsa"),
@@ -444,7 +536,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
                         "ODDS_API_KEY": "cache-key",
                         "ODDS_API_KEYS": "",
                         "ODDS_API_FIXTURE_PATH": "",
-                        "ODDS_API_CACHE_TTL_SECONDS": "600",
+                        "ODDS_API_CACHE_TTL_SECONDS": "",
                     },
                     clear=False,
                 ):
@@ -460,6 +552,8 @@ class WorldCupAISafetyTests(unittest.TestCase):
                         ZoneInfo("Asia/Shanghai"),
                         client,
                     )
+                    cache_files = list(Path(tmp).glob("wc_odds_api_*.json"))
+                    cache_payload = json.loads(cache_files[0].read_text(encoding="utf-8"))
 
         self.assertEqual(first_events, [{"id": "cached-provider-event"}])
         self.assertEqual(second_events, first_events)
@@ -467,6 +561,8 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(first_source["source"], "the-odds-api")
         self.assertEqual(second_source["source"], "the-odds-api-cache")
         self.assertEqual(second_source["status"], "ok")
+        self.assertEqual(len(cache_files), 1)
+        self.assertEqual(cache_payload["ttl"], 3600)
 
     def test_odds_api_window_uses_provider_accepted_second_precision(self) -> None:
         window_from, window_to = _odds_api_window(

@@ -36,7 +36,7 @@ ODDS_API_DEFAULT_SPORT_KEY = "soccer_fifa_world_cup"
 ODDS_API_DEFAULT_REGIONS = "us"
 ODDS_API_DEFAULT_MARKETS = "h2h,spreads,totals"
 ODDS_API_DEFAULT_ODDS_FORMAT = "american"
-ODDS_API_CACHE_TTL_SECONDS = 600
+ODDS_API_CACHE_TTL_SECONDS = 3600
 ODDS_API_STALE_GRACE_SECONDS = 15 * 60
 COUNTRY_NAME_ALIASES = {
     "bosnia herzegovina": {"bosnia and herzegovina"},

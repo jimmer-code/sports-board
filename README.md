@@ -50,7 +50,7 @@ Optional backend-only odds environment variables:
 - `ODDS_API_BOOKMAKERS`: optional comma-separated provider filter; overrides regions
 - `ODDS_API_MARKETS`: optional, defaults to `h2h,spreads,totals`
 - `ODDS_API_ODDS_FORMAT`: optional, defaults to `american`
-- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `600`; shared backend cache duration for live odds payloads
+- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `3600`; shared backend cache duration for live odds payloads
 - `ODDS_API_TIMEOUT_SECONDS`: optional, defaults to `10`
 - `ODDS_API_FIXTURE_PATH`: optional local fixture path such as `data/wc/odds_api_sample.json`
 

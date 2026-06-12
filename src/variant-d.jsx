@@ -64,7 +64,7 @@ const VariantD = function VariantD() {
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const resp = await fetch('/api/schedule?days=3');
+      const resp = await fetch('/api/schedule?days=3&view=dashboard');
       const detail = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         const apiError = new Error(detail.message || `HTTP ${resp.status}`);
@@ -965,9 +965,9 @@ function WorldCupCardSignals({ event }) {
     : consensus ? '共识赔率'
       : balanced ? '市场接近'
         : odds ? '市场赔率' : null;
-  const summary = consensus
-    ? `${odds.sourceSummary?.bookmakerCount || odds.primaryMarket?.bookmakerCount || 1} 家来源·${odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : '暂无方向'}`
-    : (odds?.favoriteLabel ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}` : (analysis?.headline || null));
+  const summary = odds?.favoriteLabel
+    ? `看好 ${displayWorldCupOutcome(event, { outcomeKey: odds.favoriteOutcomeKey, label: odds.favoriteLabel })}`
+    : (analysis?.headline || null);
   if (!badge && !summary) return null;
   return (
     <div className="vd-wc-card-signals">
@@ -2469,10 +2469,31 @@ function getSourceSummary(scheduleData) {
   const failed = entries.length - ok;
   const primary = `${ok}/${entries.length} 个数据源可用`;
   const bits = [];
+  const oddsQuota = formatOddsApiQuota(scheduleData?.sources?.wcOddsApi);
+  if (oddsQuota) bits.push(oddsQuota);
   if (stale > 0) bits.push(`${stale} 个缓存数据`);
   if (failed > 0) bits.push(`${failed} 个失败`);
   bits.push(formatTime(scheduleData.generatedAt));
   return { primary, secondary: bits.join(' · ') };
+}
+function formatOddsApiQuota(source) {
+  const quota = source?.quota;
+  if (!quota) return '';
+  const pieces = [];
+  if (quota.remaining != null) pieces.push(`剩余 ${quota.remaining}`);
+  const usableKeys = oddsApiUsableKeyCount(source);
+  if (usableKeys != null) pieces.push(`可用 key ${usableKeys}`);
+  return pieces.length ? `Odds API ${pieces.join(' / ')}` : '';
+}
+function oddsApiUsableKeyCount(source) {
+  const total = Number(source?.credentialCount);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const failedIndexes = new Set(
+    (source?.credentialFailures || [])
+      .map((item) => Number(item?.credentialIndex))
+      .filter((value) => Number.isFinite(value)),
+  );
+  return Math.max(0, total - failedIndexes.size);
 }
 function displayWorldCupOutcome(event, outcome) {
   const key = outcome?.outcomeKey;

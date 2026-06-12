@@ -1,6 +1,7 @@
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, jsonify, redirect, request, send_from_directory
@@ -88,6 +89,9 @@ def api_schedule():
         timezone_name=timezone_name,
         sports=sports,
     )
+    if request.args.get("view") in {"dashboard", "compact"}:
+        result = _dashboard_schedule_response(result)
+
     if result.get("error"):
         return jsonify(result), result.get("httpStatus", 502)
     return jsonify(result)
@@ -220,16 +224,157 @@ def api_wc_ai_analysis(match_id):
 def static_files(filename):
     root = _static_root()
     if (root / filename).is_file():
-        return send_from_directory(root, filename)
+        return _send_static(root, filename)
     if (PUBLIC_DIR / filename).is_file():
-        return send_from_directory(PUBLIC_DIR, filename)
-    return send_from_directory(root, filename)
+        return _send_static(PUBLIC_DIR, filename)
+    return _send_static(root, filename)
 
 
 def _static_root():
     if (DIST_DIR / "index.html").is_file():
         return DIST_DIR
     return PUBLIC_DIR
+
+
+def _send_static(root: Path, filename: str):
+    response = send_from_directory(root, filename)
+    if root == DIST_DIR and filename.startswith("assets/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
+
+def _dashboard_schedule_response(result: dict[str, Any]) -> dict[str, Any]:
+    """Trim bulky data that the dashboard does not read on initial load."""
+    if result.get("error"):
+        return result
+
+    result.pop("events", None)
+    result["view"] = "dashboard"
+    for events in (result.get("eventsByDay") or {}).values():
+        if not isinstance(events, list):
+            continue
+        for event in events:
+            if isinstance(event, dict):
+                _trim_dashboard_event(event)
+    return result
+
+
+def _trim_dashboard_event(event: dict[str, Any]) -> None:
+    event.pop("homeTeam", None)
+    event.pop("awayTeam", None)
+    if event.get("sport") != "wc":
+        return
+    _trim_world_cup_odds(event.get("odds"))
+    _trim_world_cup_context(event.get("teamContext"))
+
+
+def _trim_world_cup_odds(odds: Any) -> None:
+    if not isinstance(odds, dict):
+        return
+
+    odds.pop("fallbackPrimaryMarket", None)
+    odds.pop("secondaryMarkets", None)
+    source_summary = odds.get("sourceSummary")
+    if isinstance(source_summary, dict):
+        _keep_keys(source_summary, {
+            "mode",
+            "sourceKey",
+            "bookmakerCount",
+            "marketCount",
+            "markets",
+            "oddsFormat",
+            "capturedAt",
+            "lastUpdatedAt",
+            "fallbackSources",
+        })
+
+    _trim_world_cup_market(odds.get("primaryMarket"))
+    for market in odds.get("markets") or []:
+        _trim_world_cup_market(market)
+
+
+def _trim_world_cup_market(market: Any) -> None:
+    if not isinstance(market, dict):
+        return
+    _keep_keys(market, {
+        "eventId",
+        "marketId",
+        "marketKey",
+        "marketGroupKey",
+        "marketType",
+        "marketLabel",
+        "providerName",
+        "sourceKey",
+        "capturedAt",
+        "lastUpdatedAt",
+        "sourceUpdatedAt",
+        "bookmakerCount",
+        "outcomeCount",
+        "outcomes",
+        "favoriteOutcomeKey",
+        "favoriteAgreement",
+        "disagreement",
+        "lineSummary",
+        "lineSignature",
+        "oddsFormat",
+        "freshness",
+        "overround",
+    })
+    for outcome in market.get("outcomes") or []:
+        _trim_world_cup_outcome(outcome)
+
+
+def _trim_world_cup_outcome(outcome: Any) -> None:
+    if not isinstance(outcome, dict):
+        return
+    _keep_keys(outcome, {
+        "outcomeKey",
+        "label",
+        "americanOdds",
+        "decimalOdds",
+        "rawImpliedProbability",
+        "marginAdjustedProbability",
+        "noVigProbability",
+        "medianNoVigProbability",
+        "medianAmericanOdds",
+        "bestAmericanOdds",
+        "worstAmericanOdds",
+        "bookmakerCount",
+        "point",
+        "pointRange",
+        "movement",
+    })
+
+
+def _trim_world_cup_context(contexts: Any) -> None:
+    if not isinstance(contexts, list):
+        return
+    for context in contexts:
+        if not isinstance(context, dict):
+            continue
+        profile = context.get("profile")
+        if isinstance(profile, dict):
+            compact_profile = {
+                "displayName": profile.get("displayName"),
+                "fifaRank": profile.get("fifaRank"),
+            }
+            history = profile.get("worldCupHistory")
+            if isinstance(history, dict):
+                compact_profile["worldCupHistory"] = {
+                    "bestFinish": history.get("bestFinish"),
+                }
+            context["profile"] = {
+                key: value for key, value in compact_profile.items()
+                if value not in (None, {}, [])
+            }
+        context.pop("strengthSignals", None)
+        context.pop("profileCoverage", None)
+
+
+def _keep_keys(target: dict[str, Any], allowed: set[str]) -> None:
+    for key in list(target.keys()):
+        if key not in allowed:
+            target.pop(key, None)
 
 
 def _error(message, status):
