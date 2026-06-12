@@ -10,15 +10,26 @@ import { SPORTS, TEAMS } from './metadata.jsx';
 const SPORT_FILTER_ORDER = ['nba', 'mlb', 'wc', 'tennis', 'f1'];
 const VIEW_STATE_STORAGE_KEY = 'sportsBoard.variantD.viewState.v1';
 
+function pageScheduleStart() {
+  if (typeof window === 'undefined') return null;
+  try {
+    return new URLSearchParams(window.location.search).get('start') || null;
+  } catch {
+    return null;
+  }
+}
+
 function readVariantDViewState() {
   if (typeof window === 'undefined') return {};
+  const start = pageScheduleStart();
   try {
     const raw = window.localStorage.getItem(VIEW_STATE_STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) return start ? { dayKey: start } : {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return start ? { dayKey: start } : {};
+    return start ? { ...parsed, dayKey: start } : parsed;
   } catch {
-    return {};
+    return start ? { dayKey: start } : {};
   }
 }
 
@@ -34,6 +45,18 @@ function writeVariantDViewState(state) {
   } catch {
     // Ignore storage failures; the dashboard should still work without persistence.
   }
+}
+
+function scheduleRequestUrl() {
+  const params = new URLSearchParams({ days: '3', view: 'dashboard' });
+  if (typeof window !== 'undefined') {
+    const pageParams = new URLSearchParams(window.location.search);
+    ['sports', 'days', 'tz', 'timezone', 'start'].forEach((key) => {
+      const value = pageParams.get(key);
+      if (value) params.set(key, value);
+    });
+  }
+  return `/api/schedule?${params.toString()}`;
 }
 
 // =============================================================
@@ -64,7 +87,7 @@ const VariantD = function VariantD() {
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const resp = await fetch('/api/schedule?days=3&view=dashboard');
+      const resp = await fetch(scheduleRequestUrl());
       const detail = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         const apiError = new Error(detail.message || `HTTP ${resp.status}`);
@@ -165,7 +188,11 @@ const VariantD = function VariantD() {
   React.useEffect(() => {
     if (!selectedEventId || currentDayEvents.length === 0) return;
     const nextSelected = currentDayEvents.find((event) => event.id === selectedEventId);
-    if (!nextSelected) return;
+    if (!nextSelected) {
+      setSelected(null);
+      setSelectedEventId(null);
+      return;
+    }
     if (!selected || selected.id !== nextSelected.id || selected !== nextSelected) {
       setSelected(nextSelected);
     }
@@ -598,6 +625,8 @@ function HeroCard({ event, onClick }) {
         {getEventStory(event) && event.sport !== 'tennis' && (
           <p className="vd-hero-story">{getEventStory(event)}</p>
         )}
+
+        {event.sport === 'wc' && <WorldCupCardSignals event={event} />}
 
         <div className="vd-hero-foot">
           <div className="vd-hero-meta">
@@ -1267,8 +1296,50 @@ function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
         </div>
       )}
 
+      <WorldCupDataQualityNotices notices={event.dataQuality || []} />
       <WorldCupAIAnalysis event={event} color={color} scheduleContext={scheduleContext} />
     </section>
+  );
+}
+
+const WORLD_CUP_ODDS_NOTICE_CODES = new Set([
+  'odds_missing',
+  'odds_stale',
+  'odds_partial',
+  'odds_conflict',
+  'market_ambiguous',
+  'market_limited',
+  'source_limited',
+  'provider_quota_limited',
+  'provider_auth_error',
+  'provider_error',
+  'provider_empty',
+  'provider_not_configured',
+  'multi_market_unmatched',
+]);
+
+function WorldCupDataQualityNotices({ notices }) {
+  const visible = [];
+  const seen = new Set();
+  (notices || []).forEach((notice) => {
+    if (!notice || !WORLD_CUP_ODDS_NOTICE_CODES.has(notice.code)) return;
+    const key = `${notice.code}:${notice.message || ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    visible.push(notice);
+  });
+  if (!visible.length) return null;
+  return (
+    <div className="vd-wc-quality" aria-label="赔率数据质量提示">
+      {visible.slice(0, 4).map((notice) => (
+        <span
+          key={`${notice.code}:${notice.message || ''}`}
+          className={'vd-wc-quality-pill vd-wc-quality-' + (notice.severity || 'info')}
+        >
+          {formatWorldCupNoticeLabel(notice.code)}：{localizeWorldCupText(notice.message || '数据质量有限。')}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -1395,13 +1466,18 @@ function WorldCupMarketGroup({ event, group }) {
             {group.marketCount} 条盘口线 · 最多 {group.maxBookmakerCount || '-'} 家来源
           </div>
         </div>
-        {group.marketKey && <span className="vd-wc-market-key">{formatWorldCupMarketKey(group.marketKey)}</span>}
+        {shouldShowMarketKeyBadge(group.marketType, group.marketKey) && (
+        <span className="vd-wc-market-key">{formatWorldCupMarketKey(group.marketKey)}</span>
+      )}
       </div>
+      {group.marketType === 'handicap' && (
+        <div className="vd-wc-market-note">{formatWorldCupHandicapNote()}</div>
+      )}
       <div className="vd-wc-line-stack">
         {markets.map((market) => (
           <div key={market.marketId || market.marketGroupKey || market.lineSignature} className="vd-wc-line-block">
             <div className="vd-wc-line-block-head">
-              <span>{formatWorldCupLineTitle(market)}</span>
+              <span>{formatWorldCupLineTitle(event, market)}</span>
               <small>{market.bookmakerCount ? `${market.bookmakerCount} 家报价` : '来源有限'}</small>
             </div>
             <WorldCupOutcomeRows event={event} market={market} compact />
@@ -1425,10 +1501,15 @@ function WorldCupMarketCard({ event, market, primary = false }) {
             {market.bookmakerCount ? `${market.bookmakerCount} 家来源` : market.providerName}
           </div>
         </div>
-        {market.marketKey && <span className="vd-wc-market-key">{formatWorldCupMarketKey(market.marketKey)}</span>}
+        {shouldShowMarketKeyBadge(market.marketType, market.marketKey) && (
+          <span className="vd-wc-market-key">{formatWorldCupMarketKey(market.marketKey)}</span>
+        )}
       </div>
       {market.lineSummary && (
         <div className="vd-wc-line-note">{localizeWorldCupText(formatLineSummary(market.lineSummary))}</div>
+      )}
+      {market.marketType === 'handicap' && (
+        <div className="vd-wc-market-note">{formatWorldCupHandicapNote()}</div>
       )}
       <WorldCupOutcomeRows event={event} market={market} />
       {primary && market.disagreement?.message && market.disagreement?.level !== 'low' && (
@@ -1453,7 +1534,7 @@ function WorldCupOutcomeRows({ event, market, compact = false }) {
         return (
           <div key={outcome.outcomeKey} className="vd-wc-prob-row">
             <div className="vd-wc-prob-main">
-              <span className="vd-wc-prob-label">{displayWorldCupOutcome(event, outcome)}</span>
+              <span className="vd-wc-prob-label">{displayWorldCupOutcome(event, outcome, market)}</span>
               <span className="vd-wc-odds">{formatConsensusOdds(outcome)}</span>
             </div>
             <div className="vd-wc-prob-bar" aria-hidden="true">
@@ -1461,7 +1542,7 @@ function WorldCupOutcomeRows({ event, market, compact = false }) {
             </div>
             <div className="vd-wc-prob-val">
               {formatPercent(probability)}
-              <span>赢面</span>
+              <span>{formatWorldCupProbabilityCaption(market)}</span>
             </div>
             {!compact && (
               <div className="vd-wc-prob-meta">
@@ -2495,8 +2576,14 @@ function oddsApiUsableKeyCount(source) {
   );
   return Math.max(0, total - failedIndexes.size);
 }
-function displayWorldCupOutcome(event, outcome) {
+function displayWorldCupOutcome(event, outcome, market = null) {
   const key = outcome?.outcomeKey;
+  if (market?.marketType === 'handicap' && (key === 'home' || key === 'away')) {
+    const team = key === 'home'
+      ? displayTeamName(event.home || event.homeTeam)
+      : displayTeamName(event.away || event.awayTeam);
+    return outcome?.point != null ? `${team} ${formatSignedNumber(outcome.point)}` : team;
+  }
   if (key === 'draw') return '平局';
   if (key === 'over') return localizeWorldCupText(outcome?.label || '大球');
   if (key === 'under') return localizeWorldCupText(outcome?.label || '小球');
@@ -2595,7 +2682,7 @@ function formatWorldCupConfidence(value) {
 function formatWorldCupMarketType(type, label) {
   if (type === 'three_way_result') return '90 分钟赛果';
   if (type === 'team_to_advance') return '晋级市场';
-  if (type === 'handicap') return '让球盘口';
+  if (type === 'handicap') return '让球盘（两项）';
   if (type === 'total_goals') return '总进球';
   if (type === 'draw_no_bet') return '平局退款';
   if (type === 'both_teams_to_score') return '双方进球';
@@ -2605,13 +2692,19 @@ function formatWorldCupMarketKey(key) {
   return {
     h2h: '赛果',
     h2h_3_way: '赛果',
-    spreads: '让球',
-    alternate_spreads: '备选让球',
+    spreads: '让球盘',
+    alternate_spreads: '备选让球盘',
     totals: '总进球',
     alternate_totals: '备选总进球',
     draw_no_bet: '平局退款',
     btts: '双方进球',
   }[key] || localizeText(String(key || 'market').replaceAll('_', ' '));
+}
+function shouldShowMarketKeyBadge(marketType, marketKey) {
+  if (!marketKey) return false;
+  // 徽章只用于区分主/备盘口（让球 / 总进球的 alternate_*），
+  // 其他市场类型（赛果 / 平局退款 / 双方进球）只有一种 key，徽章与标题重复。
+  return marketKey.startsWith('alternate_');
 }
 function formatWorldCupDisagreement(disagreement) {
   const level = disagreement?.level || 'unknown';
@@ -2664,7 +2757,7 @@ function formatLineSummary(summary) {
   if (summary.pointMedian != null) return `盘口线集中在 ${formatSignedNumber(summary.pointMedian)}`;
   return summary.message || '';
 }
-function formatWorldCupLineTitle(market) {
+function formatWorldCupLineTitle(event, market) {
   const outcomes = market?.outcomes || [];
   const points = outcomes
     .map((outcome) => Number(outcome.point))
@@ -2677,12 +2770,38 @@ function formatWorldCupLineTitle(market) {
     const home = outcomes.find((item) => item.outcomeKey === 'home')?.point;
     const away = outcomes.find((item) => item.outcomeKey === 'away')?.point;
     if (home != null && away != null) {
-      return `${formatSignedNumber(home)} / ${formatSignedNumber(away)}`;
+      return `${displayTeamName(event.home || event.homeTeam)} ${formatSignedNumber(home)} / ${displayTeamName(event.away || event.awayTeam)} ${formatSignedNumber(away)}`;
     }
     const point = points[0];
     return point != null ? `让球 ${formatSignedNumber(point)}` : '让球盘口';
   }
   return formatWorldCupMarketKey(market?.marketKey);
+}
+function formatWorldCupProbabilityCaption(market) {
+  if (['handicap', 'total_goals', 'draw_no_bet', 'both_teams_to_score'].includes(market?.marketType)) {
+    return '打出概率';
+  }
+  return '赢面';
+}
+function formatWorldCupHandicapNote() {
+  return '博彩公司为主队和客队各设一个让球数（如 −0.5 / +0.5），按"实际比分 + 让球数"判定谁赢——只有主队打出 / 客队打出两项，没有平局这一项。和常见的胜平负三项盘不同。';
+}
+function formatWorldCupNoticeLabel(code) {
+  return {
+    odds_missing: '暂无赔率',
+    odds_stale: '赔率过期',
+    odds_partial: '赔率不完整',
+    odds_conflict: '赔率分歧',
+    market_ambiguous: '市场类型',
+    market_limited: '市场有限',
+    source_limited: '来源有限',
+    provider_quota_limited: '额度限制',
+    provider_auth_error: '来源认证失败',
+    provider_error: '来源异常',
+    provider_empty: '来源无盘口',
+    provider_not_configured: '来源未配置',
+    multi_market_unmatched: '多源未覆盖',
+  }[code] || '数据质量';
 }
 function formatProfileCoverage(coverage) {
   if (coverage?.profileAvailable === false) return '资料待补全';

@@ -1243,6 +1243,11 @@ a { color: inherit; text-decoration: none; }
   font-style: italic;
 }
 
+.vd-hero .vd-wc-card-signals {
+  margin-top: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
 .vd-hero-foot {
   display: flex;
   align-items: center;
@@ -1767,6 +1772,7 @@ a { color: inherit; text-decoration: none; }
   border-radius: 8px;
   background: var(--bg-base);
 }
+.vd-wc-intel-top > div { min-width: 0; flex: 1 1 0; }
 .vd-wc-intel-title {
   color: var(--text-primary);
   font-size: 13px;
@@ -1833,7 +1839,7 @@ a { color: inherit; text-decoration: none; }
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 11px;
+  padding: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-card);
@@ -1849,9 +1855,10 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
+.vd-wc-market-card-head > div { min-width: 0; flex: 1 1 0; }
 .vd-wc-market-title {
   color: var(--text-primary);
   font-size: 13px;
@@ -1906,7 +1913,7 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-input);
@@ -1919,6 +1926,13 @@ a { color: inherit; text-decoration: none; }
   color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 900;
+  min-width: 0;
+}
+.vd-wc-line-block-head > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .vd-wc-line-block-head small {
   flex-shrink: 0;
@@ -1936,19 +1950,19 @@ a { color: inherit; text-decoration: none; }
 }
 .vd-wc-prob-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(78px, 0.7fr) 82px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.7fr) 82px;
   gap: 10px;
   align-items: center;
-  padding: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-card);
   min-width: 0;
 }
 .vd-wc-prob-grid-compact .vd-wc-prob-row {
-  grid-template-columns: minmax(0, 1fr) minmax(58px, 0.42fr) 70px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.42fr) 70px;
   gap: 8px;
-  padding: 8px;
+  padding: 8px 10px;
   background: var(--bg-card);
 }
 .vd-wc-prob-main {
@@ -2269,14 +2283,14 @@ a { color: inherit; text-decoration: none; }
   color: var(--text-secondary);
 }
 .vd-wc-help summary {
-  padding: 10px 11px;
+  padding: 10px 14px;
   cursor: pointer;
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 900;
 }
 .vd-wc-help-list {
-  padding: 0 11px 11px;
+  padding: 0 14px 14px;
   display: grid;
   gap: 8px;
 }
