@@ -1297,7 +1297,7 @@ function WorldCupAnalysisPanel({ event, color, scheduleContext }) {
       )}
 
       <WorldCupDataQualityNotices notices={event.dataQuality || []} />
-      <WorldCupAIAnalysis event={event} color={color} scheduleContext={scheduleContext} />
+      <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
     </section>
   );
 }
@@ -1615,15 +1615,18 @@ function isContextLabelUseful(label) {
 
 const WC_BEST_FINISH_ZH = {
   Winners: '冠军',
+  Champion: '冠军',
   'Runners-up': '亚军',
+  'Runner-up': '亚军',
   'Second place': '亚军',
   'Third place': '季军',
-  'Fourth place': '殿军',
+  'Fourth place': '第四名',
   'Semi-finals': '四强',
   'Quarter-finals': '八强',
   'Round of 16': '16 强',
   'Round of 32': '32 强',
   'Group stage': '小组赛',
+  Debut: '首次参赛',
   'Did not qualify': '未晋级',
   'Not qualified': '未晋级',
   Unknown: '暂无数据',
@@ -1653,16 +1656,13 @@ function WorldCupContextCards({ contexts }) {
                 {teamName}
                 {teamCode && <span className="vd-dp-team-code">{teamCode}</span>}
               </div>
-              <div className="vd-wc-context-compact">
-                <span className="vd-wc-context-compact-item">
-                  <span className="vd-wc-context-compact-label">FIFA</span>
-                  <strong>{rank ? `第 ${rank}` : '暂无'}</strong>
-                </span>
-                <span className="vd-wc-context-compact-sep" aria-hidden="true">·</span>
-                <span className="vd-wc-context-compact-item">
-                  <span className="vd-wc-context-compact-label">世界杯最佳</span>
-                  <strong>{finish}</strong>
-                </span>
+              <div className="vd-wc-context-row">
+                <span className="vd-wc-context-row-label">FIFA 排名</span>
+                <span className="vd-wc-context-row-value">{rank ? `第 ${rank}` : '暂无数据'}</span>
+              </div>
+              <div className="vd-wc-context-row">
+                <span className="vd-wc-context-row-label">世界杯最佳战绩</span>
+                <span className="vd-wc-context-row-value">{finish}</span>
               </div>
             </div>
           );
@@ -1689,7 +1689,7 @@ function WorldCupBeginnerHelp({ items }) {
   );
 }
 
-function WorldCupAIAnalysis({ event, color, scheduleContext }) {
+function WorldCupScorePrediction({ event, color, scheduleContext }) {
   const [state, setState] = React.useState({ status: 'idle', data: null, error: null });
   React.useEffect(() => {
     setState({ status: 'idle', data: null, error: null });
@@ -1697,7 +1697,7 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
 
   const loading = state.status === 'loading';
   const canRequest = event.aiAnalysisAvailable && !loading;
-  const requestAnalysis = async () => {
+  const requestPrediction = async () => {
     if (!canRequest) return;
     setState({ status: 'loading', data: null, error: null });
     try {
@@ -1716,7 +1716,7 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
         data: null,
         error: {
           code: data.error?.code || 'failed',
-          message: data.error?.message || 'AI 分析暂时不可用。',
+          message: data.error?.message || '比分预测暂时不可用。',
           retryable: data.error?.retryable !== false,
           dataLimitations: data.dataLimitations || [],
         },
@@ -1731,50 +1731,50 @@ function WorldCupAIAnalysis({ event, color, scheduleContext }) {
   };
 
   return (
-    <div className="vd-wc-ai">
-      <div className="vd-wc-ai-head">
+    <div className="vd-wc-prediction">
+      <div className="vd-wc-prediction-head">
         <div>
-          <div className="vd-eyebrow">AI 分析</div>
-          <div className="vd-wc-ai-sub">基于本场赔率、FIFA 排名和世界杯履历生成。</div>
+          <div className="vd-eyebrow">比分预测 · 我们的判断</div>
+          <div className="vd-wc-prediction-sub">基于本场赔率、泊松基线、FIFA 排名和世界杯履历。</div>
         </div>
         <button
-          className="vd-wc-ai-btn"
+          className="vd-wc-prediction-btn"
           type="button"
-          onClick={requestAnalysis}
+          onClick={requestPrediction}
           disabled={!canRequest}
           aria-busy={loading ? 'true' : 'false'}
           style={{ '--accent': color }}
         >
-          {loading ? '分析中...' : 'AI 分析'}
+          {loading ? '预测中...' : '生成比分预测'}
         </button>
       </div>
       {!event.aiAnalysisAvailable && (
-        <div className="vd-wc-ai-state">数据不足，暂无法生成 AI 分析。</div>
+        <div className="vd-wc-prediction-state">数据不足，暂无法生成比分预测。</div>
       )}
       {loading && (
-        <div className="vd-wc-ai-skeleton" aria-busy="true">
-          <div className="vd-wc-ai-skel-line vd-wc-ai-skel-line-lg" />
-          <div className="vd-wc-ai-skel-line" />
-          <div className="vd-wc-ai-skel-line vd-wc-ai-skel-line-short" />
+        <div className="vd-wc-prediction-skeleton" aria-busy="true">
+          <div className="vd-wc-prediction-skel-line vd-wc-prediction-skel-line-lg" />
+          <div className="vd-wc-prediction-skel-line" />
+          <div className="vd-wc-prediction-skel-line vd-wc-prediction-skel-line-short" />
         </div>
       )}
-      {state.error && <WorldCupAIError error={state.error} status={state.status} />}
-      {state.data?.analysis && <WorldCupAIResult result={state.data} />}
+      {state.error && <WorldCupScorePredictionError error={state.error} status={state.status} />}
+      {state.data?.analysis && <WorldCupScorePredictionResult result={state.data} event={event} />}
     </div>
   );
 }
 
-function WorldCupAIError({ error, status }) {
+function WorldCupScorePredictionError({ error, status }) {
   const title = {
     not_configured: '后端未配置 DeepSeek key',
     data_insufficient: '数据不完整',
-    in_progress: '分析进行中',
+    in_progress: '预测进行中',
     rate_limited: 'AI 服务限流',
-    failed: 'AI 分析失败',
-  }[status] || 'AI 暂不可用';
+    failed: '比分预测失败',
+  }[status] || '预测暂不可用';
   return (
-    <div className="vd-wc-ai-error">
-      <div className="vd-wc-ai-error-title">{title}</div>
+    <div className="vd-wc-prediction-error">
+      <div className="vd-wc-prediction-error-title">{title}</div>
       <p>{formatWorldCupAIErrorMessage(error)}</p>
       {error.dataLimitations && error.dataLimitations.length > 0 && (
         <ul>
@@ -1785,64 +1785,178 @@ function WorldCupAIError({ error, status }) {
   );
 }
 
-function WorldCupAIResult({ result }) {
-  const analysis = result.analysis;
-  const hasDetailSections = analysis.marketView || analysis.historyAndStrengthView
-    || (analysis.supportingFactors && analysis.supportingFactors.length)
-    || (analysis.riskFactors && analysis.riskFactors.length);
+function WorldCupScorePredictionResult({ result, event }) {
+  const analysis = result.analysis || {};
+  const matrix = event.analysis?.poissonMatrix;
+  const divergence = computeWorldCupDivergence(analysis, event);
+  const [hStr, aStr] = (analysis.pick || '0-0').split('-');
+  const hScore = Number.parseInt(hStr, 10);
+  const aScore = Number.parseInt(aStr, 10);
+  const awayLabel = displayTeamName(event.away);
+  const homeLabel = displayTeamName(event.home);
+  const h2hOutcomes = event.odds?.primaryMarket?.outcomes || [];
+  const h2hHome = h2hOutcomes.find((o) => o.outcomeKey === 'home');
+  const h2hDraw = h2hOutcomes.find((o) => o.outcomeKey === 'draw');
+  const h2hAway = h2hOutcomes.find((o) => o.outcomeKey === 'away');
+  const altAnchor = getWorldCupAlternativeAnchor(analysis, matrix);
   return (
-    <div className="vd-wc-ai-result">
-      <div className="vd-wc-ai-cache">
+    <div className="vd-wc-prediction-result">
+      <div className="vd-wc-prediction-cache">
         {result.cacheStatus === 'hit' ? '缓存' : '新生成'} · {formatTime(result.generatedAt)}
       </div>
-      {analysis.summary && (
-        <div className="vd-wc-ai-summary">{analysis.summary}</div>
-      )}
-      {analysis.fanTakeaway && (
-        <div className="vd-wc-ai-takeaway">
-          <span className="vd-wc-ai-takeaway-label">一句话</span>
-          <p>{analysis.fanTakeaway}</p>
+      {divergence && (
+        <div className="vd-wc-prediction-divergence">
+          <strong>⚠ 这次我们和市场分歧比较大</strong>
+          <p>{divergence.reason}</p>
         </div>
       )}
-      {hasDetailSections && (
-        <details className="vd-wc-accordion">
-          <summary>
-            完整分析
-            <span className="vd-wc-accordion-count">4</span>
-          </summary>
-          <div className="vd-wc-ai-detail">
-            <WorldCupAISection title="市场解读" body={analysis.marketView} />
-            <WorldCupAISection title="历史与实力" body={analysis.historyAndStrengthView} />
-            <WorldCupAISection title="支持因素" items={analysis.supportingFactors} />
-            <WorldCupAISection title="风险因素" items={analysis.riskFactors} />
+      <div className="vd-wc-prediction-pick">
+        <div className="vd-wc-prediction-team">{awayLabel}</div>
+        <div className="vd-wc-prediction-score">
+          <span className="vd-wc-prediction-num">{Number.isFinite(aScore) ? aScore : '-'}</span>
+          <span className="vd-wc-prediction-sep">:</span>
+          <span className="vd-wc-prediction-num">{Number.isFinite(hScore) ? hScore : '-'}</span>
+        </div>
+        <div className="vd-wc-prediction-team">{homeLabel}</div>
+        <div className={'vd-wc-prediction-tag vd-wc-prediction-tag-' + (analysis.pickType || 'favorite')}>
+          {formatWorldCupPickTag(analysis.pickType, h2hHome, h2hAway)}
+        </div>
+      </div>
+      {matrix?.available && (
+        <div className="vd-wc-prediction-baseline">
+          <div className="vd-eyebrow">怎么算出来的</div>
+          <ul>
+            {matrix.source === 'spread_and_total' ? (
+              <>
+                <li>让球 {matrix.spreadPoint > 0 ? '+' : ''}{matrix.spreadPoint} · 大小球 {matrix.totalPoint}</li>
+                <li>主队预期 {matrix.lambdaHome} 球 / 客队 {matrix.lambdaAway} 球</li>
+                <li>{analysis.pick} 在泊松矩阵里概率 {((matrix.matrix?.[analysis.pick] || 0) * 100).toFixed(1)}%</li>
+              </>
+            ) : (
+              <>
+                <li>暂无让球/大小球，仅用 h2h 概率反推期望进球</li>
+                <li>主队预期 {matrix.lambdaHome} 球 / 客队 {matrix.lambdaAway} 球</li>
+                <li>参考价值有限</li>
+              </>
+            )}
+          </ul>
+        </div>
+      )}
+      <div className="vd-wc-prediction-reasoning">
+        <div className="vd-eyebrow">为什么是 {analysis.pick}{altAnchor ? `, 不是 ${altAnchor}` : ''}</div>
+        <p>{analysis.reasoning}</p>
+      </div>
+      <div className="vd-wc-prediction-alts">
+        <div className="vd-eyebrow">其他两种可能</div>
+        <div className="vd-wc-prediction-alt">
+          <span className="vd-wc-prediction-alt-label">常见剧本</span>
+          <span className="vd-wc-prediction-alt-score">{analysis.commonScript?.score}</span>
+          <span className="vd-wc-prediction-alt-prob">泊松 {((analysis.commonScript?.poissonProb || 0) * 100).toFixed(1)}%</span>
+        </div>
+        <div className="vd-wc-prediction-alt">
+          <span className="vd-wc-prediction-alt-label">冷门剧本</span>
+          <span className="vd-wc-prediction-alt-score">{analysis.upsetScript?.score}</span>
+          <span className="vd-wc-prediction-alt-prob">泊松 {((analysis.upsetScript?.poissonProb || 0) * 100).toFixed(1)}%</span>
+        </div>
+      </div>
+      {(h2hHome || h2hDraw || h2hAway) && (
+        <div className="vd-wc-prediction-market">
+          <div className="vd-eyebrow">市场怎么看的</div>
+          <div className="vd-wc-prediction-market-row">
+            <span className="vd-wc-prediction-market-team">{homeLabel}</span>
+            <strong className="vd-wc-prediction-market-pct">{formatH2hPercent(h2hHome)}%</strong>
+            <span className="vd-wc-prediction-market-draw">平 {formatH2hPercent(h2hDraw)}%</span>
+            <strong className="vd-wc-prediction-market-pct">{formatH2hPercent(h2hAway)}%</strong>
+            <span className="vd-wc-prediction-market-team">{awayLabel}</span>
           </div>
-        </details>
+          {event.odds?.sourceSummary && (
+            <div className="vd-wc-prediction-market-meta">
+              {event.odds.sourceSummary.bookmakerCount || '-'} 家来源 · {formatWorldCupDisagreement(event.odds.primaryMarket?.disagreement)}
+            </div>
+          )}
+        </div>
       )}
       {analysis.dataLimitations && analysis.dataLimitations.length > 0 && (
-        <div className="vd-wc-ai-limitations">
-          <span className="vd-wc-ai-limitations-label">数据限制</span>
+        <div className="vd-wc-prediction-limitations">
+          <span className="vd-wc-prediction-limitations-label">数据限制</span>
           <ul>
             {analysis.dataLimitations.map((item) => <li key={item}>{localizeWorldCupText(item)}</li>)}
           </ul>
         </div>
       )}
-      <div className="vd-wc-ai-responsible">{analysis.responsibleUseText}</div>
+      <div className="vd-wc-prediction-responsible">{analysis.responsibleUseText}</div>
     </div>
   );
 }
 
-function WorldCupAISection({ title, body, items }) {
-  return (
-    <div className="vd-wc-ai-section">
-      <div className="vd-wc-ai-section-title">{title}</div>
-      {body && <p>{body}</p>}
-      {items && items.length > 0 && (
-        <ul>
-          {items.map((item) => <li key={item}>{item}</li>)}
-        </ul>
-      )}
-    </div>
-  );
+function formatH2hPercent(outcome) {
+  if (!outcome) return 0;
+  const prob = outcome.medianNoVigProbability || outcome.marginAdjustedProbability || 0;
+  return Math.round(prob * 100);
+}
+
+function formatWorldCupPickTag(pickType, h2hHome, h2hAway) {
+  if (pickType === 'draw') return '↑ 平局';
+  if (pickType === 'upset') {
+    const homeP = h2hHome?.medianNoVigProbability || 0;
+    const awayP = h2hAway?.medianNoVigProbability || 0;
+    return homeP >= awayP ? '↑ 客队爆冷' : '↑ 主队爆冷';
+  }
+  const homeP = h2hHome?.medianNoVigProbability || 0;
+  const awayP = h2hAway?.medianNoVigProbability || 0;
+  return homeP >= awayP ? '↑ 主队小胜' : '↑ 客队小胜';
+}
+
+function getWorldCupAlternativeAnchor(analysis, matrix) {
+  if (!matrix?.matrix || !analysis?.pick) return null;
+  const sorted = Object.entries(matrix.matrix)
+    .filter(([score]) => score !== analysis.pick)
+    .sort((a, b) => b[1] - a[1]);
+  return sorted[0]?.[0] || null;
+}
+
+function computeWorldCupDivergence(analysis, event) {
+  if (!event.odds?.primaryMarket?.outcomes || !analysis?.pick) return null;
+  const outcomes = event.odds.primaryMarket.outcomes;
+  const homeP = outcomes.find((o) => o.outcomeKey === 'home')?.medianNoVigProbability || 0;
+  const awayP = outcomes.find((o) => o.outcomeKey === 'away')?.medianNoVigProbability || 0;
+  const drawP = outcomes.find((o) => o.outcomeKey === 'draw')?.medianNoVigProbability || 0;
+  const favoriteP = Math.max(homeP, awayP, drawP);
+  if (favoriteP <= 0) return null;
+  const favoriteKey = favoriteP === homeP ? 'home' : favoriteP === awayP ? 'away' : 'draw';
+  const [hStr, aStr] = analysis.pick.split('-');
+  const hScore = Number.parseInt(hStr, 10);
+  const aScore = Number.parseInt(aStr, 10);
+  if (!Number.isFinite(hScore) || !Number.isFinite(aScore)) return null;
+  let agrees = false;
+  if (analysis.pickType === 'favorite') {
+    if (favoriteKey === 'home' && hScore > aScore) agrees = true;
+    if (favoriteKey === 'away' && aScore > hScore) agrees = true;
+    if (favoriteKey === 'draw' && hScore === aScore) agrees = true;
+  } else if (analysis.pickType === 'draw') {
+    if (hScore === aScore) agrees = true;
+  } else if (analysis.pickType === 'upset') {
+    if (favoriteKey === 'home' && aScore > hScore) agrees = true;
+    if (favoriteKey === 'away' && hScore > aScore) agrees = true;
+  }
+  if (agrees) return null;
+  const matrix = event.analysis?.poissonMatrix?.matrix;
+  const aiPickProb = matrix?.[analysis.pick] || 0;
+  if ((favoriteP - aiPickProb) < 0.15) return null;
+  const favName = favoriteKey === 'home'
+    ? displayTeamName(event.home)
+    : favoriteKey === 'away' ? displayTeamName(event.away) : '平局';
+  const favPct = Math.round(favoriteP * 100);
+  const pickDesc = analysis.pickType === 'draw'
+    ? `${analysis.pick} 平局`
+    : analysis.pickType === 'upset' ? `${analysis.pick} 爆冷` : `${analysis.pick}`;
+  const reason = analysis.reasoning ? `我们的理由: ${analysis.reasoning}` : '';
+  return {
+    favoriteKey,
+    favoriteProb: favoriteP,
+    aiPickProb,
+    reason: `市场把 ${favName} 看成 ${favPct}% 热门, 但我们这次判 ${pickDesc}。${reason}`,
+  };
 }
 
 function DetailRow({ label, value }) {

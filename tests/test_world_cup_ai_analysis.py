@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import unittest
 import json
+import unittest
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -9,7 +9,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from wc_ai_analysis import AIAnalysisError, _coerce_json_object, build_prompt_context, validate_ai_output
-from wc_match_analysis import RESPONSIBLE_USE_TEXT, has_prohibited_wording
+from wc_match_analysis import RESPONSIBLE_USE_TEXT, build_poisson_matrix, has_prohibited_wording
 from wc_odds import _odds_api_window, fetch_the_odds_api_events, normalize_the_odds_api_odds, parse_odds_price
 from wc_profiles import build_team_context, load_profile_coverage, load_team_profiles
 import sports_sources
@@ -18,25 +18,13 @@ from server import app
 
 
 VALID_AI_RESPONSE = {
-    "summary": "市场更看好墨西哥，但这只是概率信号。",
-    "marketView": "调整后概率显示墨西哥领先，平局仍然需要考虑。",
-    "historyAndStrengthView": "排名和世界杯经验让墨西哥的基础面更强。",
-    "supportingFactors": ["市场概率和排名方向一致。"],
-    "riskFactors": ["当前只看到一个赔率来源。"],
-    "fanTakeaway": "普通球迷可以理解为墨西哥更被看好，但足球仍有不确定性。",
+    "pick": "1-1",
+    "pickType": "draw",
+    "reasoning": "Croatia 上一届靠平局基因踢进决赛，老中场又凑齐了。巴西 4 届揭幕战只赢 1 次。",
+    "commonScript": {"score": "2-1", "poissonProb": 0.092},
+    "upsetScript": {"score": "0-1", "poissonProb": 0.082},
     "responsibleUseText": "这是数据解读，不是操作建议。",
 }
-
-
-FIXTURE_PATH = Path(__file__).resolve().parents[1] / "data" / "wc" / "odds_api_sample.json"
-
-
-def fixture_odds_event(event_id: str) -> dict:
-    payload = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
-    for item in payload["data"]:
-        if item["id"] == event_id:
-            return item
-    raise AssertionError(f"missing fixture event {event_id}")
 
 
 def mexico_south_africa_event() -> dict:
@@ -63,13 +51,31 @@ def south_korea_czechia_event() -> dict:
 
 def odds_api_event_with_markets(bookmakers: list[dict]) -> dict:
     return {
-        "id": "fixture-custom",
+        "id": "synthetic-custom",
         "sport_key": "soccer_fifa_world_cup",
         "commence_time": "2026-06-11T19:00:00Z",
         "home_team": "Mexico",
         "away_team": "South Africa",
         "bookmakers": bookmakers,
     }
+
+
+def multi_bookmaker_mexico_south_africa_event() -> dict:
+    return odds_api_event_with_markets([
+        bookmaker("draftkings", [
+            h2h_market(-235, 340, 750),
+            spread_market(-1.5, 125, 1.5, -145),
+            total_market(2.5, -105, -115),
+        ]),
+        bookmaker("fanduel", [
+            h2h_market(-220, 330, 680),
+            total_market(2.5, 100, -120),
+        ]),
+        bookmaker("betmgm", [
+            h2h_market(-205, 315, 620),
+            spread_market(-1.5, 105, 1.5, -125),
+        ]),
+    ])
 
 
 def bookmaker(key: str, markets: list[dict]) -> dict:
@@ -155,17 +161,35 @@ class WorldCupAISafetyTests(unittest.TestCase):
 
     def test_brace_like_malformed_json_is_invalid_provider_response(self) -> None:
         with self.assertRaises(AIAnalysisError) as raised:
-            _coerce_json_object('provider said: {"summary": "ok", "riskFactors": [}')
+            _coerce_json_object('provider said: {"pick": "1-1", "reasoning": "ok", "commonScript": [}')
         self.assertEqual(raised.exception.code, "invalid_provider_response")
 
     def test_empty_required_text_field_is_invalid_provider_response(self) -> None:
-        response = dict(VALID_AI_RESPONSE, summary=" ")
+        response = dict(VALID_AI_RESPONSE, reasoning=" ")
         with self.assertRaises(AIAnalysisError) as raised:
             validate_ai_output(response)
         self.assertEqual(raised.exception.code, "invalid_provider_response")
 
-    def test_empty_required_factor_list_is_invalid_provider_response(self) -> None:
-        response = dict(VALID_AI_RESPONSE, supportingFactors=[])
+    def test_pick_must_match_score_format(self) -> None:
+        response = dict(VALID_AI_RESPONSE, pick="1 to 1")
+        with self.assertRaises(AIAnalysisError) as raised:
+            validate_ai_output(response)
+        self.assertEqual(raised.exception.code, "invalid_provider_response")
+
+    def test_pick_type_must_be_favorite_draw_or_upset(self) -> None:
+        response = dict(VALID_AI_RESPONSE, pickType="maybe")
+        with self.assertRaises(AIAnalysisError) as raised:
+            validate_ai_output(response)
+        self.assertEqual(raised.exception.code, "invalid_provider_response")
+
+    def test_common_script_must_have_score_and_probability(self) -> None:
+        response = dict(VALID_AI_RESPONSE, commonScript={"score": "2-1"})
+        with self.assertRaises(AIAnalysisError) as raised:
+            validate_ai_output(response)
+        self.assertEqual(raised.exception.code, "invalid_provider_response")
+
+    def test_upset_script_must_have_score_and_probability(self) -> None:
+        response = dict(VALID_AI_RESPONSE, upsetScript={"poissonProb": 0.05})
         with self.assertRaises(AIAnalysisError) as raised:
             validate_ai_output(response)
         self.assertEqual(raised.exception.code, "invalid_provider_response")
@@ -175,6 +199,20 @@ class WorldCupAISafetyTests(unittest.TestCase):
         validated = validate_ai_output(response)
         self.assertNotIn("投注", validated["responsibleUseText"])
         self.assertEqual(RESPONSIBLE_USE_TEXT, validated["responsibleUseText"])
+
+    def test_prohibited_wording_in_reasoning_is_rejected(self) -> None:
+        response = dict(VALID_AI_RESPONSE, reasoning="这场是稳赢, 我们看好主队.")
+        with self.assertRaises(AIAnalysisError) as raised:
+            validate_ai_output(response)
+        self.assertEqual(raised.exception.code, "unsafe_output")
+
+    def test_pick_validation_does_not_expose_confidence(self) -> None:
+        response = dict(VALID_AI_RESPONSE, confidence="high", confidencePct=72)
+        validated = validate_ai_output(response)
+        self.assertNotIn("confidence", validated)
+        self.assertNotIn("confidencePct", validated)
+        self.assertEqual(validated["pick"], "1-1")
+        self.assertEqual(validated["pickType"], "draw")
 
     def test_world_cup_lookup_uses_schedule_context(self) -> None:
         expected = {"id": "wc-context-match", "sourceEventId": "context-match", "sport": "wc"}
@@ -309,9 +347,9 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(trimmed["teamContext"][0]["profile"]["worldCupHistory"]["bestFinish"], "Quarter-finals")
         self.assertNotIn("strengthSignals", trimmed["teamContext"][0])
 
-    def test_odds_api_fixture_normalizes_multi_market_consensus(self) -> None:
+    def test_odds_api_payload_normalizes_multi_market_consensus(self) -> None:
         odds, notices = normalize_the_odds_api_odds(
-            fixture_odds_event("fixture-mex-rsa"),
+            multi_bookmaker_mexico_south_africa_event(),
             mexico_south_africa_event(),
             captured_at="2026-06-11T18:00:00+00:00",
         )
@@ -415,7 +453,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
 
     def test_odds_api_country_aliases_map_czech_republic_to_czechia(self) -> None:
         raw = {
-            "id": "fixture-kor-cze",
+            "id": "synthetic-kor-cze",
             "sport_key": "soccer_fifa_world_cup",
             "commence_time": "2026-06-12T02:00:00Z",
             "home_team": "South Korea",
@@ -490,6 +528,29 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(returned["code"], "provider_quota_limited")
         self.assertTrue(any(item["code"] == "provider_quota_limited" for item in event["dataQuality"]))
 
+    def test_partial_multi_market_match_adds_notice_to_unmatched_events(self) -> None:
+        matched = {**mexico_south_africa_event(), "id": "wc-matched", "dataQuality": []}
+        unmatched = {**mexico_south_africa_event(), "id": "wc-unmatched", "dataQuality": []}
+        source = {
+            "source": "the-odds-api",
+            "status": "ok",
+            "message": "multi-bookmaker odds matched for 1 World Cup events",
+            "fetchedAt": "2026-06-11T18:00:00+00:00",
+            "matchedEventIds": ["wc-matched"],
+        }
+
+        with patch("sports_sources.enrich_events_with_the_odds_api", return_value=source):
+            sports_sources._apply_world_cup_multi_market_odds(
+                [matched, unmatched],
+                date(2026, 6, 12),
+                date(2026, 6, 14),
+                ZoneInfo("Asia/Shanghai"),
+                client=None,
+            )
+
+        self.assertFalse(any(item["code"] == "multi_market_unmatched" for item in matched["dataQuality"]))
+        self.assertTrue(any(item["code"] == "multi_market_unmatched" for item in unmatched["dataQuality"]))
+
     def test_odds_api_rotates_to_next_key_after_quota_limit(self) -> None:
         client = FakeOddsClient([
             FakeOddsResponse(429, {"message": "quota"}, {"x-requests-remaining": "0"}),
@@ -503,7 +564,6 @@ class WorldCupAISafetyTests(unittest.TestCase):
                     {
                         "ODDS_API_KEYS": "first-key,second-key",
                         "ODDS_API_KEY": "",
-                        "ODDS_API_FIXTURE_PATH": "",
                     },
                     clear=False,
                 ):
@@ -535,7 +595,6 @@ class WorldCupAISafetyTests(unittest.TestCase):
                     {
                         "ODDS_API_KEY": "cache-key",
                         "ODDS_API_KEYS": "",
-                        "ODDS_API_FIXTURE_PATH": "",
                         "ODDS_API_CACHE_TTL_SECONDS": "",
                     },
                     clear=False,
@@ -578,7 +637,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
     def test_ai_prompt_context_prioritizes_market_consensus(self) -> None:
         event = mexico_south_africa_event()
         odds, _ = normalize_the_odds_api_odds(
-            fixture_odds_event("fixture-mex-rsa"),
+            multi_bookmaker_mexico_south_africa_event(),
             event,
             captured_at="2026-06-11T18:00:00+00:00",
         )
@@ -634,6 +693,123 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(korea["limitations"], [])
         self.assertEqual(czechia["limitations"], [])
         self.assertEqual(notices, [])
+
+
+class WorldCupPoissonMatrixTests(unittest.TestCase):
+    def _event(self, markets, primary_outcomes=None):
+        primary = primary_outcomes or []
+        return {
+            "odds": {
+                "primaryMarket": {"outcomes": primary} if primary else {},
+                "markets": markets,
+            }
+        }
+
+    def test_full_inputs_produce_spread_and_total_source(self) -> None:
+        event = self._event(
+            markets=[
+                {
+                    "marketType": "handicap",
+                    "outcomes": [
+                        {"outcomeKey": "home", "point": -0.5},
+                        {"outcomeKey": "away", "point": 0.5},
+                    ],
+                },
+                {
+                    "marketType": "total_goals",
+                    "outcomes": [
+                        {"outcomeKey": "over", "point": 2.5},
+                        {"outcomeKey": "under", "point": 2.5},
+                    ],
+                },
+            ],
+            primary_outcomes=[
+                {"outcomeKey": "home", "marginAdjustedProbability": 0.55},
+                {"outcomeKey": "draw", "marginAdjustedProbability": 0.25},
+                {"outcomeKey": "away", "marginAdjustedProbability": 0.20},
+            ],
+        )
+        m = build_poisson_matrix(event)
+        self.assertIsNotNone(m)
+        self.assertEqual(m["source"], "spread_and_total")
+        self.assertEqual(m["lambdaHome"], 1.0)
+        self.assertEqual(m["lambdaAway"], 1.5)
+        self.assertEqual(m["spreadPoint"], -0.5)
+        self.assertEqual(m["totalPoint"], 2.5)
+        # Top 5 must exist and all be valid X-Y scores
+        self.assertEqual(len(m["top5"]), 5)
+        for entry in m["top5"]:
+            self.assertRegex(entry["score"], r"^\d-\d$")
+            self.assertGreaterEqual(entry["probability"], 0)
+        # Matrix has 25 cells
+        self.assertEqual(len(m["matrix"]), 25)
+
+    def test_h2h_only_falls_back_to_implied_lambdas(self) -> None:
+        event = self._event(
+            markets=[],
+            primary_outcomes=[
+                {"outcomeKey": "home", "marginAdjustedProbability": 0.50},
+                {"outcomeKey": "draw", "marginAdjustedProbability": 0.28},
+                {"outcomeKey": "away", "marginAdjustedProbability": 0.22},
+            ],
+        )
+        m = build_poisson_matrix(event)
+        self.assertIsNotNone(m)
+        self.assertEqual(m["source"], "h2h_only")
+        self.assertIsNone(m["spreadPoint"])
+        self.assertIsNone(m["totalPoint"])
+        # Home is favorite → lambdaHome > lambdaAway
+        self.assertGreater(m["lambdaHome"], m["lambdaAway"])
+        # 25 cells
+        self.assertEqual(len(m["matrix"]), 25)
+
+    def test_no_inputs_returns_none(self) -> None:
+        self.assertIsNone(build_poisson_matrix({}))
+        self.assertIsNone(build_poisson_matrix({"odds": {"primaryMarket": {"outcomes": []}, "markets": []}}))
+        self.assertIsNone(build_poisson_matrix({"odds": {"primaryMarket": {}, "markets": []}}))
+
+    def test_partial_h2h_outcomes_returns_none(self) -> None:
+        event = self._event(
+            markets=[],
+            primary_outcomes=[
+                {"outcomeKey": "home", "marginAdjustedProbability": 0.7},
+                {"outcomeKey": "draw", "marginAdjustedProbability": 0.3},
+                # missing away
+            ],
+        )
+        self.assertIsNone(build_poisson_matrix(event))
+
+    def test_matrix_probabilities_look_reasonable(self) -> None:
+        # Balanced match (50/25/25) → top 5 should be dominated by 1-0, 1-1, 2-0, 2-1, 0-0
+        event = self._event(
+            markets=[],
+            primary_outcomes=[
+                {"outcomeKey": "home", "marginAdjustedProbability": 0.50},
+                {"outcomeKey": "draw", "marginAdjustedProbability": 0.25},
+                {"outcomeKey": "away", "marginAdjustedProbability": 0.25},
+            ],
+        )
+        m = build_poisson_matrix(event)
+        top_scores = [entry["score"] for entry in m["top5"]]
+        self.assertIn("1-0", top_scores)
+        # Top score probability should be in a reasonable range
+        self.assertGreater(m["top5"][0]["probability"], 0.08)
+        self.assertLess(m["top5"][0]["probability"], 0.25)
+
+    def test_matrix_sums_to_less_than_one_for_truncated_grid(self) -> None:
+        # 5x5 grid cuts off some tail mass
+        event = self._event(
+            markets=[],
+            primary_outcomes=[
+                {"outcomeKey": "home", "marginAdjustedProbability": 0.50},
+                {"outcomeKey": "draw", "marginAdjustedProbability": 0.25},
+                {"outcomeKey": "away", "marginAdjustedProbability": 0.25},
+            ],
+        )
+        m = build_poisson_matrix(event)
+        total = sum(m["matrix"].values())
+        self.assertLess(total, 1.0)
+        self.assertGreater(total, 0.85)  # most mass in 0-0..4-4
 
 
 if __name__ == "__main__":

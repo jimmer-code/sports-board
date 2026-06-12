@@ -6,7 +6,7 @@
 
 **Rationale**: The enhanced feature requires more than one bookmaker and more than one market when possible. The Odds API official v4 docs expose `GET /v4/sports/{sport}/odds` for upcoming/live games with bookmaker odds, support multiple `regions` or explicit `bookmakers`, accept comma-delimited market lists, return bookmaker/market timestamps, and expose quota headers. Its sports list includes `soccer_fifa_world_cup` with scores/results support. Its market list defines `h2h` as head-to-head/moneyline that includes draw for soccer, plus `spreads`, `totals`, `outrights`, and selected soccer markets such as `btts`, `draw_no_bet`, and `h2h_3_way`.
 
-Use The Odds API only when `ODDS_API_KEY` or a local validation fixture is configured on the Flask backend. Keep ESPN `soccer/fifa.world` as the default no-key fallback so local schedule display and the existing AI button do not depend on credentials. Do not expose The Odds API request URL or key to the frontend.
+Use The Odds API only when `ODDS_API_KEY` or `ODDS_API_KEYS` is configured on the Flask backend. Keep ESPN `soccer/fifa.world` as the default no-key fallback so local schedule display and the existing AI button do not depend on credentials. Do not expose The Odds API request URL or key to the frontend.
 
 **Alternatives considered**:
 
@@ -28,7 +28,7 @@ Use The Odds API only when `ODDS_API_KEY` or a local validation fixture is confi
 
 - The Odds API as mandatory source: Rejected because local users should still see schedule and degraded odds states without credentials.
 - Direct sportsbook or odds-comparison HTML scraping: Rejected for v1 because it is fragile, more likely to break from bot defenses or layout changes, and often carries stronger betting-product affordances.
-- Football-Data.co.uk upcoming fixture/odds files: Useful as a research and historical odds reference, but not appropriate as the live primary source because update cadence is fixture-batch oriented rather than near real time.
+- Football-Data.co.uk upcoming match/odds files: Useful as a research and historical odds reference, but not appropriate as the live primary source because update cadence is batch oriented rather than near real time.
 
 **Source notes**:
 

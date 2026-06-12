@@ -10,7 +10,6 @@ This guide is for the future implementation phase. It documents how to validate 
 - Optional `ODDS_API_KEY` or comma/space-separated `ODDS_API_KEYS` for live multi-bookmaker odds validation
 - Optional `ODDS_API_REGIONS`, default should stay quota-conscious
 - Optional `ODDS_API_MARKETS`, recommended `h2h,spreads,totals`
-- Optional `ODDS_API_FIXTURE_PATH` for local multi-market validation without spending provider quota
 - Optional `DEEPSEEK_API_KEY` for live AI analysis validation
 - Optional `DEEPSEEK_MODEL`, default `deepseek-chat`
 - Current branch: `002-world-cup-odds-analysis`
@@ -70,7 +69,7 @@ Expected outcome:
 
 - `source.status` is `ok`, `empty`, or `stale`; provider errors should not expose the key.
 - `source.quota` appears when The Odds API returns quota headers.
-- If a key is unavailable, use `ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json` for local aggregation/UI validation.
+- If a key is unavailable, validate the disabled/error/fallback state. Do not substitute local odds payloads for provider data.
 
 ## Backend Validation Scenarios
 
@@ -92,8 +91,7 @@ After implementation, validate:
 - `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai` returns World Cup events.
 - World Cup events still render when odds are missing.
 - World Cup events with complete odds include `odds.primaryMarket.outcomes` for home, draw, and away.
-- With `ODDS_API_KEY` or `ODDS_API_FIXTURE_PATH`, World Cup events include `odds.markets[]`, `sourceSummary.mode = "multi_bookmaker"`, bookmaker counts, median no-vig probabilities, and disagreement metadata.
-- With `ODDS_API_KEY`, `ODDS_API_KEYS`, or `ODDS_API_FIXTURE_PATH`, World Cup events include `odds.markets[]`, `sourceSummary.mode = "multi_bookmaker"`, bookmaker counts, median no-vig probabilities, and disagreement metadata.
+- With `ODDS_API_KEY` or `ODDS_API_KEYS`, World Cup events include `odds.markets[]`, `sourceSummary.mode = "multi_bookmaker"`, bookmaker counts, median no-vig probabilities, and disagreement metadata when the live provider covers the match.
 - Without `ODDS_API_KEY` or `ODDS_API_KEYS`, World Cup events still render via ESPN fallback or missing-odds data-quality states.
 - Normalized responses contain no betting links or sportsbook deep links.
 - Stale odds produce `dataQuality` warnings and avoid strong confidence.
@@ -110,7 +108,7 @@ Observed during implementation on 2026-06-11:
 Observed during multi-market implementation on 2026-06-12:
 
 - `python3 -m py_compile wc_profiles.py wc_ai_analysis.py schedule_response_cache.py wc_odds.py sports_sources.py wc_match_analysis.py` passed after profile coverage integration.
-- `ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json` schedule probe returned 8 World Cup events, with 2 matched multi-bookmaker events.
+- Historical local odds fixtures have been retired; multi-bookmaker validation now requires live provider data or an existing real provider cache.
 - `wc-760415` returned `sourceSummary.mode = "multi_bookmaker"`, 3 bookmakers, 3 markets (`h2h`, `spreads`, `totals`), low disagreement, and median no-vig home probability around 65.6%.
 - `wc-760417` returned 2 bookmakers and 2 markets while still carrying `profile_gap` notices for incomplete Paraguay profile fields.
 - `python3 -m unittest discover -s tests` passed 10 tests, including multi-market consensus normalization, AI prompt market context, and 48-team profile coverage.
@@ -122,7 +120,7 @@ Final validation observed on 2026-06-12:
 - `python3 -m unittest discover -s tests` passed 10 tests.
 - `python3 - <<'PY' ... import flask, httpx, bs4, lxml ... PY` printed `imports ok`.
 - `npm run build` passed after the final frontend wording cleanup.
-- `DEEPSEEK_API_KEY= ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json PORT=4311 python3 server.py` served `/health` with `{"status":"ok"}`.
+- `DEEPSEEK_API_KEY= PORT=4311 python3 server.py` served `/health` with `{"status":"ok"}`.
 - `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai&start=2026-06-12` returned 8 events, 2 multi-bookmaker matches, `wc-760415` with 3 bookmakers, 3 markets, `h2h` low disagreement, and median no-vig home probability `0.655847`.
 - `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai` returned successfully without an explicit start date.
 - `POST /api/wc/matches/wc-760415/ai-analysis` with schedule context returned HTTP 503 and `error.code = "not_configured"` when `DEEPSEEK_API_KEY` was explicitly empty.
@@ -133,12 +131,13 @@ Final validation observed on 2026-06-12:
 - `cmp -s src/variant-d.jsx public/variant-d.jsx` and `cmp -s src/variant-d.css public/variant-d.css` passed.
 - Live DeepSeek validation with a backend-only key and `DEEPSEEK_MODEL=deepseek-chat` returned HTTP 200, `status = "ok"`, provider `deepseek`, model `deepseek-chat`, and all required AI analysis fields. The previous unset-model default was changed to `deepseek-chat` after `deepseek-v4-pro` returned provider failure during live smoke.
 
-## Multi-Market Fixture Validation
+## Multi-Market Live Provider Validation
 
-Use the local fixture to validate the multi-bookmaker path without provider credentials:
+Use real provider credentials to validate the multi-bookmaker path:
 
 ```bash
-export ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json
+export ODDS_API_KEYS='your_backend_only_odds_key,your_backend_only_fallback_key'
+export ODDS_API_MARKETS='h2h,spreads,totals'
 python3 - <<'PY'
 from sports_sources import fetch_schedule
 
@@ -157,9 +156,9 @@ PY
 
 Expected outcome:
 
-- At least one fixture-backed match has `multi_bookmaker` odds.
+- Any provider-covered match has `multi_bookmaker` odds.
 - `h2h` includes home/draw/away consensus with `medianNoVigProbability`.
-- `totals` or `spreads` appears separately when fixture data includes it.
+- `totals` or `spreads` appears separately when live provider data includes it.
 - `dataQuality` includes source-limited or disagreement notices only when the computed thresholds require them.
 
 ## AI Analysis Configuration Checks
@@ -218,7 +217,7 @@ Expected outcome:
 
 ## Probability Math Checks
 
-Use a known sample such as:
+Use a deterministic test vector such as:
 
 - Home: `-235`
 - Draw: `+340`

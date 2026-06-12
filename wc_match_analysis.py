@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -79,7 +80,121 @@ def build_analysis_summary(event: dict[str, Any]) -> dict[str, Any]:
         "cautionReasons": caution,
         "responsibleUseText": RESPONSIBLE_USE_TEXT if odds else "",
         "noGuaranteeText": NO_GUARANTEE_TEXT,
+        "poissonMatrix": build_poisson_matrix(event),
     }
+
+
+def build_poisson_matrix(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Derive expected goals per team from spread + total markets, run a 5x5 Poisson simulation.
+
+    Returns ``None`` when no usable odds inputs exist. Returns a coarse result
+    (source='h2h_only') when only h2h is available, and a full result
+    (source='spread_and_total') when both spread and total are available.
+    The matrix is the statistical baseline that the score prediction reasoning
+    can choose to follow or override.
+    """
+    odds = event.get("odds") or {}
+    primary = odds.get("primaryMarket") or {}
+    markets = odds.get("markets") or []
+
+    spread_point = None
+    total_point = None
+    for market in markets:
+        market_type = market.get("marketType")
+        if market_type == "handicap" and spread_point is None:
+            for outcome in market.get("outcomes") or []:
+                if outcome.get("outcomeKey") == "home" and outcome.get("point") is not None:
+                    spread_point = _safe_float(outcome["point"])
+                    break
+        elif market_type == "total_goals" and total_point is None:
+            for outcome in market.get("outcomes") or []:
+                if outcome.get("outcomeKey") == "over" and outcome.get("point") is not None:
+                    total_point = _safe_float(outcome["point"])
+                    break
+
+    if spread_point is not None and total_point is not None:
+        lam_home = (total_point + spread_point) / 2
+        lam_away = (total_point - spread_point) / 2
+        source = "spread_and_total"
+    else:
+        h2h_probs = _h2h_three_way_probabilities(primary)
+        if not h2h_probs:
+            return None
+        home_prob, draw_prob, away_prob = h2h_probs
+        # Heuristic map: when only h2h is available, the favorite edge and
+        # the draw share jointly hint at the expected total goals.
+        lam_total = 2.3 + (draw_prob - 0.25) * 0.6 + (max(home_prob, away_prob) - 0.5) * 0.4
+        lam_total = max(1.6, min(3.4, lam_total))
+        home_weight = home_prob / max(home_prob + away_prob, 0.01)
+        lam_home = lam_total * home_weight
+        lam_away = lam_total * (1.0 - home_weight)
+        source = "h2h_only"
+
+    matrix: dict[str, float] = {}
+    for h in range(5):
+        for a in range(5):
+            matrix[f"{h}-{a}"] = _poisson_pmf(lam_home, h) * _poisson_pmf(lam_away, a)
+
+    sorted_scores = sorted(matrix.items(), key=lambda item: -item[1])[:5]
+    top5 = [
+        {
+            "score": score,
+            "homeGoals": int(score.split("-")[0]),
+            "awayGoals": int(score.split("-")[1]),
+            "probability": round(prob, 6),
+        }
+        for score, prob in sorted_scores
+    ]
+
+    return {
+        "available": True,
+        "source": source,
+        "lambdaHome": round(lam_home, 3),
+        "lambdaAway": round(lam_away, 3),
+        "spreadPoint": spread_point,
+        "totalPoint": total_point,
+        "matrix": {score: round(prob, 6) for score, prob in matrix.items()},
+        "top5": top5,
+    }
+
+
+def _poisson_pmf(lam: float, k: int) -> float:
+    """Poisson probability mass: P(X=k) = e^(-λ) * λ^k / k!."""
+    if lam <= 0:
+        return 1.0 if k == 0 else 0.0
+    return math.exp(-lam) * (lam ** k) / math.factorial(k)
+
+
+def _h2h_three_way_probabilities(
+    primary_market: dict[str, Any],
+) -> tuple[float, float, float] | None:
+    home_prob = draw_prob = away_prob = None
+    for outcome in primary_market.get("outcomes") or []:
+        prob = (
+            outcome.get("marginAdjustedProbability")
+            or outcome.get("medianNoVigProbability")
+            or outcome.get("noVigProbability")
+        )
+        if prob is None:
+            continue
+        key = outcome.get("outcomeKey")
+        value = float(prob)
+        if key == "home":
+            home_prob = value
+        elif key == "draw":
+            draw_prob = value
+        elif key == "away":
+            away_prob = value
+    if home_prob is None or draw_prob is None or away_prob is None:
+        return None
+    return home_prob, draw_prob, away_prob
+
+
+def _safe_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def build_supporting_reasons(event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -395,6 +510,7 @@ def _notice_label(code: str | None) -> str:
         "provider_error": "来源异常",
         "provider_empty": "来源无盘口",
         "provider_not_configured": "来源未配置",
+        "multi_market_unmatched": "多源未覆盖",
     }.get(code or "", "数据质量")
 
 

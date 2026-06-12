@@ -298,6 +298,9 @@ def _apply_world_cup_multi_market_odds(
             for event in events:
                 if event.get("id") in matched_ids:
                     enrich_event_analysis(event)
+                elif event.get("sport") == "wc":
+                    _attach_world_cup_unmatched_notice(event, source)
+                    enrich_event_analysis(event)
         else:
             _attach_world_cup_provider_notice(events, source)
         return source
@@ -330,6 +333,22 @@ def _attach_world_cup_provider_notice(events: list[dict[str, Any]], source: dict
                 "updatedAt": source.get("fetchedAt"),
             })
         enrich_event_analysis(event)
+
+
+def _attach_world_cup_unmatched_notice(event: dict[str, Any], source: dict[str, Any] | None) -> None:
+    if not source or source.get("status") not in {"ok", "stale"}:
+        return
+    notices = event.setdefault("dataQuality", [])
+    code = "multi_market_unmatched"
+    if any(item.get("code") == code and item.get("source") == "the-odds-api" for item in notices):
+        return
+    notices.append({
+        "code": code,
+        "severity": "info",
+        "message": "多 bookmaker 赔率源没有覆盖本场可匹配盘口，本场仅显示 ESPN 备用赛果赔率或暂无赔率。",
+        "source": "the-odds-api",
+        "updatedAt": source.get("fetchedAt"),
+    })
 
 
 def _world_cup_provider_notice_message(code: str, fallback: Any) -> str:

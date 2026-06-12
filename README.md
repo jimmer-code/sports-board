@@ -52,10 +52,12 @@ Optional backend-only odds environment variables:
 - `ODDS_API_ODDS_FORMAT`: optional, defaults to `american`
 - `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `3600`; shared backend cache duration for live odds payloads
 - `ODDS_API_TIMEOUT_SECONDS`: optional, defaults to `10`
-- `ODDS_API_FIXTURE_PATH`: optional local fixture path such as `data/wc/odds_api_sample.json`
 
 For local development, `python3 server.py` reads `.env` from the repository root.
 Keep provider keys in `.env` only; the file is ignored by git.
+Local development uses real provider responses only. Do not configure
+`ODDS_API_FIXTURE_PATH` or substitute demo odds payloads; if The Odds API is
+unavailable, SportsBoard should display the real fallback/error state.
 
 When multi-bookmaker odds are available, World Cup match details show bookmaker
 count, market count, median and mean no-vig probabilities, source ranges,
@@ -138,10 +140,11 @@ curl "http://127.0.0.1:4311/api/schedule?days=1&sports=mlb,f1"
 curl -s http://127.0.0.1:4311/ | grep -E "assets/.+\\.js"
 ```
 
-For local multi-market odds validation, start Flask with the fixture environment:
+For local multi-market odds validation, start Flask with real backend keys in
+`.env`:
 
 ```bash
-ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json PORT=4311 python3 server.py
+PORT=4311 python3 server.py
 curl "http://127.0.0.1:4311/api/schedule?sports=wc&days=3&tz=Asia/Shanghai"
 ```
 

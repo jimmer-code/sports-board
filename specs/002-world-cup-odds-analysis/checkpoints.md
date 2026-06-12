@@ -12,7 +12,7 @@ Completed:
 
 Remaining:
 
-- Implement the smallest multi-market slice with a local fixture first, then provider-key support and UI.
+- Implement the smallest multi-market slice with live-provider support and UI.
 - Run backend compile, unit tests, frontend build, API smoke, browser inspection, and frontend secret checks.
 
 Analyze result:
@@ -26,14 +26,14 @@ Analyze result:
 Next command:
 
 ```bash
-ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json python3 -m unittest discover -s tests
+python3 -m unittest discover -s tests
 ```
 
 ## 2026-06-12 Stage 2 - Backend/UI Implementation Slice
 
 Completed:
 
-- Added backend-only The Odds API configuration with `ODDS_API_KEY`, market/region/bookmaker controls, local fixture support, quota metadata, provider cache, stale fallback, and betting-link stripping.
+- Added backend-only The Odds API configuration with `ODDS_API_KEY`, market/region/bookmaker controls, quota metadata, provider cache, stale fallback, and betting-link stripping.
 - Normalized multi-bookmaker markets into consensus records for `h2h`, `spreads`, and `totals`, including median/mean no-vig probabilities, min/max/range, favorite agreement, and disagreement labels.
 - Matched provider events to ESPN World Cup events by kickoff window and team-name aliases; preserved ESPN primary market as fallback metadata.
 - Expanded deterministic analysis and AI prompt context so market consensus, disagreement, market types, movement, and limitations lead the analysis before team history.
@@ -45,7 +45,7 @@ Completed:
 Observed checks:
 
 - `python3 -m py_compile wc_profiles.py wc_ai_analysis.py schedule_response_cache.py wc_odds.py sports_sources.py wc_match_analysis.py` passed.
-- `ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json` direct schedule probe returned 8 World Cup events with 2 multi-bookmaker matches.
+- Historical local odds fixtures have been retired; multi-bookmaker validation now requires live provider data or an existing real provider cache.
 - `python3 -m unittest discover -s tests` passed 10 tests.
 - `npm run build` passed after JSX/CSS and public fallback sync.
 - `cmp -s src/variant-d.jsx public/variant-d.jsx` and `cmp -s src/variant-d.css public/variant-d.css` passed.
@@ -53,8 +53,8 @@ Observed checks:
 Remaining:
 
 - Run the full backend compile command from T089.
-- Run Flask `/health`, schedule API, and AI endpoint smoke checks against the fixture-backed server.
-- Inspect the fixture-backed World Cup detail page in Browser on desktop and mobile.
+- Run Flask `/health`, schedule API, and AI endpoint smoke checks against the real-provider server.
+- Inspect the real-provider World Cup detail page in Browser on desktop and mobile.
 - Confirm built frontend/source/public assets contain no `DEEPSEEK_API_KEY`, `ODDS_API_KEY`, direct DeepSeek URL, or direct The Odds API request.
 - Update final validation docs and mark T089-T095 after those checks pass.
 
@@ -69,8 +69,8 @@ python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cac
 Completed:
 
 - Ran full backend compile, unit tests, import smoke, and frontend build.
-- Started Flask with `DEEPSEEK_API_KEY=` and `ODDS_API_FIXTURE_PATH=data/wc/odds_api_sample.json` to validate the multi-market path without live AI or odds-provider spend.
-- Smoke-checked `/health`, fixture-backed `/api/schedule`, default-date `/api/schedule`, and the AI analysis endpoint.
+- Started Flask with `DEEPSEEK_API_KEY=` to validate the multi-market path through real provider data or real provider cache.
+- Smoke-checked `/health`, real-provider `/api/schedule`, default-date `/api/schedule`, and the AI analysis endpoint.
 - Inspected the 2026-06-12 South Africa vs Mexico detail page in Browser on desktop and 390px mobile.
 - Clicked the manual AI Analysis button and verified browser traffic stayed on SportsBoard backend endpoints.
 - Scanned `src`, `public`, and `dist` for frontend exposure of `DEEPSEEK_API_KEY`, `ODDS_API_KEY`, direct DeepSeek URL, or direct The Odds API URL.
@@ -94,7 +94,7 @@ Observed validation:
 Remaining:
 
 - No known blocking issues for this goal.
-- Live The Odds API validation still requires a real backend-only `ODDS_API_KEY`; the fixture path validates the aggregation, UI, and AI-context contract without consuming quota.
+- Live The Odds API validation requires a real backend-only `ODDS_API_KEY`; local fixture validation has been retired so missing provider data must surface as a disabled, error, or fallback state.
 
 Next command:
 

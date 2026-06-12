@@ -106,7 +106,7 @@
 - **Setup (Phase 1)**: No dependencies
 - **Foundational (Phase 2)**: Depends on Setup completion and blocks story validation
 - **User Story 1 (Phase 3)**: Depends on Foundational completion
-- **User Story 2 (Phase 4)**: Depends on Foundational completion and can be validated independently of User Story 1 when fixture data or live data exists
+- **User Story 2 (Phase 4)**: Depends on Foundational completion and can be validated independently of User Story 1 when live or cached provider data exists
 - **User Story 3 (Phase 5)**: Depends on Foundational completion and can be validated independently through endpoint calls
 - **Polish (Phase 6)**: Depends on the desired story validations
 

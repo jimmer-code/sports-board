@@ -55,7 +55,6 @@ def odds_api_config() -> dict[str, Any]:
     return {
         "apiKey": api_keys[0] if api_keys else "",
         "apiKeys": api_keys,
-        "fixturePath": os.environ.get("ODDS_API_FIXTURE_PATH", "").strip(),
         "baseUrl": os.environ.get("ODDS_API_BASE_URL", ODDS_API_BASE_URL).strip().rstrip("/"),
         "sportKey": os.environ.get("ODDS_API_SPORT_KEY", ODDS_API_DEFAULT_SPORT_KEY).strip() or ODDS_API_DEFAULT_SPORT_KEY,
         "regions": os.environ.get("ODDS_API_REGIONS", ODDS_API_DEFAULT_REGIONS).strip() or ODDS_API_DEFAULT_REGIONS,
@@ -79,10 +78,6 @@ def fetch_the_odds_api_events(
     source state rather than raising so the schedule can continue with ESPN.
     """
     config = odds_api_config()
-    fixture_path = config.get("fixturePath")
-    if fixture_path:
-        return _load_odds_api_fixture(Path(fixture_path))
-
     api_keys = list(config.get("apiKeys") or [])
     if not api_keys:
         return [], _odds_source_info(
@@ -1222,25 +1217,6 @@ def _latest_update(values: list[Any]) -> str | None:
     return max(parsed).isoformat()
 
 
-def _load_odds_api_fixture(path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return [], _odds_source_info(ODDS_API_SOURCE_KEY, "error", f"odds fixture could not be read: {exc}")
-    data = payload.get("data", payload.get("events", payload)) if isinstance(payload, dict) else payload
-    events = data if isinstance(data, list) else []
-    fetched_at = payload.get("fetchedAt") if isinstance(payload, dict) else None
-    quota = payload.get("quota") if isinstance(payload, dict) else None
-    return strip_betting_links(events), _odds_source_info(
-        f"{ODDS_API_SOURCE_KEY}-fixture",
-        "ok" if events else "empty",
-        f"loaded {len(events)} fixture odds events",
-        fetched_at=fetched_at,
-        quota=quota,
-        fixture=True,
-    )
-
-
 def _odds_api_window(start_date: date, end_date: date, tz: ZoneInfo) -> tuple[str, str]:
     start_dt = datetime.combine(start_date - timedelta(days=1), datetime_time.min, tzinfo=tz).astimezone(timezone.utc)
     end_dt = datetime.combine(end_date + timedelta(days=1), datetime_time(23, 59, 59), tzinfo=tz).astimezone(timezone.utc)
@@ -1319,7 +1295,6 @@ def _odds_source_info(
     fetched_at: str | None = None,
     quota: dict[str, str] | None = None,
     code: str | None = None,
-    fixture: bool = False,
     credential_index: int | None = None,
     credential_count: int | None = None,
 ) -> dict[str, Any]:
@@ -1334,8 +1309,6 @@ def _odds_source_info(
         info["quota"] = quota
     if code:
         info["code"] = code
-    if fixture:
-        info["fixture"] = True
     if credential_index is not None:
         info["credentialIndex"] = credential_index
     if credential_count is not None:

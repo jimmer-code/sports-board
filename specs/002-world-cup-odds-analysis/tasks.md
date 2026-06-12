@@ -10,12 +10,12 @@
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-**Purpose**: Prepare repository structure, runtime configuration documentation, and shared fixtures for World Cup odds and AI analysis work.
+**Purpose**: Prepare repository structure, runtime configuration documentation, and shared real-data contracts for World Cup odds and AI analysis work.
 
-- [X] T001 Create `data/wc/` directory with placeholder seed files `data/wc/team_profiles.json` and `data/wc/ai_analysis_samples.json`
+- [X] T001 Create `data/wc/` directory with team profile seed files used as real match context
 - [X] T002 Update `README.md` with `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_AI_CACHE_TTL_SECONDS`, `DEEPSEEK_TIMEOUT_SECONDS`, `DEEPSEEK_THINKING`, and `DEEPSEEK_REASONING_EFFORT` backend environment variables
 - [X] T003 [P] Confirm `httpx` remains listed for backend odds and DeepSeek HTTP calls in `requirements.txt`
-- [X] T004 [P] Add sample World Cup odds/profile fixture payloads for local validation in `data/wc/ai_analysis_samples.json`
+- [X] T004 [P] Document the local real-data policy and keep reusable odds/AI demo payloads out of `data/wc/`
 - [X] T005 Update `README.md` with the no-betting-advice product boundary for World Cup odds and AI analysis
 
 ---
@@ -75,9 +75,9 @@
 - [X] T026 [US2] Render the home/draw/away probability row and market type label in `src/variant-d.jsx`
 - [X] T027 [US2] Style probability rows, movement labels, and mobile wrapping behavior in `src/variant-d.css`
 - [X] T028 [US2] Mirror the User Story 2 UI changes in `public/variant-d.jsx` and `public/variant-d.css`
-- [X] T029 [US2] Validate probability math against the `-235`, `+340`, `+750` sample in `quickstart.md`
+- [X] T029 [US2] Validate probability math against the `-235`, `+340`, `+750` deterministic test vector in `quickstart.md`
 
-**Checkpoint**: User Story 2 works independently and can be demoed with a known odds sample.
+**Checkpoint**: User Story 2 works independently and can be validated with real odds or deterministic test vectors.
 
 ---
 
@@ -191,10 +191,10 @@
 
 **Goal**: Upgrade the existing single-provider World Cup odds slice into a market-intelligence view centered on multi-bookmaker consensus, multiple market types, source disagreement, and AI interpretation.
 
-**Independent Test**: Use a configured The Odds API response or `data/wc/odds_api_sample.json` fixture with at least two bookmakers and two markets; confirm `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai` returns `odds.markets[]`, consensus mean/median no-vig probabilities, disagreement metadata, and fallback-safe ESPN fields.
+**Independent Test**: Use a configured The Odds API response with at least two bookmakers and two markets; confirm `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai` returns `odds.markets[]`, consensus mean/median no-vig probabilities, disagreement metadata, and fallback-safe ESPN fields.
 
 - [X] T077 [US2A] Update Spec Kit docs for multi-bookmaker source, multi-market data model, cache contract, UI contract, and AI prompt emphasis in `specs/002-world-cup-odds-analysis/`
-- [X] T078 [US2A] [FR-031] [FR-035] [FR-036] Add backend-only The Odds API configuration, cache, fixture fallback, quota metadata, and safe link stripping in `wc_odds.py`
+- [X] T078 [US2A] [FR-031] [FR-035] [FR-036] Add backend-only The Odds API configuration, cache, quota metadata, key rotation, and safe link stripping in `wc_odds.py`
 - [X] T079 [US2A] [FR-032] [FR-033] Normalize The Odds API bookmaker markets into `MarketConsensus` objects with h2h, spreads, totals, no-vig probability, mean/median/min/max/range, favorite agreement, and disagreement labels in `wc_odds.py`
 - [X] T080 [US2A] [FR-031] [FR-036] Match The Odds API events to ESPN World Cup events by team names and kickoff time, then merge multi-market odds while preserving ESPN fallback in `sports_sources.py`
 - [X] T081 [US2A] [FR-034] Add source disagreement, market-limited, provider-quota, and multi-bookmaker data-quality notices plus confidence adjustments in `wc_match_analysis.py`
@@ -209,7 +209,7 @@
 - [X] T090 Run `python3 -m unittest discover -s tests`
 - [X] T091 Run `npm run build`
 - [X] T092 Start Flask and smoke check `/health`, `/api/schedule?sports=wc&days=3&tz=Asia/Shanghai`, and `/api/wc/matches/<id>/ai-analysis`
-- [X] T093 Use Browser to inspect a World Cup detail panel on desktop and mobile with multi-market fixture data
+- [X] T093 Use Browser to inspect a World Cup detail panel on desktop and mobile with real multi-market provider data
 - [X] T094 [FR-035] Confirm built frontend assets and browser network traffic do not contain `DEEPSEEK_API_KEY`, `ODDS_API_KEY`, `api.deepseek.com`, or direct The Odds API requests
 - [X] T095 Update `quickstart.md` and checkpoints with observed validation results in `specs/002-world-cup-odds-analysis/`
 
@@ -225,7 +225,7 @@
 - **User Story 2 (Phase 4)**: Depends on Foundational and complements US1.
 - **User Story 3 (Phase 5)**: Depends on Foundational; can run after or alongside US1/US2 with seeded data.
 - **User Story 4 (Phase 6)**: Depends on Foundational; should be completed before broad release.
-- **User Story 5 (Phase 7)**: Depends on Foundational and can use fixture/current match detail data as an independent AI vertical slice; full usefulness improves after US1-US4.
+- **User Story 5 (Phase 7)**: Depends on Foundational and can use current match detail data as an independent AI vertical slice; full usefulness improves after US1-US4.
 - **User Story 6 (Phase 8)**: Depends on the content surfaces it reviews, especially US1, US2, and US5.
 - **Polish (Phase 9)**: Depends on all desired stories.
 - **Multi-Market Enhancement (Phase 10)**: Depends on the completed base odds/AI slice and must be validated as a new P1 vertical slice before final completion.
@@ -236,7 +236,7 @@
 - **US2**: No dependency on other user stories after foundation, but shares `wc_odds.py` with US1.
 - **US3**: No dependency on other user stories after foundation, but enriches explanations used by US1 and US5.
 - **US4**: No dependency on other user stories after foundation, but should wrap US1-US3 data states.
-- **US5**: Can be implemented as an independent vertical slice using existing normalized detail data or fixtures; integrates best after US1-US4.
+- **US5**: Can be implemented as an independent vertical slice using existing normalized detail data; integrates best after US1-US4.
 - **US6**: Cross-checks deterministic and AI content safety.
 
 ---
@@ -249,7 +249,7 @@
 - T046 and T047 can run in parallel because one handles environment configuration and the other handles prompt context construction in separate sections of `wc_ai_analysis.py`.
 - Contract/doc update tasks T066, T067, and T068 can run in parallel after implementation stabilizes.
 - T083/T084 can run in parallel with T078/T079 because profile coverage and odds aggregation touch separate backend modules.
-- T085/T086 can begin after a stable fixture shape exists from T079.
+- T085/T086 can begin after a stable provider payload shape exists from T079.
 
 ## Parallel Example: AI Analysis Vertical Slice
 

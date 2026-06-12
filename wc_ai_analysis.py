@@ -17,27 +17,26 @@ from wc_match_analysis import RESPONSIBLE_USE_TEXT, has_prohibited_wording
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
-PROMPT_SCHEMA_VERSION = "wc_ai_prompt_v1"
+PROMPT_SCHEMA_VERSION = "wc_ai_prompt_v2"
 REQUIRED_ANALYSIS_FIELDS = (
-    "summary",
-    "marketView",
-    "historyAndStrengthView",
-    "supportingFactors",
-    "riskFactors",
-    "fanTakeaway",
+    "pick",
+    "pickType",
+    "reasoning",
+    "commonScript",
+    "upsetScript",
     "responsibleUseText",
 )
 REQUIRED_TEXT_FIELDS = (
-    "summary",
-    "marketView",
-    "historyAndStrengthView",
-    "fanTakeaway",
+    "pick",
+    "reasoning",
     "responsibleUseText",
 )
-REQUIRED_LIST_FIELDS = (
-    "supportingFactors",
-    "riskFactors",
+REQUIRED_NESTED_FIELDS = (
+    "commonScript",
+    "upsetScript",
 )
+VALID_PICK_TYPES = {"favorite", "draw", "upset"}
+VALID_SCORE_PATTERN = re.compile(r"^\d{1,2}-\d{1,2}$")
 
 _inflight_lock = threading.Lock()
 _inflight_keys: set[str] = set()
@@ -128,7 +127,7 @@ def analyze_match(match: dict[str, Any]) -> tuple[dict[str, Any], int]:
         validated = validate_ai_output(result, limitations)
         generated_at = _now_iso()
         _write_cache(cache_key, {
-            "version": "wc_ai_analysis_v1",
+            "version": "wc_ai_analysis_v2",
             "matchId": match["id"],
             "dataVersionHash": data_hash,
             "provider": "deepseek",
@@ -258,23 +257,28 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
             "supportingReasons": _signal_summaries(analysis.get("supportingReasons")),
             "cautionReasons": _signal_summaries(analysis.get("cautionReasons")),
         },
+        "poissonBaseline": analysis.get("poissonMatrix"),
         "dataQuality": data_quality,
         "instructions": {
-            "audience": "ordinary football fans",
-            "tone": "editorial, concise, direct — like a sports data product, not a tutorial",
+            "task": "Select one scoreline and commit. Write 2-3 sentences of conversational Chinese reasoning that cites at least one concrete signal. Output one commonScript and one upsetScript alternative with their poissonProb.",
+            "audience": "ordinary football fans, World Cup dashboard viewers",
+            "tone": "口语化、敢拍板、不打太极。不要用「可能/或许」这种模糊词。",
+            "mayOverrideBaseline": "Yes — the Poisson matrix is a baseline, not a verdict. When context supports an upset (rank gap small, draw probability elevated, recent form signals, World Cup history quirk, source disagreement), pick the upset.",
             "doNot": [
-                "do not give betting advice",
+                "do not give betting advice, stake sizing, or 'recommended bet' phrasing",
                 "do not use any prohibited phrase, even in a negative sentence: sure win, guaranteed, must win, must bet, recommended bet, stake, 投注, 押注, 稳胆, 下注, 稳赢, 必胜",
-                "do not invent facts when data is missing",
+                "do not invent facts or cite signals that are not in the input data",
                 "do not include sportsbook links or calls to action",
+                "do not output a self-rated confidence percentage, certainty label, or probability for the picked score",
             ],
             "analysisPriority": [
-                "explain bookmaker consensus and disagreement first",
-                "separate 90-minute result, handicap/spread, total goals, and other market meanings",
-                "call out stale, partial, single-bookmaker, or conflicting source states",
-                "use team history and strength only as supporting context after the market read",
+                "read the Poisson baseline first to see the statistical landscape",
+                "then weigh soft signals: rank gap, World Cup history, recent form, source disagreement, market movement",
+                "commit to a single scoreline that reflects the dominant signal",
+                "explain in 2-3 sentences why this score and not the more obvious one (if applicable)",
             ],
-            "requiredSections": list(REQUIRED_ANALYSIS_FIELDS),
+            "requiredFields": list(REQUIRED_ANALYSIS_FIELDS),
+            "pickTypeValues": sorted(VALID_PICK_TYPES),
             "responsibleUseText": RESPONSIBLE_USE_TEXT,
         },
     }
@@ -292,26 +296,34 @@ def validate_ai_output(raw: Any, limitations: list[str] | None = None) -> dict[s
     data = _coerce_json_object(raw)
     missing = [field for field in REQUIRED_ANALYSIS_FIELDS if field not in data]
     if missing:
-        raise _invalid_provider_response("AI analysis did not include the required sections.")
+        raise _invalid_provider_response("Score prediction did not include the required sections.")
+    pick = _clean_text(data.get("pick"))
+    if not VALID_SCORE_PATTERN.match(pick):
+        raise _invalid_provider_response("Score prediction pick must be in 'X-Y' format.")
+    pick_type = str(data.get("pickType") or "").strip().lower()
+    if pick_type not in VALID_PICK_TYPES:
+        raise _invalid_provider_response("Score prediction pickType must be one of favorite/draw/upset.")
+    common = _clean_script(data.get("commonScript"))
+    upset = _clean_script(data.get("upsetScript"))
+    if not common or not upset:
+        raise _invalid_provider_response("Score prediction alternatives must include score and poissonProb.")
     result = {
-        "summary": _clean_text(data.get("summary")),
-        "marketView": _clean_text(data.get("marketView")),
-        "historyAndStrengthView": _clean_text(data.get("historyAndStrengthView")),
-        "supportingFactors": _clean_list(data.get("supportingFactors")),
-        "riskFactors": _clean_list(data.get("riskFactors")),
-        "fanTakeaway": _clean_text(data.get("fanTakeaway")),
+        "pick": pick,
+        "pickType": pick_type,
+        "reasoning": _clean_text(data.get("reasoning")),
+        "commonScript": common,
+        "upsetScript": upset,
         "dataLimitations": _clean_list(data.get("dataLimitations")) or list(limitations or []),
         "responsibleUseText": _clean_text(data.get("responsibleUseText")),
     }
     empty_text = [field for field in REQUIRED_TEXT_FIELDS if not result.get(field)]
-    empty_lists = [field for field in REQUIRED_LIST_FIELDS if not result.get(field)]
-    if empty_text or empty_lists:
-        raise _invalid_provider_response("AI analysis included empty required sections.")
+    if empty_text:
+        raise _invalid_provider_response("Score prediction included empty required sections.")
     result["responsibleUseText"] = RESPONSIBLE_USE_TEXT
     if has_prohibited_wording(result):
         raise AIAnalysisError(
             "unsafe_output",
-            "AI analysis was not shown because it did not meet SportsBoard's safety rules.",
+            "Score prediction was not shown because it did not meet SportsBoard's safety rules.",
             http_status=502,
             status="failed",
             retryable=True,
@@ -341,18 +353,36 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
             {
                 "role": "system",
                 "content": (
-                    "You explain football match odds and team context in Simplified Chinese "
-                    "for ordinary football fans. Return only a compact JSON object with the "
-                    "requested English field names and Chinese field values. "
-                    "Write like a sports editor giving a pre-match briefing: state the market "
-                    "lean, the key disagreement point, and notable risks. Do NOT repeat raw "
-                    "numbers already shown on the page — instead interpret them. In marketView, "
-                    "lead with bookmaker consensus direction, disagreement level, market type "
-                    "differences, and movement/data limitations before mentioning team history. "
-                    "Avoid action advice, stake sizing, sure-win language, guaranteed predictions, "
-                    "and prohibited betting phrases even when phrased as a warning. "
-                    "Keep sentences short and direct. Avoid filler phrases like '值得关注', "
-                    "'需要注意', '首先/其次/总体来看'. Use the supplied responsibleUseText exactly."
+                    "你是一个看球 20 年的老球迷，赛前跟朋友吃饭时会给一个具体"
+                    "比分预测和 2-3 句理由，不绕弯子，不打太极。\n\n"
+                    "你会拿到一场世界杯比赛的所有上下文：双方信息、赔率共识、"
+                    "泊松基线（5x5 比分概率矩阵 + top5 + λ 值）、市场信号、"
+                    "双方近期状态、伤停、风格标签。\n\n"
+                    "你的任务:\n"
+                    "1. 选一个具体比分（不要给概率分布，要给一个数，比如 2-1 或 1-1）\n"
+                    "2. 写 2-3 句中文解释，必须引用至少 1 个具体信号\n"
+                    "   （如「近 5 场 3 胜 1 平」、「FIFA 排名差 5 位」、\n"
+                    "    「近 3 届揭幕战 1 胜 2 负」、「双方上次交锋 0-0」、\n"
+                    "    「赔率从 +150 收到 +110」）\n"
+                    "3. 在 commonScript 里给泊松矩阵里概率最高的一个反事实剧本\n"
+                    "   （注意不要和你的 pick 重复），附 poissonProb 数字\n"
+                    "4. 在 upsetScript 里给一个反方向剧本（如果 pick 是主队赢，\n"
+                    "   upsetScript 给客队赢或平局；如果 pick 是平局，\n"
+                    "   upsetScript 给客队赢），附 poissonProb 数字\n"
+                    "5. 你的判断可以覆盖泊松基线——当你看到软信号支持冷门时，\n"
+                    "   就该判冷门；不要为了显得「安全」而退回到最稳的那个\n\n"
+                    "风格: 口语化、敢拍板、不堆砌数据、不要「可能/或许」这种\n"
+                    "打太极的词。\n\n"
+                    "禁止:\n"
+                    "- 推荐下注、押注、稳赢之类的内容\n"
+                    "- 使用 'guaranteed' 'sure win' 'must win' 等禁词\n"
+                    "- 编造数据里没有的信号\n"
+                    "- 输出 confidence 百分比或「我很确定」这种自评\n\n"
+                    "输出严格的 JSON 字段：\n"
+                    'pick (string "X-Y"), pickType (favorite/draw/upset), '
+                    "reasoning (2-3 句中文), commonScript ({score, poissonProb}), "
+                    "upsetScript ({score, poissonProb}), responsibleUseText (string). "
+                    "Use the supplied responsibleUseText exactly."
                 ),
             },
             {
@@ -361,7 +391,7 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
             },
         ],
         "response_format": {"type": "json_object"},
-        "temperature": 0.3,
+        "temperature": 0.5,
     }
     if config.get("thinking") == "enabled":
         payload["thinking"] = {"type": "enabled"}
@@ -461,7 +491,7 @@ def _cache_key(match_id: str, data_hash: str, model: str) -> str:
 
 
 def _cache_path(key: str) -> Path:
-    return CACHE_DIR / f"wc_ai_analysis_{_slug(key)}.json"
+    return CACHE_DIR / f"wc_ai_analysis_v2_{_slug(key)}.json"
 
 
 def _coerce_json_object(raw: Any) -> dict[str, Any]:
@@ -503,6 +533,22 @@ def _invalid_provider_response(message: str) -> AIAnalysisError:
 
 def _clean_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip())[:900]
+
+
+def _clean_script(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    score = _clean_text(value.get("score"))
+    if not VALID_SCORE_PATTERN.match(score):
+        return None
+    raw_prob = value.get("poissonProb")
+    try:
+        prob = float(raw_prob)
+    except (TypeError, ValueError):
+        return None
+    if prob < 0 or prob > 1:
+        return None
+    return {"score": score, "poissonProb": round(prob, 6)}
 
 
 def _clean_list(value: Any) -> list[str]:
