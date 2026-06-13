@@ -1791,7 +1791,7 @@ function WorldCupApiFootballTopPlayers({ playerStats }) {
               <div className="vd-wc-apifb-player-rank">{idx + 1}</div>
               <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={44} />
               <div className="vd-wc-apifb-player-meta">
-                <div className="vd-wc-apifb-player-name">{p.playerName}</div>
+                <div className="vd-wc-apifb-player-name">{p.playerNameZh || p.playerName}</div>
                 <div className="vd-wc-apifb-player-team">{p.teamName} · {formatApifootballPosition(p.position)}</div>
                 {tags.length > 0 && (
                   <div className="vd-wc-apifb-player-tags">{tags.join(' · ')}</div>
@@ -1839,8 +1839,8 @@ function WorldCupApiFootballTimeline({ events }) {
               <span className="vd-wc-apifb-timeline-min">{minuteText}</span>
               <span className="vd-wc-apifb-timeline-icon" aria-hidden>{icon}</span>
               <span className="vd-wc-apifb-timeline-body">
-                <span className="vd-wc-apifb-timeline-player">{ev.playerName}</span>
-                {ev.assistName && <span className="vd-wc-apifb-timeline-assist"> ← {ev.assistName}</span>}
+                <span className="vd-wc-apifb-timeline-player">{ev.playerNameZh || ev.playerNameFull || ev.playerName}</span>
+                {ev.assistName && <span className="vd-wc-apifb-timeline-assist"> ← {ev.assistNameZh || ev.assistNameFull || ev.assistName}</span>}
                 {ev.detail && ev.detail !== 'Normal Goal' && (
                   <span className="vd-wc-apifb-timeline-detail"> ({formatApifootballEventDetail(ev.detail)})</span>
                 )}
@@ -1892,7 +1892,7 @@ function WorldCupApiFootballLineups({ lineups }) {
                   <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={40} />
                   <div className="vd-wc-apifb-lineup-player-meta">
                     <span className="vd-wc-apifb-lineup-num">#{p.number ?? '?'}</span>
-                    <span className="vd-wc-apifb-lineup-pname">{p.playerName}</span>
+                    <span className="vd-wc-apifb-lineup-pname">{p.playerNameZh || p.playerName}</span>
                   </div>
                   <div className="vd-wc-apifb-lineup-pos">{formatApifootballPosition(p.position)}</div>
                 </div>

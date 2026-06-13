@@ -522,6 +522,7 @@ def normalize_events(fixture: dict[str, Any]) -> list[dict[str, Any]]:
             "teamName": team_info.get("name") or "",
             "playerId": player_info.get("id"),
             "playerName": player_info.get("name") or "",
+            "assistId": assist_info.get("id"),
             "assistName": assist_info.get("name") or "",
         })
     # Sort by (minute, extra) ascending; None minutes sink to the end.

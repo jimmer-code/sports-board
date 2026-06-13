@@ -219,6 +219,7 @@ def api_world_cup_match_apifootball(match_id):
         normalize_events,
         normalize_starting_lineups,
     )
+    from wc_player_i18n import batch_resolve_zh
 
     initialize_database()
     with get_connection() as conn:
@@ -249,6 +250,57 @@ def api_world_cup_match_apifootball(match_id):
     events = normalize_events(fixture_detail) if fixture_detail else []
     lineups = normalize_starting_lineups(fixture_detail) if fixture_detail else []
 
+    # Resolve Chinese display names for every player surfaced on this page.
+    # We use playerStats as the authoritative full-name source — events
+    # carry abbreviated forms ("F. Balogun") that Wikidata can't search by.
+    full_names: dict[int, str] = {}
+    for s in stats:
+        pid = _safe_int(s.get("playerId"))
+        if pid and s.get("playerName"):
+            full_names.setdefault(pid, str(s["playerName"]))
+    for team in lineups:
+        for p in list(team.get("startXI") or []) + list(team.get("substitutes") or []):
+            pid = _safe_int(p.get("playerId"))
+            if pid and p.get("playerName"):
+                full_names.setdefault(pid, str(p["playerName"]))
+    for ev in events:
+        pid = _safe_int(ev.get("playerId"))
+        if pid and ev.get("playerName"):
+            # Don't overwrite if playerStats already gave us the full name.
+            full_names.setdefault(pid, str(ev["playerName"]))
+        # Assists carry their own player_id — gather that too so we can
+        # localize the "← assist" suffix in the timeline.
+        aid = _safe_int(ev.get("assistId"))
+        if aid and ev.get("assistName"):
+            full_names.setdefault(aid, str(ev["assistName"]))
+
+    with get_connection() as conn:
+        zh_by_id = batch_resolve_zh(conn, list(full_names.items()))
+
+    for s in stats:
+        pid = _safe_int(s.get("playerId"))
+        s["playerNameZh"] = zh_by_id.get(pid) if pid else None
+    for team in lineups:
+        for p in list(team.get("startXI") or []) + list(team.get("substitutes") or []):
+            pid = _safe_int(p.get("playerId"))
+            p["playerNameZh"] = zh_by_id.get(pid) if pid else None
+    for ev in events:
+        pid = _safe_int(ev.get("playerId"))
+        ev["playerNameZh"] = zh_by_id.get(pid) if pid else None
+        # Events carry abbreviated names ("D. Bobadilla"). Prefer the full
+        # name from playerStats when available — gives users a readable
+        # fallback when no Chinese translation exists.
+        if pid and pid in full_names and full_names[pid] != ev.get("playerName"):
+            ev["playerNameFull"] = full_names[pid]
+        else:
+            ev["playerNameFull"] = ev.get("playerName")
+        aid = _safe_int(ev.get("assistId"))
+        ev["assistNameZh"] = zh_by_id.get(aid) if aid else None
+        if aid and aid in full_names and full_names[aid] != ev.get("assistName"):
+            ev["assistNameFull"] = full_names[aid]
+        else:
+            ev["assistNameFull"] = ev.get("assistName")
+
     return jsonify(_wc_contract_response({
         "matchId": match_id,
         "apifootballFixtureId": fixture_id,
@@ -258,6 +310,14 @@ def api_world_cup_match_apifootball(match_id):
         "events": events,
         "lineups": lineups,
     }))
+
+
+def _safe_int(value):
+    """Coerce a value to int when possible. Returns None on failure."""
+    try:
+        return int(value) if value not in (None, "", 0, "0") else None
+    except (TypeError, ValueError):
+        return None
 
 
 @app.route("/api/world-cup/matches/<match_id>/prediction")
