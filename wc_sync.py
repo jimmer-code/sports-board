@@ -18,6 +18,11 @@ from wc_database import (
     upsert_polymarket_price_snapshots,
     upsert_schedule_events,
     upsert_source_record,
+    upsert_lineup_snapshot,
+    upsert_tactical_profile_for_match,
+    upsert_apifootball_player_stats,
+    get_apifootball_player_stats,
+    list_apifootball_fixture_ids,
 )
 
 
@@ -31,6 +36,7 @@ ALLOWED_SCOPES = {
     "injuries",
     "lineups",
     "tactics",
+    "apifootball",
     "all_safe",
 }
 
@@ -63,7 +69,11 @@ def sync_world_cup_scope(scope: str = "all_safe", *, force: bool = False, timezo
                 result = _sync_polymarket_events(conn, run_id)
             elif scope == "polymarket_prices":
                 result = _sync_polymarket_prices(conn, run_id)
-            elif scope in {"rankings", "injuries", "lineups", "tactics"}:
+            elif scope in {"lineups", "tactics"}:
+                result = _sync_espn_lineups_and_tactics(conn, run_id)
+            elif scope == "apifootball":
+                result = _sync_apifootball_today(conn, run_id)
+            elif scope in {"rankings", "injuries"}:
                 result = _sync_availability_placeholder(conn, run_id, scope)
             else:
                 result = {"seen": 0, "inserted": 0, "updated": 0, "unchanged": 0, "payloadHash": None}
@@ -128,8 +138,9 @@ def record_schedule_response(schedule: dict[str, Any]) -> dict[str, Any] | None:
 
 def run_daily_availability_sync(*, force: bool = False) -> dict[str, Any]:
     results = []
-    for scope in ("injuries", "lineups", "tactics"):
-        results.append(sync_world_cup_scope(scope, force=force))
+    # Sync injuries separately (still placeholder) and lineups+tactics together (ESPN)
+    results.append(sync_world_cup_scope("injuries", force=force))
+    results.append(sync_world_cup_scope("lineups", force=force))
     return {"status": "success", "ranAt": now_iso(), "results": results}
 
 
@@ -182,6 +193,103 @@ def _sync_availability_placeholder(conn, run_id: str, scope: str) -> dict[str, A
         "errorMessage": f"No compliant {scope} provider is configured.",
     }
 
+
+def _sync_espn_lineups_and_tactics(conn, run_id: str) -> dict[str, Any]:
+    """Sync lineups and tactical data from ESPN event summaries.
+
+    Fetches the ESPN /summary endpoint for each World Cup match within a
+    relevant date window, caches the results, and persists lineup snapshots
+    and tactical profiles to the database.
+    """
+    from wc_espn_detail import fetch_event_summary, normalize_lineups, normalize_tactics
+
+    matches = list_matches(conn)
+    if not matches:
+        return {
+            "status": "partial_success",
+            "seen": 0, "inserted": 0, "updated": 0, "unchanged": 0,
+            "errorCode": "no_matches",
+            "errorMessage": "No World Cup matches found in database.",
+        }
+
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    seen = 0
+    inserted = 0
+    updated = 0
+    unchanged = 0
+    errors: list[str] = []
+
+    with transaction(conn):
+        upsert_source_record(
+            conn,
+            provider="espn",
+            source="ESPN event summary API",
+            sync_run_id=run_id,
+            retrieval_method="public_api",
+            sync_cadence="daily",
+            fetched_at=fetched_at,
+            freshness="fresh",
+            confidence="high",
+            raw_payload_hash=None,
+            notes="World Cup lineups and formations from ESPN site API.",
+        )
+
+    for match in matches:
+        match_id = str(match.get("id") or "")
+        if not match_id:
+            continue
+        # Strip sport prefix (e.g. "wc-760415" → "760415") for ESPN API
+        espn_event_id = match_id.split("-", 1)[1] if "-" in match_id else match_id
+
+        home_team = match.get("homeTeam") or {}
+        away_team = match.get("awayTeam") or {}
+        home_team_id = str(home_team.get("id") or "")
+        away_team_id = str(away_team.get("id") or "")
+        if not home_team_id or not away_team_id:
+            continue
+
+        summary, source_info = fetch_event_summary(espn_event_id)
+        seen += 1
+
+        if summary is None:
+            errors.append(f"event {match_id}: {source_info.get('message', 'fetch failed')}")
+            continue
+
+        # Extract and store lineups
+        lineups = normalize_lineups(
+            summary, match_id, home_team_id, away_team_id,
+            fetched_at=fetched_at,
+        )
+        for lineup in lineups:
+            with transaction(conn):
+                upsert_lineup_snapshot(conn, lineup)
+            if lineup.get("lineup_type") != "unavailable":
+                inserted += 1
+            else:
+                unchanged += 1
+
+        # Extract and store tactics
+        tactics_list = normalize_tactics(
+            summary, match_id, home_team_id, away_team_id,
+        )
+        for tactics in tactics_list:
+            with transaction(conn):
+                upsert_tactical_profile_for_match(conn, tactics)
+            if tactics.get("coverage_status") == "complete":
+                inserted += 1
+            elif tactics.get("coverage_status") == "partial":
+                updated += 1
+            else:
+                unchanged += 1
+
+    return {
+        "status": "success" if inserted or updated else "partial_success",
+        "seen": seen,
+        "inserted": inserted,
+        "updated": updated,
+        "unchanged": unchanged,
+        "errorMessage": "; ".join(errors) if errors else None,
+    }
 
 def _sync_polymarket_events(conn, run_id: str) -> dict[str, Any]:
     from wc_polymarket import fetch_world_cup_events, normalize_gamma_events
@@ -280,4 +388,205 @@ def _provider_for_scope(scope: str) -> str:
         return "polymarket_gamma"
     if scope == "polymarket_prices":
         return "polymarket_clob"
+    if scope == "apifootball":
+        return "apifootball"
     return "availability_provider"
+
+
+def _find_apifootball_fixture_id(match: dict[str, Any]) -> int | None:
+    """Given our match dict, find the corresponding API-Football fixture ID.
+
+    Uses the cached fixture list for today+tomorrow.
+    """
+    from datetime import date, timedelta
+    from wc_apifootball import fetch_wc_fixtures_for_dates
+
+    today = date.today()
+    dates = [today.isoformat(), (today + timedelta(days=1)).isoformat()]
+    fixtures, _ = fetch_wc_fixtures_for_dates(dates)
+
+    home = match.get("homeTeam") or {}
+    away = match.get("awayTeam") or {}
+    home_key = _canonical_team_key(str(home.get("displayName") or ""))
+    away_key = _canonical_team_key(str(away.get("displayName") or ""))
+
+    for f in fixtures:
+        teams = f.get("teams") or {}
+        f_home_name = str((teams.get("home") or {}).get("name") or "")
+        f_away_name = str((teams.get("away") or {}).get("name") or "")
+        f_home_key = _canonical_team_key(f_home_name)
+        f_away_key = _canonical_team_key(f_away_name)
+
+        if (f_home_key == home_key and f_away_key == away_key) or \
+           (f_home_key == away_key and f_away_key == home_key):
+            fid = (f.get("fixture") or {}).get("id")
+            if fid:
+                return int(fid)
+
+    return None
+
+
+def _canonical_team_key(name: str) -> str:
+    """Normalize a team name for cross-provider matching.
+
+    Handles known aliases, accent differences, and common variations.
+    """
+    import unicodedata
+
+    if not name or not name.strip():
+        return ""
+    key = name.strip()
+    # Strip accents (e.g. Türkiye → Turkiye, Curaçao → Curacao, Côte → Cote)
+    key = "".join(
+        ch for ch in unicodedata.normalize("NFKD", key)
+        if not unicodedata.combining(ch)
+    )
+    key = key.lower()
+    # Known aliases: API-Football name → our canonical name
+    KNOWN_ALIASES: dict[str, str] = {
+        "usa": "united states",
+        "cote d'ivoire": "cote d'ivoire",
+        "bosnia & herzegovina": "bosnia and herzegovina",
+        "bosnia-herzegovina": "bosnia and herzegovina",
+        "korea republic": "south korea",
+        "south korea": "south korea",
+        "korea dpr": "north korea",
+        "ir iran": "iran",
+    }
+    return KNOWN_ALIASES.get(key, key)
+
+
+def _sync_apifootball_today(conn, run_id: str) -> dict[str, Any]:
+    """Sync World Cup match data from API-Football for today and tomorrow.
+
+    Fetches fixtures via the date endpoint (bypassing season restriction),
+    then fetches detail + player stats for each WC fixture found.
+    Stores lineups and player stats in the database.
+    """
+    from datetime import date, timedelta
+    from wc_apifootball import (
+        fetch_wc_fixtures_for_dates,
+        fetch_fixture_detail,
+        fetch_player_stats,
+        normalize_fixture_lineups,
+        normalize_player_stats,
+    )
+
+    today = date.today()
+    dates = [
+        today.isoformat(),
+        (today + timedelta(days=1)).isoformat(),
+    ]
+
+    fetched_at = datetime.now(timezone.utc).isoformat()
+
+    with transaction(conn):
+        upsert_source_record(
+            conn,
+            provider="apifootball",
+            source="API-Football v3",
+            sync_run_id=run_id,
+            retrieval_method="licensed_api",
+            sync_cadence="daily",
+            fetched_at=fetched_at,
+            freshness="fresh",
+            confidence="high",
+            raw_payload_hash=None,
+            notes=f"WC fixtures for {dates[0]} and {dates[1]}",
+        )
+
+    fixtures, fixtures_source = fetch_wc_fixtures_for_dates(dates)
+    if not fixtures:
+        return {
+            "status": "partial_success",
+            "seen": 0, "inserted": 0, "updated": 0, "unchanged": 0,
+            "errorCode": "no_fixtures",
+            "errorMessage": f"No WC fixtures found for {dates[0]} or {dates[1]}",
+        }
+
+    seen_fixtures = 0
+    inserted_lineups = 0
+    inserted_stats = 0
+    errors: list[str] = []
+
+    # Load our teams/matches for ID mapping
+    our_teams: dict[str, str] = {}  # canonical_name → our_team_id
+    for team in list_teams(conn):
+        tid = str(team.get("id") or "")
+        names = [
+            str(team.get("displayName") or ""),
+            str(team.get("shortName") or ""),
+        ]
+        aliases = team.get("aliases") or []
+        if isinstance(aliases, list):
+            names.extend(str(a) for a in aliases)
+        for name in names:
+            key = _canonical_team_key(name)
+            if key:
+                our_teams[key] = tid
+
+    our_matches = list_matches(conn)
+    team_matches: dict[tuple[str, str], str] = {}  # (home_key, away_key) → match_id
+    for m in our_matches:
+        ht = _canonical_team_key(str((m.get("homeTeam") or {}).get("displayName") or ""))
+        at = _canonical_team_key(str((m.get("awayTeam") or {}).get("displayName") or ""))
+        if ht and at:
+            team_matches[(ht, at)] = str(m.get("id") or "")
+            team_matches[(at, ht)] = str(m.get("id") or "")  # reversed
+
+    for fixture in fixtures:
+        fixture_id = (fixture.get("fixture") or {}).get("id")
+        if not fixture_id:
+            continue
+
+        teams = fixture.get("teams") or {}
+        home_name = str((teams.get("home") or {}).get("name") or "").strip()
+        away_name = str((teams.get("away") or {}).get("name") or "").strip()
+        home_key = _canonical_team_key(home_name)
+        away_key = _canonical_team_key(away_name)
+
+        # Find our match ID by team name matching
+        match_id = team_matches.get((home_key, away_key))
+        if not match_id:
+            continue
+
+        home_team_id = our_teams.get(home_key, "")
+        away_team_id = our_teams.get(away_key, "")
+        if not home_team_id or not away_team_id:
+            continue
+
+        # Fetch full fixture detail (lineups + events + stats)
+        detail, detail_source = fetch_fixture_detail(fixture_id)
+        seen_fixtures += 1
+
+        if detail:
+            # Store lineups
+            lineups = normalize_fixture_lineups(
+                detail, match_id, home_team_id, away_team_id,
+                fetched_at=fetched_at,
+            )
+            for lineup in lineups:
+                if lineup.get("lineup_type") != "unavailable":
+                    with transaction(conn):
+                        upsert_lineup_snapshot(conn, lineup)
+                    inserted_lineups += 1
+
+        # Fetch player stats
+        player_stats, stats_source = fetch_player_stats(fixture_id)
+        if player_stats:
+            normalized = normalize_player_stats(player_stats)
+            for s in normalized:
+                s["fixtureApiId"] = fixture_id  # attach fixture ID for DB key
+            with transaction(conn):
+                count = upsert_apifootball_player_stats(conn, normalized, fetched_at)
+            inserted_stats += count
+
+    return {
+        "status": "success" if inserted_lineups or inserted_stats else "partial_success",
+        "seen": seen_fixtures,
+        "inserted": inserted_lineups + inserted_stats,
+        "updated": 0,
+        "unchanged": 0,
+        "errorMessage": "; ".join(errors) if errors else None,
+        "fixtureIds": [str((f.get("fixture") or {}).get("id")) for f in fixtures if (f.get("fixture") or {}).get("id")],
+    }

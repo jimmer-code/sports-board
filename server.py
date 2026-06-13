@@ -209,6 +209,37 @@ def api_world_cup_match(match_id):
     return jsonify(_wc_contract_response({"match": match}))
 
 
+@app.route("/api/world-cup/matches/<match_id>/apifootball")
+def api_world_cup_match_apifootball(match_id):
+    from wc_database import get_connection, get_match, initialize_database, get_apifootball_player_stats
+    from wc_sync import _find_apifootball_fixture_id
+
+    initialize_database()
+    with get_connection() as conn:
+        match = get_match(conn, match_id)
+    if not match:
+        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
+
+    fixture_id = _find_apifootball_fixture_id(match)
+    if not fixture_id:
+        return jsonify(_wc_contract_response({
+            "matchId": match_id,
+            "status": "not_available",
+            "message": "No API-Football data found for this match.",
+            "playerStats": [],
+        }))
+
+    with get_connection() as conn:
+        stats = get_apifootball_player_stats(conn, fixture_id)
+
+    return jsonify(_wc_contract_response({
+        "matchId": match_id,
+        "apifootballFixtureId": fixture_id,
+        "status": "available" if stats else "empty",
+        "playerStats": stats,
+    }))
+
+
 @app.route("/api/world-cup/matches/<match_id>/prediction")
 def api_world_cup_prediction(match_id):
     from wc_predictions import prediction_for_match

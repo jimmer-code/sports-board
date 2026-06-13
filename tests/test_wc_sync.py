@@ -30,8 +30,11 @@ def test_daily_availability_sync_records_unavailable_states(monkeypatch, tmp_pat
     monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
     result = run_daily_availability_sync(force=True)
     assert result["status"] == "success"
-    assert {item["scope"] for item in result["results"]} == {"injuries", "lineups", "tactics"}
-    assert all(item["result"]["errorCode"] == "provider_not_configured" for item in result["results"])
+    # injuries (placeholder) + lineups (which also syncs tactics via ESPN)
+    assert {item["scope"] for item in result["results"]} == {"injuries", "lineups"}
+    # injuries still uses placeholder; lineups may succeed or partially succeed depending on ESPN data
+    injury_result = next(item for item in result["results"] if item["scope"] == "injuries")
+    assert injury_result["result"]["errorCode"] == "provider_not_configured"
 
 
 def test_runtime_code_does_not_restore_fixture_path_or_scraping():

@@ -1082,8 +1082,8 @@ def serialize_match(conn: sqlite3.Connection, row: sqlite3.Row, *, detail: bool)
         payload["bookmakerOdds"] = list_bookmaker_odds(conn, row["id"])
         payload["marketPrior"] = latest_market_prior(conn, row["id"])
         payload["availability"] = {
-            "home": _team_detail_status(conn, row["home_team_id"]),
-            "away": _team_detail_status(conn, row["away_team_id"]),
+            "home": _team_detail_status(conn, row["home_team_id"], row["id"]),
+            "away": _team_detail_status(conn, row["away_team_id"], row["id"]),
         }
         payload["modelInputs"] = {"status": "available" if payload["marketPrior"] else "data_insufficient"}
         payload["polymarketSignals"] = list_polymarket_signals(conn, row["id"])
@@ -1793,23 +1793,31 @@ def _latest_coverage(conn: sqlite3.Connection, table: str, team_id: str) -> str:
     return row["coverage_status"] if row else "unknown"
 
 
+_AVAILABILITY_LABELS = {"unknown": "未知", "available": "全员", "injured": "伤停", "suspended": "停赛", "doubtful": "存疑"}
+
+
 def _availability_status(conn: sqlite3.Connection, team_id: str) -> str:
     if not team_id:
-        return "unknown"
+        return "未知"
     row = conn.execute(
         "SELECT status FROM team_availability_reports WHERE team_id = ? ORDER BY valid_from DESC LIMIT 1",
         (team_id,),
     ).fetchone()
-    return row["status"] if row else "unknown"
+    status = row["status"] if row else "unknown"
+    return _AVAILABILITY_LABELS.get(status, "未知")
 
 
-def _team_detail_status(conn: sqlite3.Connection, team_id: str | None) -> dict[str, Any]:
+def _team_detail_status(conn: sqlite3.Connection, team_id: str | None, match_id: str | None = None) -> dict[str, Any]:
     if not team_id:
         return {"status": "unknown", "items": []}
+    lineup_status = _lineup_status(conn, team_id, match_id) if match_id else "unavailable"
+    tactics_status = _match_tactics_status(conn, team_id, match_id) if match_id else _latest_coverage(conn, "team_tactical_profiles", team_id)
+    items = _availability_items(conn, team_id, match_id)
     return {
         "status": _availability_status(conn, team_id),
-        "lineup": "unavailable",
-        "tactics": _latest_coverage(conn, "team_tactical_profiles", team_id),
+        "items": items,
+        "lineup": lineup_status,
+        "tactics": tactics_status,
     }
 
 
@@ -1971,3 +1979,319 @@ def _float_or_none(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+# ── Lineup & Tactical DB helpers ──────────────────────────────────────────
+
+
+def _lineup_status(conn: sqlite3.Connection, team_id: str, match_id: str | None) -> str:
+    """Return lineup status for a team in a match context."""
+    if not team_id or not match_id:
+        return "暂无"
+    row = conn.execute(
+        "SELECT lineup_type, confidence FROM team_lineup_snapshots WHERE team_id = ? AND match_id = ? ORDER BY fetched_at DESC LIMIT 1",
+        (team_id, match_id),
+    ).fetchone()
+    if not row:
+        return "暂无"
+    lineup_type = row["lineup_type"] or ""
+    if lineup_type == "unavailable" or not lineup_type:
+        return "暂无"
+    return "已确认"
+
+
+def _match_tactics_status(conn: sqlite3.Connection, team_id: str, match_id: str | None) -> str:
+    """Return tactics coverage status for a team in a match context."""
+    if not team_id or not match_id:
+        return _tactics_label(_latest_coverage(conn, "team_tactical_profiles", team_id))
+    row = conn.execute(
+        "SELECT coverage_status FROM team_tactical_profiles WHERE team_id = ? AND match_id = ? ORDER BY rowid DESC LIMIT 1",
+        (team_id, match_id),
+    ).fetchone()
+    if row and row["coverage_status"]:
+        return _tactics_label(row["coverage_status"])
+    return _tactics_label(_latest_coverage(conn, "team_tactical_profiles", team_id))
+
+
+_TACTICS_LABELS = {"complete": "完整", "partial": "部分", "missing": "缺失", "unknown": "未知"}
+
+
+def _tactics_label(status: str) -> str:
+    return _TACTICS_LABELS.get(status, "未知")
+
+
+def _availability_items(conn: sqlite3.Connection, team_id: str, match_id: str | None) -> list[dict[str, Any]]:
+    """Return availability report items (injuries/suspensions) for a team."""
+    if not team_id:
+        return []
+    query = "SELECT * FROM team_availability_reports WHERE team_id = ?"
+    params: list[Any] = [team_id]
+    if match_id:
+        query += " AND (match_id = ? OR match_id IS NULL)"
+        params.append(match_id)
+    query += " ORDER BY valid_from DESC LIMIT 30"
+    rows = conn.execute(query, params).fetchall()
+    source_ids = {row["source_record_id"] for row in rows if row["source_record_id"]}
+    sources_map = _source_records_map(conn, source_ids)
+    return [
+        {
+            "playerName": row["player_name"],
+            "playerId": row["player_id"],
+            "status": row["status"],
+            "reason": row["reason"],
+            "expectedReturn": row["expected_return"],
+            "impactRating": row["impact_rating"],
+            "source": _source_record_from_row(sources_map.get(row["source_record_id"])),
+        }
+        for row in rows
+    ]
+
+
+def upsert_lineup_snapshot(
+    conn: sqlite3.Connection,
+    snapshot: dict[str, Any],
+    source_id: str | None = None,
+) -> None:
+    """Insert or replace a lineup snapshot into team_lineup_snapshots."""
+    conn.execute(
+        """
+        INSERT INTO team_lineup_snapshots(
+            id, team_id, match_id, lineup_type, formation, starters, bench, captain,
+            source_record_id, confidence, published_at, fetched_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            lineup_type = excluded.lineup_type,
+            formation = excluded.formation,
+            starters = excluded.starters,
+            bench = excluded.bench,
+            captain = excluded.captain,
+            source_record_id = COALESCE(excluded.source_record_id, team_lineup_snapshots.source_record_id),
+            confidence = excluded.confidence,
+            published_at = COALESCE(excluded.published_at, team_lineup_snapshots.published_at),
+            fetched_at = excluded.fetched_at
+        """,
+        (
+            snapshot["id"],
+            snapshot["team_id"],
+            snapshot["match_id"],
+            snapshot.get("lineup_type", "unavailable"),
+            snapshot.get("formation"),
+            json_dumps(snapshot.get("starters", [])),
+            json_dumps(snapshot.get("bench", [])),
+            snapshot.get("captain"),
+            source_id,
+            snapshot.get("confidence", "unknown"),
+            snapshot.get("published_at"),
+            snapshot.get("fetched_at"),
+        ),
+    )
+
+
+def upsert_tactical_profile_for_match(
+    conn: sqlite3.Connection,
+    profile: dict[str, Any],
+    source_id: str | None = None,
+) -> None:
+    """Insert or replace a match-specific tactical profile."""
+    conn.execute(
+        """
+        INSERT INTO team_tactical_profiles(
+            id, team_id, match_id, formation_tendency, style_tags, style_summary,
+            source_record_id, coverage_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            formation_tendency = excluded.formation_tendency,
+            style_tags = excluded.style_tags,
+            style_summary = excluded.style_summary,
+            source_record_id = COALESCE(excluded.source_record_id, team_tactical_profiles.source_record_id),
+            coverage_status = excluded.coverage_status
+        """,
+        (
+            profile["id"],
+            profile["team_id"],
+            profile.get("match_id"),
+            profile.get("formation_tendency"),
+            json_dumps(profile.get("style_tags", [])),
+            profile.get("style_summary"),
+            source_id,
+            profile.get("coverage_status", "unknown"),
+        ),
+    )
+
+
+def upsert_availability_report(
+    conn: sqlite3.Connection,
+    report: dict[str, Any],
+    source_id: str | None = None,
+) -> None:
+    """Insert or replace an availability report (injury/suspension)."""
+    conn.execute(
+        """
+        INSERT INTO team_availability_reports(
+            id, team_id, match_id, player_name, player_id, status, reason,
+            expected_return, impact_rating, source_record_id, valid_from
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            player_name = excluded.player_name,
+            player_id = excluded.player_id,
+            status = excluded.status,
+            reason = excluded.reason,
+            expected_return = excluded.expected_return,
+            impact_rating = excluded.impact_rating,
+            source_record_id = COALESCE(excluded.source_record_id, team_availability_reports.source_record_id),
+            valid_from = excluded.valid_from
+        """,
+        (
+            report["id"],
+            report["team_id"],
+            report.get("match_id"),
+            report.get("player_name"),
+            report.get("player_id"),
+            report.get("status", "unknown"),
+            report.get("reason"),
+            report.get("expected_return"),
+            report.get("impact_rating", "unknown"),
+            source_id,
+            report.get("valid_from", now_iso()),
+        ),
+    )
+
+
+def get_match_lineups(conn: sqlite3.Connection, match_id: str) -> list[dict[str, Any]]:
+    """Return lineup snapshots for a match with player details."""
+    rows = conn.execute(
+        "SELECT * FROM team_lineup_snapshots WHERE match_id = ? ORDER BY team_id",
+        (match_id,),
+    ).fetchall()
+    source_ids = {row["source_record_id"] for row in rows if row["source_record_id"]}
+    sources_map = _source_records_map(conn, source_ids)
+    return [
+        {
+            "teamId": row["team_id"],
+            "lineupType": row["lineup_type"],
+            "formation": row["formation"],
+            "starters": json_loads(row["starters"], []),
+            "bench": json_loads(row["bench"], []),
+            "captain": row["captain"],
+            "confidence": row["confidence"],
+            "publishedAt": row["published_at"],
+            "fetchedAt": row["fetched_at"],
+            "source": _source_record_from_row(sources_map.get(row["source_record_id"])),
+        }
+        for row in rows
+    ]
+
+
+def get_match_tactics(conn: sqlite3.Connection, match_id: str) -> list[dict[str, Any]]:
+    """Return tactical profiles for a match."""
+    rows = conn.execute(
+        "SELECT * FROM team_tactical_profiles WHERE match_id = ? ORDER BY team_id",
+        (match_id,),
+    ).fetchall()
+    source_ids = {row["source_record_id"] for row in rows if row["source_record_id"]}
+    sources_map = _source_records_map(conn, source_ids)
+    return [
+        {
+            "teamId": row["team_id"],
+            "formationTendency": row["formation_tendency"],
+            "styleTags": json_loads(row["style_tags"], []),
+            "styleSummary": row["style_summary"],
+            "coverageStatus": row["coverage_status"],
+            "source": _source_record_from_row(sources_map.get(row["source_record_id"])),
+        }
+        for row in rows
+    ]
+
+
+# ── API-Football player stats ────────────────────────────────────────────
+
+
+def upsert_apifootball_player_stats(
+    conn: sqlite3.Connection,
+    stats: list[dict[str, Any]],
+    fetched_at: str,
+) -> int:
+    """Insert or replace API-Football player stats for a fixture.
+
+    Clears existing stats for the same fixture before inserting.
+    Returns count of inserted rows.
+    """
+    if not stats:
+        return 0
+
+    fixture_api_id = stats[0].get("fixtureApiId")
+    if fixture_api_id is None:
+        return 0
+
+    conn.execute(
+        "DELETE FROM apifootball_player_stats WHERE fixture_api_id = ?",
+        (fixture_api_id,),
+    )
+
+    inserted = 0
+    for s in stats:
+        stat_data = s.get("stats") or {}
+        conn.execute(
+            """
+            INSERT INTO apifootball_player_stats(
+                id, fixture_api_id, team_api_id, team_name,
+                player_api_id, player_name, position, jersey_number,
+                minutes_played, rating, captain, substitute,
+                stats_json, fetched_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"apifs_{fixture_api_id}_{s.get('playerId', '')}",
+                fixture_api_id,
+                int(s.get("teamId") or 0),
+                str(s.get("teamName") or ""),
+                int(s.get("playerId") or 0),
+                str(s.get("playerName") or ""),
+                str(s.get("position") or ""),
+                s.get("number"),
+                s.get("minutes"),
+                str(s.get("rating") or ""),
+                1 if s.get("captain") else 0,
+                1 if s.get("substitute") else 0,
+                json_dumps(stat_data),
+                fetched_at,
+            ),
+        )
+        inserted += 1
+
+    return inserted
+
+
+def get_apifootball_player_stats(
+    conn: sqlite3.Connection,
+    fixture_api_id: int,
+) -> list[dict[str, Any]]:
+    """Return player stats for an API-Football fixture."""
+    rows = conn.execute(
+        "SELECT * FROM apifootball_player_stats WHERE fixture_api_id = ? ORDER BY team_name, minutes_played DESC",
+        (fixture_api_id,),
+    ).fetchall()
+    return [
+        {
+            "teamId": row["team_api_id"],
+            "teamName": row["team_name"],
+            "playerId": row["player_api_id"],
+            "playerName": row["player_name"],
+            "position": row["position"],
+            "number": row["jersey_number"],
+            "minutes": row["minutes_played"],
+            "rating": row["rating"],
+            "captain": bool(row["captain"]),
+            "substitute": bool(row["substitute"]),
+            "stats": json_loads(row["stats_json"], {}),
+        }
+        for row in rows
+    ]
+
+
+def list_apifootball_fixture_ids(conn: sqlite3.Connection) -> list[int]:
+    """Return distinct API-Football fixture IDs with stored stats."""
+    rows = conn.execute(
+        "SELECT DISTINCT fixture_api_id FROM apifootball_player_stats ORDER BY fixture_api_id"
+    ).fetchall()
+    return [row["fixture_api_id"] for row in rows]
