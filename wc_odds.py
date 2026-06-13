@@ -36,7 +36,7 @@ ODDS_API_DEFAULT_SPORT_KEY = "soccer_fifa_world_cup"
 ODDS_API_DEFAULT_REGIONS = "us"
 ODDS_API_DEFAULT_MARKETS = "h2h,spreads,totals"
 ODDS_API_DEFAULT_ODDS_FORMAT = "american"
-ODDS_API_CACHE_TTL_SECONDS = 3600
+ODDS_API_CACHE_TTL_SECONDS = 6 * 60 * 60
 ODDS_API_STALE_GRACE_SECONDS = 15 * 60
 COUNTRY_NAME_ALIASES = {
     "bosnia herzegovina": {"bosnia and herzegovina"},
@@ -90,6 +90,22 @@ def fetch_the_odds_api_events(
     cache_key = _odds_api_cache_key(config, window_from, window_to)
     cached = _read_odds_api_cache(cache_key)
     if cached and _cache_age_seconds(cached) <= int(cached.get("ttl", config["cacheTtlSeconds"])):
+        cached_status = cached.get("status") or ("ok" if cached.get("data") else "empty")
+        if cached_status in {"error", "empty"}:
+            source = _odds_source_info(
+                f"{ODDS_API_SOURCE_KEY}-cache",
+                cached_status,
+                cached.get("message"),
+                fetched_at=cached.get("fetchedAt"),
+                quota=cached.get("quota"),
+                code=cached.get("code"),
+                credential_count=cached.get("credentialCount"),
+            )
+            if cached.get("providerError"):
+                source["providerError"] = cached["providerError"]
+            if cached.get("credentialFailures"):
+                source["credentialFailures"] = cached["credentialFailures"]
+            return list(cached.get("data") or []), source
         return list(cached.get("data") or []), _odds_source_info(
             f"{ODDS_API_SOURCE_KEY}-cache",
             "ok",
@@ -123,19 +139,49 @@ def fetch_the_odds_api_events(
         try:
             response = client.get(url, params=request_params, timeout=float(config["timeoutSeconds"]))
             quota = _quota_headers(response)
+            provider_error = _odds_api_error_context(response)
             if response.status_code == 429:
-                raise OddsProviderError("provider_quota_limited", "The Odds API rate limit or quota was reached.", quota, key_index=index)
+                raise OddsProviderError(
+                    "provider_quota_limited",
+                    "The Odds API rate limit or quota was reached.",
+                    quota,
+                    key_index=index,
+                    provider_error=provider_error,
+                )
             if response.status_code in {401, 403}:
-                raise OddsProviderError("provider_auth_error", "The Odds API rejected the backend key.", quota, key_index=index)
+                error_code = _odds_api_provider_code(provider_error)
+                is_usage_credit_error = error_code in {"OUT_OF_USAGE_CREDITS", "QUOTA_EXCEEDED", "USAGE_QUOTA_REACHED"}
+                raise OddsProviderError(
+                    "provider_quota_limited" if is_usage_credit_error else "provider_auth_error",
+                    "The Odds API usage quota was reached." if is_usage_credit_error else "The Odds API rejected the backend key or subscription.",
+                    quota,
+                    key_index=index,
+                    provider_error=provider_error,
+                )
             if response.status_code >= 400:
-                raise OddsProviderError("provider_error", f"The Odds API returned HTTP {response.status_code}.", quota, key_index=index)
+                raise OddsProviderError(
+                    "provider_error",
+                    f"The Odds API returned HTTP {response.status_code}.",
+                    quota,
+                    key_index=index,
+                    provider_error=provider_error,
+                )
             payload = response.json()
             if not isinstance(payload, list):
                 raise OddsProviderError("provider_error", "The Odds API response was not a list.", quota, key_index=index)
             events = strip_betting_links(payload)
             fetched_at = _now_iso()
-            _write_odds_api_cache(cache_key, events, config["cacheTtlSeconds"], fetched_at, quota)
             status = "ok" if events else "empty"
+            _write_odds_api_cache(
+                cache_key,
+                events,
+                config["cacheTtlSeconds"],
+                fetched_at,
+                quota,
+                status=status,
+                code="provider_empty" if not events else None,
+                credential_count=len(api_keys),
+            )
             source = _odds_source_info(
                 ODDS_API_SOURCE_KEY,
                 status,
@@ -169,6 +215,7 @@ def fetch_the_odds_api_events(
             quota=(getattr(last_error, "quota", None) or cached.get("quota")),
             credential_count=len(api_keys),
         )
+        _attach_provider_error(source, last_error)
         if key_failures:
             source["credentialFailures"] = key_failures
         return list(cached.get("data") or []), source
@@ -180,8 +227,23 @@ def fetch_the_odds_api_events(
         code=getattr(last_error, "code", "provider_error"),
         credential_count=len(api_keys),
     )
+    _attach_provider_error(source, last_error)
     if key_failures:
         source["credentialFailures"] = key_failures
+    if isinstance(last_error, OddsProviderError) and last_error.code in {"provider_quota_limited", "provider_auth_error"}:
+        _write_odds_api_cache(
+            cache_key,
+            [],
+            config["cacheTtlSeconds"],
+            source.get("fetchedAt") or _now_iso(),
+            getattr(last_error, "quota", None),
+            status="error",
+            message=source.get("message"),
+            code=source.get("code"),
+            credential_count=len(api_keys),
+            provider_error=source.get("providerError"),
+            credential_failures=key_failures,
+        )
     return [], source
 
 
@@ -252,12 +314,14 @@ class OddsProviderError(Exception):
         quota: dict[str, str] | None = None,
         *,
         key_index: int | None = None,
+        provider_error: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.quota = quota or {}
         self.key_index = key_index
+        self.provider_error = provider_error or {}
 
 
 def normalize_the_odds_api_odds(
@@ -730,7 +794,6 @@ def normalize_espn_odds(
         "beginnerHelp": beginner_help(),
     }
     _apply_movement_and_persist(primary_market)
-    notices.append({**ONE_PROVIDER_NOTICE, "updatedAt": captured_at})
     return odds_analysis, notices
 
 
@@ -1251,6 +1314,13 @@ def _write_odds_api_cache(
     ttl: int,
     fetched_at: str,
     quota: dict[str, str] | None,
+    *,
+    status: str = "ok",
+    message: str | None = None,
+    code: str | None = None,
+    credential_count: int | None = None,
+    provider_error: dict[str, Any] | None = None,
+    credential_failures: list[dict[str, Any]] | None = None,
 ) -> None:
     CACHE_DIR.mkdir(exist_ok=True)
     prune_cache_dir(CACHE_DIR)
@@ -1258,12 +1328,23 @@ def _write_odds_api_cache(
     payload = {
         "version": ODDS_API_CACHE_VERSION,
         "sourceKey": ODDS_API_SOURCE_KEY,
+        "status": status,
         "createdAt": time.time(),
         "fetchedAt": fetched_at,
         "ttl": ttl,
         "quota": quota or {},
         "data": strip_betting_links(data),
     }
+    if message:
+        payload["message"] = message
+    if code:
+        payload["code"] = code
+    if credential_count is not None:
+        payload["credentialCount"] = credential_count
+    if provider_error:
+        payload["providerError"] = provider_error
+    if credential_failures:
+        payload["credentialFailures"] = credential_failures
     tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
@@ -1285,6 +1366,10 @@ def _quota_headers(response: httpx.Response) -> dict[str, str]:
         "last": headers.get("x-requests-last"),
     }
     return {key: value for key, value in quota.items() if value is not None}
+
+
+def _odds_api_provider_code(provider_error: dict[str, Any] | None) -> str:
+    return str((provider_error or {}).get("providerErrorCode") or "").strip().upper()
 
 
 def _odds_source_info(
@@ -1318,6 +1403,9 @@ def _odds_source_info(
 
 def _provider_error_message(exc: Exception, fallback: str) -> str:
     if isinstance(exc, OddsProviderError):
+        provider_code = exc.provider_error.get("providerErrorCode")
+        if provider_code:
+            return f"{exc.message} ({provider_code})"
         return exc.message
     return fallback
 
@@ -1329,7 +1417,54 @@ def _credential_failure(exc: OddsProviderError, index: int) -> dict[str, Any]:
     }
     if exc.quota:
         failure["quota"] = exc.quota
+    if exc.provider_error:
+        failure["providerError"] = exc.provider_error
     return failure
+
+
+def _attach_provider_error(info: dict[str, Any], exc: Exception | None) -> None:
+    if isinstance(exc, OddsProviderError) and exc.provider_error:
+        info["providerError"] = exc.provider_error
+
+
+def _odds_api_error_context(response: Any) -> dict[str, str]:
+    if getattr(response, "status_code", 200) < 400:
+        return {}
+    try:
+        payload = response.json()
+    except (TypeError, ValueError, json.JSONDecodeError):
+        payload = None
+
+    provider_code = None
+    provider_message = None
+    if isinstance(payload, dict):
+        provider_code = (
+            payload.get("error_code")
+            or payload.get("errorCode")
+            or payload.get("code")
+            or payload.get("error")
+        )
+        provider_message = (
+            payload.get("message")
+            or payload.get("detail")
+            or payload.get("error_description")
+        )
+    elif isinstance(payload, str):
+        provider_message = payload
+
+    context: dict[str, str] = {}
+    if provider_code:
+        context["providerErrorCode"] = _truncate_error_text(provider_code, 80)
+    if provider_message:
+        context["providerErrorMessage"] = _truncate_error_text(provider_message, 240)
+    return context
+
+
+def _truncate_error_text(value: Any, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
 
 
 def _odds_api_keys() -> list[str]:
@@ -1344,11 +1479,19 @@ def _odds_api_keys() -> list[str]:
 def _split_secret_list(value: str | None) -> list[str]:
     if not value:
         return []
-    return [
-        item.strip()
-        for item in re.split(r"[\s,;]+", value)
-        if item.strip()
-    ]
+    items: list[str] = []
+    for raw_item in re.split(r"[\s,;]+", value):
+        item = _strip_wrapping_quotes(raw_item)
+        if item:
+            items.append(item)
+    return items
+
+
+def _strip_wrapping_quotes(value: Any) -> str:
+    text = str(value or "").strip()
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
+        text = text[1:-1].strip()
+    return text
 
 
 def _csv(value: str | None, default: str) -> list[str]:

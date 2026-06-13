@@ -50,7 +50,7 @@ Optional backend-only odds environment variables:
 - `ODDS_API_BOOKMAKERS`: optional comma-separated provider filter; overrides regions
 - `ODDS_API_MARKETS`: optional, defaults to `h2h,spreads,totals`
 - `ODDS_API_ODDS_FORMAT`: optional, defaults to `american`
-- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `3600`; shared backend cache duration for live odds payloads
+- `ODDS_API_CACHE_TTL_SECONDS`: optional, defaults to `21600`; shared backend cache duration for live odds payloads
 - `ODDS_API_TIMEOUT_SECONDS`: optional, defaults to `10`
 
 For local development, `python3 server.py` reads `.env` from the repository root.
@@ -79,11 +79,11 @@ The optional AI explanation endpoint is backend-only. Configure these
 environment variables on the Flask process, never in frontend code:
 
 - `DEEPSEEK_API_KEY`: required for live AI analysis
-- `DEEPSEEK_MODEL`: optional model id, defaults to `deepseek-chat`
+- `DEEPSEEK_MODEL`: optional model id, defaults to `deepseek-v4-pro`
 - `DEEPSEEK_BASE_URL`: optional, defaults to `https://api.deepseek.com`
 - `DEEPSEEK_AI_CACHE_TTL_SECONDS`: optional, defaults to `1800`
 - `DEEPSEEK_TIMEOUT_SECONDS`: optional, defaults to `30`
-- `DEEPSEEK_THINKING`: optional, `enabled` or `disabled`, defaults to `disabled`
+- `DEEPSEEK_THINKING`: optional, `enabled` or `disabled`, defaults to `enabled`
 - `DEEPSEEK_REASONING_EFFORT`: optional, defaults to `high`
 
 The frontend calls only SportsBoard endpoints such as
@@ -134,8 +134,8 @@ that refresh instead of starting more external ESPN/F1 fetches.
 - File cache lives under `cache/`, is ignored by git, and is pruned after 7 days.
 - Whole schedule response cache also lives under `cache/` and follows the same
   7-day retention.
-- Before 05:00 in the selected timezone, the dashboard still treats the previous
-  calendar date as today's sports slate.
+- The dashboard uses the selected timezone's calendar day as today; after 00:00,
+  the next date becomes today.
 
 ## Verification
 

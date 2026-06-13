@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from wc_database import get_connection, initialize_database, transaction, upsert_schedule_events
-from wc_predictions import calculate_prediction, poisson_score_matrix, prediction_for_match
+from wc_database import get_connection, initialize_database, prediction_archive_for_match, transaction, upsert_schedule_events
+from wc_predictions import calculate_prediction, input_hash, poisson_score_matrix, prediction_for_match, stream_prediction_for_match
 
 
 def _event():
@@ -66,6 +66,45 @@ def test_poisson_matrix_is_normalized():
     assert abs(sum(matrix.values()) - 1.0) < 0.000001
 
 
+def test_input_hash_ignores_volatile_source_metadata():
+    inputs = {
+        "modelVersion": "test",
+        "matchId": "wc-cache-1",
+        "homeTeam": "Home",
+        "awayTeam": "Away",
+        "bookmakerMarketPrior": {
+            "probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25},
+            "source": {
+                "fetchedAt": "2026-06-12T00:00:00Z",
+                "expiresAt": "2026-06-12T01:00:00Z",
+                "syncRunId": "sync-a",
+                "rawPayloadHash": "sha256:a",
+            },
+        },
+    }
+    refreshed = {
+        **inputs,
+        "bookmakerMarketPrior": {
+            **inputs["bookmakerMarketPrior"],
+            "source": {
+                "fetchedAt": "2026-06-12T00:30:00Z",
+                "expiresAt": "2026-06-12T01:30:00Z",
+                "syncRunId": "sync-b",
+                "rawPayloadHash": "sha256:b",
+            },
+        },
+    }
+    changed_probability = {
+        **inputs,
+        "bookmakerMarketPrior": {
+            **inputs["bookmakerMarketPrior"],
+            "probabilities": {"home": 0.55, "draw": 0.23, "away": 0.22},
+        },
+    }
+    assert input_hash(inputs) == input_hash(refreshed)
+    assert input_hash(inputs) != input_hash(changed_probability)
+
+
 def test_prediction_for_match_reuses_cached_result(monkeypatch, tmp_path):
     db_path = tmp_path / "sportsboard.sqlite3"
     monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(db_path))
@@ -84,3 +123,90 @@ def test_prediction_for_match_reuses_cached_result(monkeypatch, tmp_path):
     assert second["status"] == "ok"
     assert first["inputHash"] == second["inputHash"]
     assert first["generatedAt"] == second["generatedAt"]
+    with get_connection(db_path) as conn:
+        archive = prediction_archive_for_match(conn, "wc-cache-1")
+    assert archive["status"] == "available"
+    assert archive["archive"]["predictedScore"]["label"] == first["primaryScore"]["label"]
+
+
+def test_prediction_archive_compares_against_final_score(monkeypatch, tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(db_path))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    initialize_database(db_path)
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [_event()],
+                source={"source": "test-provider", "status": "ok", "fetchedAt": "2026-06-12T00:00:00Z"},
+            )
+    prediction = prediction_for_match("wc-cache-1")
+    predicted = prediction["primaryScore"]
+    final_event = {
+        **_event(),
+        "status": "final",
+        "home": {**_event()["home"], "score": predicted["homeGoals"] + 1},
+        "away": {**_event()["away"], "score": predicted["awayGoals"]},
+    }
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [final_event],
+                source={"source": "test-provider", "status": "ok", "fetchedAt": "2026-06-13T06:00:00Z"},
+            )
+        archive = prediction_archive_for_match(conn, "wc-cache-1")
+
+    assert archive["actualScore"]["homeGoals"] == predicted["homeGoals"] + 1
+    assert archive["archive"]["predictedScore"]["homeGoals"] == predicted["homeGoals"]
+    assert archive["comparison"]["exactScore"] is False
+    assert archive["comparison"]["totalGoalError"] == 1
+
+
+def test_stream_prediction_can_force_refresh_cached_result(monkeypatch, tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(db_path))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    initialize_database(db_path)
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [_event()],
+                source={"source": "test-provider", "status": "ok", "fetchedAt": "2026-06-12T00:00:00Z"},
+            )
+    cached = prediction_for_match("wc-cache-1")
+    calls = {"count": 0}
+
+    def fake_stream(_context):
+        calls["count"] += 1
+        yield {
+            "type": "judgement",
+            "data": {
+                "aiStatus": "ready",
+                "headline": "forced refresh",
+                "primaryScore": {"label": "2-0", "homeGoals": 2, "awayGoals": 0, "source": "ai_judgement", "confidenceLabel": "moderate"},
+                "upsetScore": {"label": "0-1", "homeGoals": 0, "awayGoals": 1, "source": "ai_judgement", "confidenceLabel": "moderate"},
+                "pickType": "favorite",
+                "reasoning": ["forced stream"],
+                "commonScript": {"score": "2-0", "poissonProb": 0.1},
+                "upsetScript": {"score": "0-1", "poissonProb": 0.05},
+                "riskNotes": [],
+                "dataNotes": [],
+                "citedSignals": [],
+                "responsibleUseText": "赔率仅供参考，不构成操作建议。",
+            },
+        }
+
+    monkeypatch.setattr("wc_ai_analysis.stream_score_judgement", fake_stream)
+    hit_events = list(stream_prediction_for_match("wc-cache-1"))
+    assert hit_events[-1]["cacheStatus"] == "hit"
+    assert hit_events[-1]["prediction"]["generatedAt"] == cached["generatedAt"]
+    assert calls["count"] == 0
+
+    forced_events = list(stream_prediction_for_match("wc-cache-1", force=True))
+    assert forced_events[0]["type"] == "baseline"
+    assert forced_events[-1]["cacheStatus"] == "miss"
+    assert forced_events[-1]["prediction"]["headline"] == "forced refresh"
+    assert calls["count"] == 1

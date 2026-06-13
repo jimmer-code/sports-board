@@ -1,10 +1,11 @@
+import json
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, jsonify, redirect, request, send_from_directory
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory, stream_with_context
 
 
 DEFAULT_SPORTS = ("nba", "mlb", "wc", "tennis", "f1")
@@ -217,6 +218,53 @@ def api_world_cup_prediction(match_id):
     if status == "not_found":
         return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
     return jsonify(_wc_contract_response({"prediction": result})), 200 if status != "failed" else 502
+
+
+@app.route("/api/world-cup/matches/<match_id>/prediction/archive")
+def api_world_cup_prediction_archive(match_id):
+    from wc_database import get_connection, initialize_database, prediction_archive_for_match
+
+    initialize_database()
+    with get_connection() as conn:
+        payload = prediction_archive_for_match(conn, match_id)
+    if payload.get("status") == "match_not_found":
+        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
+    return jsonify(_wc_contract_response({"predictionArchive": payload}))
+
+
+@app.route("/api/world-cup/matches/<match_id>/prediction/stream")
+def api_world_cup_prediction_stream(match_id):
+    from wc_predictions import stream_prediction_for_match
+
+    force = str(request.args.get("force") or "").strip().lower() in {"1", "true", "yes"}
+
+    def emit(event_type: str, payload: dict[str, Any]) -> str:
+        return f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    @stream_with_context
+    def generate():
+        yield emit("status", {"message": "started"})
+        for item in stream_prediction_for_match(match_id, force=force):
+            item_type = item.get("type") or "message"
+            if item_type == "thinking_delta":
+                continue
+            if item_type == "content_delta":
+                yield emit("content", {"text": item.get("text", "")})
+            elif item_type == "provider_error":
+                yield emit("provider_error", item.get("data") or {})
+            elif item_type == "baseline":
+                yield emit("baseline", item)
+            elif item_type == "final":
+                yield emit("final", {"prediction": item.get("prediction"), "cacheStatus": item.get("cacheStatus")})
+            else:
+                yield emit("message", item)
+        yield emit("done", {"message": "done"})
+
+    return Response(
+        generate(),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.route("/api/world-cup/matches/<match_id>/polymarket")

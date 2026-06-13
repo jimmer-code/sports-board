@@ -15,6 +15,9 @@ from zoneinfo import ZoneInfo
 ROOT_DIR = Path(__file__).resolve().parent
 MIGRATIONS_DIR = ROOT_DIR / "migrations" / "world_cup"
 DEFAULT_DB_PATH = ROOT_DIR / "instance" / "sportsboard.sqlite3"
+WC_DATA_DIR = ROOT_DIR / "data" / "wc"
+TEAM_PROFILE_PATH = WC_DATA_DIR / "team_profiles.json"
+TEAM_COVERAGE_PATH = WC_DATA_DIR / "team_profile_coverage.json"
 
 
 class WorldCupDatabaseError(RuntimeError):
@@ -53,6 +56,7 @@ def initialize_database(path: str | os.PathLike[str] | None = None) -> dict[str,
     conn = get_connection(path)
     try:
         apply_migrations(conn)
+        seed_expected_world_cup_teams(conn)
         return database_status(conn)
     finally:
         conn.close()
@@ -266,6 +270,201 @@ def upsert_source_record(
         ),
     )
     return source_id
+
+
+def seed_expected_world_cup_teams(conn: sqlite3.Connection) -> dict[str, int]:
+    """Seed the expected tournament team shells from source-reviewed team data."""
+    if not TEAM_COVERAGE_PATH.exists():
+        return {"seen": 0, "inserted": 0, "updated": 0}
+    coverage_payload = json_loads(TEAM_COVERAGE_PATH.read_text(encoding="utf-8"), {})
+    profile_payload = json_loads(TEAM_PROFILE_PATH.read_text(encoding="utf-8"), {}) if TEAM_PROFILE_PATH.exists() else {}
+    coverage_items = [item for item in coverage_payload.get("teams") or [] if isinstance(item, dict) and item.get("teamId")]
+    profiles = {
+        str(item.get("teamId")).upper(): item
+        for item in profile_payload.get("profiles") or []
+        if isinstance(item, dict) and item.get("teamId")
+    }
+    if not coverage_items:
+        return {"seen": 0, "inserted": 0, "updated": 0}
+
+    payload_hash = "sha256:" + hashlib.sha256(
+        json_dumps({
+            "coverage": coverage_payload,
+            "profiles": profile_payload,
+        }).encode("utf-8")
+    ).hexdigest()
+    seen = inserted = updated = 0
+    now = now_iso()
+    with transaction(conn):
+        source_id = upsert_source_record(
+            conn,
+            provider="sportsboard_seed",
+            source=str(profile_payload.get("source") or "World Cup team profile coverage"),
+            sync_run_id=None,
+            source_url="https://inside.fifa.com/fifa-world-ranking/men",
+            retrieval_method="reviewed_public_page",
+            sync_cadence="manual",
+            fetched_at=str(coverage_payload.get("updatedAt") or profile_payload.get("updatedAt") or now_iso()),
+            freshness="fresh",
+            confidence="medium",
+            raw_payload_hash=payload_hash,
+            notes="Source-reviewed 48-team identity and profile coverage seed; not odds, schedule, or UI fixture data.",
+        )
+        for coverage in coverage_items:
+            seen += 1
+            code = str(coverage.get("teamId") or "").upper().strip()
+            profile = profiles.get(code, {})
+            team_id = "team_" + _slug(code)
+            existing = conn.execute("SELECT id, provider_ids FROM world_cup_teams WHERE id = ?", (team_id,)).fetchone()
+            display_name = str(profile.get("displayName") or coverage.get("displayName") or code)
+            short_name = _string_or_none(profile.get("shortName") or code)
+            aliases = _dedupe_strings([
+                display_name,
+                short_name,
+                code,
+                *(profile.get("aliases") or []),
+            ])
+            provider_ids = {"fifaCode": code}
+            if existing:
+                existing_provider_ids = json_loads(existing["provider_ids"], {})
+                if isinstance(existing_provider_ids, dict):
+                    provider_ids = {**existing_provider_ids, **provider_ids}
+            conn.execute(
+                """
+                INSERT INTO world_cup_teams(
+                    id, display_name, short_name, country_code, aliases, provider_ids,
+                    group_name, qualification_status, active, source_record_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    short_name = excluded.short_name,
+                    country_code = excluded.country_code,
+                    aliases = excluded.aliases,
+                    provider_ids = excluded.provider_ids,
+                    group_name = excluded.group_name,
+                    qualification_status = excluded.qualification_status,
+                    active = 1,
+                    source_record_id = excluded.source_record_id,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    team_id,
+                    display_name,
+                    short_name,
+                    _string_or_none(profile.get("countryCode") or code),
+                    json_dumps(aliases),
+                    json_dumps(provider_ids),
+                    _string_or_none(coverage.get("group") or profile.get("group")),
+                    _string_or_none(coverage.get("qualifiedStatus") or "qualified"),
+                    source_id,
+                    now,
+                    now,
+                ),
+            )
+            for alias in aliases:
+                conn.execute(
+                    "INSERT OR IGNORE INTO world_cup_team_aliases(team_id, alias) VALUES (?, ?)",
+                    (team_id, alias),
+                )
+            _upsert_seed_profile_rows(conn, team_id, profile, coverage, source_id, now)
+            if existing:
+                updated += 1
+            else:
+                inserted += 1
+    return {"seen": seen, "inserted": inserted, "updated": updated}
+
+
+def _upsert_seed_profile_rows(
+    conn: sqlite3.Connection,
+    team_id: str,
+    profile: dict[str, Any],
+    coverage: dict[str, Any],
+    source_id: str,
+    now: str,
+) -> None:
+    coverage_status = _strength_coverage_status(coverage, profile)
+    conn.execute(
+        """
+        INSERT INTO team_strength_profiles(
+            id, team_id, fifa_rank, fifa_points, recent_form_summary,
+            recent_matches_count, world_cup_history, coverage_status,
+            source_record_id, valid_from
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            fifa_rank = excluded.fifa_rank,
+            fifa_points = excluded.fifa_points,
+            recent_form_summary = excluded.recent_form_summary,
+            recent_matches_count = excluded.recent_matches_count,
+            world_cup_history = excluded.world_cup_history,
+            coverage_status = excluded.coverage_status,
+            source_record_id = excluded.source_record_id,
+            valid_from = excluded.valid_from
+        """,
+        (
+            f"strength_{team_id}",
+            team_id,
+            _int_or_none(profile.get("fifaRank")),
+            _float_or_none(profile.get("fifaPoints")),
+            "; ".join(str(item) for item in (profile.get("recentForm") or []) if item),
+            len(profile.get("recentForm") or []),
+            json_dumps(profile.get("worldCupHistory") or {}),
+            coverage_status,
+            source_id,
+            now,
+        ),
+    )
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO team_availability_reports(
+            id, team_id, status, impact_rating, source_record_id, valid_from
+        ) VALUES (?, ?, 'unknown', 'unknown', ?, ?)
+        """,
+        (f"availability_{team_id}", team_id, source_id, now),
+    )
+    conn.execute(
+        """
+        INSERT INTO team_tactical_profiles(
+            id, team_id, style_tags, style_summary, source_record_id, coverage_status
+        ) VALUES (?, ?, '[]', NULL, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            source_record_id = excluded.source_record_id,
+            coverage_status = excluded.coverage_status
+        """,
+        (
+            f"tactics_{team_id}",
+            team_id,
+            source_id,
+            "partial" if coverage.get("styleStatus") == "partial" else "unknown",
+        ),
+    )
+
+
+def _strength_coverage_status(coverage: dict[str, Any], profile: dict[str, Any]) -> str:
+    if not profile:
+        return "missing"
+    statuses = {
+        str(coverage.get("rankingStatus") or ""),
+        str(coverage.get("recentFormStatus") or ""),
+        str(coverage.get("historyStatus") or ""),
+    }
+    if "complete" in statuses and "fresh" in statuses and "partial" not in statuses and "planned" not in statuses:
+        return "complete"
+    return "partial"
+
+
+def _dedupe_strings(values: list[Any]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(text)
+    return result
 
 
 def upsert_schedule_events(
@@ -888,6 +1087,14 @@ def serialize_match(conn: sqlite3.Connection, row: sqlite3.Row, *, detail: bool)
         }
         payload["modelInputs"] = {"status": "available" if payload["marketPrior"] else "data_insufficient"}
         payload["polymarketSignals"] = list_polymarket_signals(conn, row["id"])
+        archive = latest_score_prediction_archive(conn, row["id"])
+        actual = _actual_score_from_match_row(row)
+        payload["predictionArchive"] = {
+            "status": "available" if archive else "no_archive",
+            "archive": archive,
+            "actualScore": actual,
+            "comparison": _score_prediction_comparison(archive, actual) if archive and actual else None,
+        }
     return payload
 
 
@@ -984,6 +1191,98 @@ def latest_market_prior(conn: sqlite3.Connection, match_id: str) -> dict[str, An
         "createdAt": row["created_at"],
         "source": _source_record_from_row(source_row),
     }
+
+
+def archive_score_prediction(
+    conn: sqlite3.Connection,
+    match_id: str,
+    prediction_result_id: str | None,
+    result: dict[str, Any],
+) -> str | None:
+    if result.get("status") != "ok":
+        return None
+    primary = _prediction_primary_score(result)
+    if not primary:
+        return None
+    input_hash = str(result.get("inputHash") or "").strip()
+    if not input_hash:
+        return None
+    generated_at = str(result.get("generatedAt") or now_iso())
+    archive_id = "score_archive_" + hashlib.sha1(
+        f"{match_id}|{input_hash}|{generated_at}".encode("utf-8")
+    ).hexdigest()[:20]
+    conn.execute(
+        """
+        INSERT INTO score_prediction_archives(
+            id, match_id, prediction_result_id, input_hash, model_version,
+            ai_status, pick_type, predicted_score_label,
+            predicted_home_goals, predicted_away_goals, predicted_source,
+            generated_at, archived_at, prediction_snapshot
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(match_id, input_hash) DO UPDATE SET
+            prediction_result_id = excluded.prediction_result_id,
+            model_version = excluded.model_version,
+            ai_status = excluded.ai_status,
+            pick_type = excluded.pick_type,
+            predicted_score_label = excluded.predicted_score_label,
+            predicted_home_goals = excluded.predicted_home_goals,
+            predicted_away_goals = excluded.predicted_away_goals,
+            predicted_source = excluded.predicted_source,
+            generated_at = excluded.generated_at,
+            archived_at = excluded.archived_at,
+            prediction_snapshot = excluded.prediction_snapshot
+        """,
+        (
+            archive_id,
+            match_id,
+            prediction_result_id,
+            input_hash,
+            str(result.get("modelVersion") or "unknown"),
+            str(result.get("aiStatus") or "unknown"),
+            _string_or_none(result.get("pickType")),
+            primary["label"],
+            primary["homeGoals"],
+            primary["awayGoals"],
+            _string_or_none(primary.get("source")),
+            generated_at,
+            now_iso(),
+            json_dumps(result),
+        ),
+    )
+    return archive_id
+
+
+def latest_score_prediction_archive(conn: sqlite3.Connection, match_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT *
+        FROM score_prediction_archives
+        WHERE match_id = ?
+        ORDER BY archived_at DESC, generated_at DESC
+        LIMIT 1
+        """,
+        (match_id,),
+    ).fetchone()
+    return _score_prediction_archive_from_row(row) if row else None
+
+
+def prediction_archive_for_match(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM world_cup_matches WHERE id = ?", (match_id,)).fetchone()
+    if not row:
+        return {"status": "match_not_found", "matchId": match_id, "archive": None, "actualScore": None, "comparison": None}
+    archive = latest_score_prediction_archive(conn, match_id)
+    actual = _actual_score_from_match_row(row)
+    payload = {
+        "status": "available" if archive else "no_archive",
+        "matchId": match_id,
+        "matchStatus": row["status"],
+        "homeTeam": get_team(conn, row["home_team_id"]) if row["home_team_id"] else None,
+        "awayTeam": get_team(conn, row["away_team_id"]) if row["away_team_id"] else None,
+        "actualScore": actual,
+        "archive": archive,
+        "comparison": _score_prediction_comparison(archive, actual) if archive and actual else None,
+    }
+    return payload
 
 
 def list_polymarket_signals(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
@@ -1514,6 +1813,104 @@ def _team_detail_status(conn: sqlite3.Connection, team_id: str | None) -> dict[s
     }
 
 
+def _prediction_primary_score(result: dict[str, Any]) -> dict[str, Any] | None:
+    score = result.get("primaryScore") or result.get("primaryScoreline")
+    if not isinstance(score, dict):
+        return None
+    home_goals = _int_or_none(score.get("homeGoals"))
+    away_goals = _int_or_none(score.get("awayGoals"))
+    label = _string_or_none(score.get("label") or score.get("score"))
+    if label and (home_goals is None or away_goals is None):
+        match = re.match(r"^(\d{1,2})-(\d{1,2})$", label)
+        if match:
+            home_goals = int(match.group(1))
+            away_goals = int(match.group(2))
+    if home_goals is None or away_goals is None:
+        return None
+    label = label or f"{home_goals}-{away_goals}"
+    return {
+        "label": label,
+        "homeGoals": home_goals,
+        "awayGoals": away_goals,
+        "source": score.get("source"),
+    }
+
+
+def _score_prediction_archive_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "matchId": row["match_id"],
+        "predictionResultId": row["prediction_result_id"],
+        "inputHash": row["input_hash"],
+        "modelVersion": row["model_version"],
+        "aiStatus": row["ai_status"],
+        "pickType": row["pick_type"],
+        "predictedScore": {
+            "label": row["predicted_score_label"],
+            "homeGoals": row["predicted_home_goals"],
+            "awayGoals": row["predicted_away_goals"],
+            "source": row["predicted_source"],
+        },
+        "generatedAt": row["generated_at"],
+        "archivedAt": row["archived_at"],
+        "predictionSnapshot": json_loads(row["prediction_snapshot"], {}),
+    }
+
+
+def _actual_score_from_match_row(row: sqlite3.Row) -> dict[str, Any] | None:
+    home_goals = _int_or_none(row["home_score"])
+    away_goals = _int_or_none(row["away_score"])
+    if home_goals is None or away_goals is None:
+        return None
+    return {
+        "label": f"{home_goals}-{away_goals}",
+        "homeGoals": home_goals,
+        "awayGoals": away_goals,
+        "status": row["status"],
+    }
+
+
+def _score_prediction_comparison(
+    archive: dict[str, Any],
+    actual: dict[str, Any],
+) -> dict[str, Any]:
+    predicted = archive.get("predictedScore") or {}
+    predicted_home = int(predicted["homeGoals"])
+    predicted_away = int(predicted["awayGoals"])
+    actual_home = int(actual["homeGoals"])
+    actual_away = int(actual["awayGoals"])
+    total_goal_error = abs(predicted_home - actual_home) + abs(predicted_away - actual_away)
+    predicted_outcome = _outcome_from_score(predicted_home, predicted_away)
+    actual_outcome = _outcome_from_score(actual_home, actual_away)
+    exact = predicted_home == actual_home and predicted_away == actual_away
+    outcome_matched = predicted_outcome == actual_outcome
+    if exact:
+        summary = "比分完全命中。"
+    elif outcome_matched:
+        summary = f"赛果方向命中，比分差 {total_goal_error} 球。"
+    else:
+        summary = f"赛果方向未命中，比分差 {total_goal_error} 球。"
+    return {
+        "exactScore": exact,
+        "outcomeMatched": outcome_matched,
+        "predictedOutcome": predicted_outcome,
+        "actualOutcome": actual_outcome,
+        "homeGoalError": abs(predicted_home - actual_home),
+        "awayGoalError": abs(predicted_away - actual_away),
+        "totalGoalError": total_goal_error,
+        "goalDifferenceError": abs((predicted_home - predicted_away) - (actual_home - actual_away)),
+        "summary": summary,
+    }
+
+
+def _outcome_from_score(home_goals: int, away_goals: int) -> str:
+    if home_goals > away_goals:
+        return "home"
+    if home_goals < away_goals:
+        return "away"
+    return "draw"
+
+
 def _team_id(team: dict[str, Any]) -> str:
     value = team.get("code") or team.get("abbreviation") or team.get("name") or team.get("displayName") or "unknown"
     return "team_" + _slug(str(value))
@@ -1560,6 +1957,13 @@ def _string_or_none(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _float_or_none(value: Any) -> float | None:

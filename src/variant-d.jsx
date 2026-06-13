@@ -1292,6 +1292,7 @@ function WorldCupAnalysisPanel({ event, color }) {
   const sourceSummary = odds?.sourceSummary || {};
   const sourceCount = sourceSummary.bookmakerCount || primary.bookmakerCount;
   const disagreement = primary.disagreement;
+  const sourceMeta = formatWorldCupOddsSourceMeta(sourceCount, disagreement);
   return (
     <section className="vd-wc-poly vd-wc-odds" aria-label="世界杯赔率">
       <div className="vd-wc-poly-head">
@@ -1319,10 +1320,10 @@ function WorldCupAnalysisPanel({ event, color }) {
 
       <WorldCupDataQualityNotices notices={event.dataQuality || []} />
 
-      {odds && (
+      {odds && sourceMeta && (
         <div className="vd-wc-odds-footer">
           <div className="vd-wc-odds-source-meta">
-            {sourceCount || '-'} 家平台 · {formatWorldCupDisagreement(disagreement)}
+            {sourceMeta}
           </div>
         </div>
       )}
@@ -2119,45 +2120,133 @@ function WorldCupPolymarketPanel({ event }) {
 }
 
 function WorldCupScorePrediction({ event, color, scheduleContext }) {
-  const [state, setState] = React.useState({ status: 'idle', data: null, error: null });
+  const [state, setState] = React.useState({ status: 'idle', data: null, error: null, streaming: null });
   React.useEffect(() => {
-    setState({ status: 'idle', data: null, error: null });
+    setState({ status: 'idle', data: null, error: null, streaming: null });
   }, [event.id]);
 
+  const isFinal = event.status === 'final';
   const loading = state.status === 'loading';
   const hasData = state.data !== null;
-  const canRequest = !loading;
+  const canRequest = !loading && !isFinal;
   const requestPrediction = async () => {
     if (!canRequest) return;
-    setState({ status: 'loading', data: null, error: null });
+    const requestStartedAt = Date.now();
+    setState({ status: 'loading', data: null, error: null, streaming: { content: '', status: 'thinking' } });
     try {
-      const resp = await fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}/prediction`);
-      const data = await resp.json().catch(() => ({}));
-      const prediction = data.data?.prediction || data.prediction;
-      if (resp.ok && prediction) {
-        setState({ status: prediction.status || 'success', data: prediction, error: null });
+      const resp = await fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}/prediction/stream`, {
+        headers: { Accept: 'text/event-stream' },
+      });
+      if (!resp.ok || !resp.body) throw new Error('stream_unavailable');
+      let finalPrediction = null;
+      let finalCacheStatus = null;
+      await readWorldCupPredictionStream(resp, ({ event: streamEvent, data }) => {
+        if (streamEvent === 'content') {
+          setState((prev) => ({
+            ...prev,
+            streaming: {
+              ...(prev.streaming || {}),
+              status: 'answering',
+              content: `${prev.streaming?.content || ''}${data.text || ''}`,
+            },
+          }));
+        } else if (streamEvent === 'baseline') {
+          setState((prev) => ({
+            ...prev,
+            streaming: { ...(prev.streaming || {}), status: 'thinking' },
+          }));
+        } else if (streamEvent === 'provider_error') {
+          setState((prev) => ({
+            ...prev,
+            streaming: {
+              ...(prev.streaming || {}),
+              status: 'fallback',
+              error: data.message,
+            },
+          }));
+        } else if (streamEvent === 'final') {
+          finalPrediction = data.prediction;
+          finalCacheStatus = data.cacheStatus;
+        }
+      });
+      if (finalPrediction) {
+        if (finalPrediction.status === 'in_progress') {
+          setState({
+            status: 'in_progress',
+            data: null,
+            error: {
+              code: 'in_progress',
+              message: finalPrediction.message || 'AI 正在生成这场比赛的预测，请稍等片刻。',
+              retryable: true,
+              dataLimitations: [],
+            },
+            streaming: null,
+          });
+          return;
+        }
+        if (finalCacheStatus === 'hit') {
+          await playCachedWorldCupPredictionDraft(finalPrediction, event, setState, requestStartedAt);
+        }
+        setState({
+          status: finalPrediction.status || 'success',
+          data: { ...finalPrediction, cacheStatus: finalCacheStatus },
+          error: null,
+          streaming: null,
+        });
         return;
       }
-      setState({
-        status: data.data?.prediction?.status || data.status || 'failed',
-        data: null,
-        error: {
-          code: data.error?.code || data.data?.prediction?.error?.code || 'failed',
-          message: data.error?.message || data.data?.prediction?.error?.message || '比分预测暂时不可用。',
-          retryable: data.error?.retryable !== false,
-          dataLimitations: data.data?.prediction?.dataWarnings || data.dataLimitations || [],
-        },
-      });
-    } catch {
-      setState({
-        status: 'failed',
-        data: null,
-        error: { code: 'network_error', message: '连不上服务，请稍后再试。', retryable: true, dataLimitations: [] },
-      });
+      throw new Error('stream_missing_final');
+    } catch (streamError) {
+      try {
+        const resp = await fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}/prediction`);
+        const data = await resp.json().catch(() => ({}));
+        const prediction = data.data?.prediction || data.prediction;
+        if (resp.ok && prediction) {
+          if (prediction.status === 'in_progress') {
+            setState({
+              status: 'in_progress',
+              data: null,
+              error: {
+                code: 'in_progress',
+                message: prediction.message || 'AI 正在生成这场比赛的预测，请稍等片刻。',
+                retryable: true,
+                dataLimitations: [],
+              },
+              streaming: null,
+            });
+            return;
+          }
+          await playCachedWorldCupPredictionDraft(prediction, event, setState, requestStartedAt);
+          setState({ status: prediction.status || 'success', data: prediction, error: null, streaming: null });
+          return;
+        }
+        setState({
+          status: data.data?.prediction?.status || data.status || 'failed',
+          data: null,
+          error: {
+            code: data.error?.code || data.data?.prediction?.error?.code || 'failed',
+            message: data.error?.message || data.data?.prediction?.error?.message || '比分预测暂时不可用。',
+            retryable: data.error?.retryable !== false,
+            dataLimitations: data.data?.prediction?.dataWarnings || data.dataLimitations || [],
+          },
+          streaming: null,
+        });
+      } catch {
+        setState({
+          status: 'failed',
+          data: null,
+          error: { code: 'network_error', message: '连不上服务，请稍后再试。', retryable: true, dataLimitations: [] },
+          streaming: null,
+        });
+      }
     }
   };
 
   const buttonLabel = loading ? '正在算...' : hasData ? '重新算一下' : '猜个比分';
+
+  if (isFinal) {
+    return <WorldCupFinalScoreNotice event={event} />;
+  }
 
   return (
     <div className="vd-wc-prediction">
@@ -2177,7 +2266,10 @@ function WorldCupScorePrediction({ event, color, scheduleContext }) {
           {buttonLabel}
         </button>
       </div>
-      {loading && (
+      {loading && state.streaming && (
+        <WorldCupPredictionStreamPreview stream={state.streaming} />
+      )}
+      {loading && !state.streaming && (
         <div className="vd-wc-prediction-skeleton" aria-busy="true">
           <div className="vd-wc-prediction-skel-line vd-wc-prediction-skel-line-lg" />
           <div className="vd-wc-prediction-skel-line" />
@@ -2186,6 +2278,269 @@ function WorldCupScorePrediction({ event, color, scheduleContext }) {
       )}
       {state.error && <WorldCupScorePredictionError error={state.error} status={state.status} />}
       {state.data && <WorldCupScorePredictionResult result={state.data} event={event} />}
+    </div>
+  );
+}
+
+function WorldCupFinalScoreNotice({ event }) {
+  const [archiveState, setArchiveState] = React.useState({ status: 'loading', data: null, error: null });
+  React.useEffect(() => {
+    let cancelled = false;
+    setArchiveState({ status: 'loading', data: null, error: null });
+    fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}/prediction/archive`)
+      .then(async (resp) => {
+        const body = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`);
+        return body.data?.predictionArchive || body.predictionArchive;
+      })
+      .then((data) => {
+        if (!cancelled) setArchiveState({ status: 'success', data, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) setArchiveState({ status: 'failed', data: null, error: err.message || '预测归档暂不可用' });
+      });
+    return () => { cancelled = true; };
+  }, [event.id]);
+
+  const homeLabel = displayTeamName(event.home);
+  const awayLabel = displayTeamName(event.away);
+  const archive = archiveState.data?.archive;
+  const comparison = archiveState.data?.comparison;
+  const actualScore = archiveState.data?.actualScore || worldCupActualScoreFromEvent(event);
+  const hasScore = Boolean(actualScore);
+  return (
+    <div className="vd-wc-prediction vd-wc-prediction-final">
+      <div className="vd-wc-prediction-head">
+        <div>
+          <div className="vd-eyebrow">比分预测</div>
+          <div className="vd-wc-prediction-sub">比赛已经结束，展示真实比分和赛前归档预测的差距。</div>
+        </div>
+        <span className="vd-wc-prediction-final-badge">终场</span>
+      </div>
+      {archive || hasScore ? (
+        <div className="vd-wc-prediction-final-stack">
+          {archive && (
+            <WorldCupFinalScoreLine
+              label="AI 归档"
+              score={archive.predictedScore}
+              homeLabel={homeLabel}
+              awayLabel={awayLabel}
+            />
+          )}
+          {hasScore && (
+            <WorldCupFinalScoreLine
+              label="真实比分"
+              score={actualScore}
+              homeLabel={homeLabel}
+              awayLabel={awayLabel}
+              strong
+            />
+          )}
+        </div>
+      ) : (
+        <div className="vd-wc-prediction-state">最终比分还没有同步完成。</div>
+      )}
+      {comparison ? (
+        <div className={'vd-wc-prediction-compare ' + (comparison.exactScore ? 'vd-wc-prediction-compare-hit' : comparison.outcomeMatched ? 'vd-wc-prediction-compare-close' : 'vd-wc-prediction-compare-miss')}>
+          <strong>{formatWorldCupPredictionComparison(comparison)}</strong>
+          <p>主队差 {comparison.homeGoalError} 球 · 客队差 {comparison.awayGoalError} 球 · 净胜球差 {comparison.goalDifferenceError}</p>
+        </div>
+      ) : archiveState.status === 'loading' ? (
+        <div className="vd-wc-prediction-state">正在读取赛前预测归档...</div>
+      ) : archive ? (
+        <div className="vd-wc-prediction-state">真实比分同步后会自动计算预测误差。</div>
+      ) : (
+        <div className="vd-wc-prediction-state">{archiveState.error ? '暂时读不到预测归档。' : '这场比赛没有赛前预测归档。'}</div>
+      )}
+    </div>
+  );
+}
+
+function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, strong = false }) {
+  return (
+    <div className={'vd-wc-prediction-final-score' + (strong ? ' vd-wc-prediction-final-score-strong' : '')}>
+      <span className="vd-wc-prediction-final-label">{label}</span>
+      <span className="vd-wc-prediction-team">{homeLabel}</span>
+      <span className="vd-wc-prediction-score">
+        <span className="vd-wc-prediction-num">{score?.homeGoals ?? '-'}</span>
+        <span className="vd-wc-prediction-sep">:</span>
+        <span className="vd-wc-prediction-num">{score?.awayGoals ?? '-'}</span>
+      </span>
+      <span className="vd-wc-prediction-team">{awayLabel}</span>
+    </div>
+  );
+}
+
+function worldCupActualScoreFromEvent(event) {
+  const homeGoals = Number.parseInt(event.home?.score, 10);
+  const awayGoals = Number.parseInt(event.away?.score, 10);
+  if (!Number.isFinite(homeGoals) || !Number.isFinite(awayGoals)) return null;
+  return {
+    label: `${homeGoals}-${awayGoals}`,
+    homeGoals,
+    awayGoals,
+    status: event.status,
+  };
+}
+
+function formatWorldCupPredictionComparison(comparison) {
+  if (!comparison) return '';
+  if (comparison.summary) return comparison.summary;
+  if (comparison.exactScore) return '比分完全命中。';
+  if (comparison.outcomeMatched) return `赛果方向命中，比分差 ${comparison.totalGoalError || 0} 球。`;
+  return `赛果方向未命中，比分差 ${comparison.totalGoalError || 0} 球。`;
+}
+
+async function readWorldCupPredictionStream(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const parsed = parseWorldCupSseBlock(block);
+      if (parsed) onEvent(parsed);
+      boundary = buffer.indexOf('\n\n');
+    }
+  }
+  if (buffer.trim()) {
+    const parsed = parseWorldCupSseBlock(buffer);
+    if (parsed) onEvent(parsed);
+  }
+}
+
+function parseWorldCupSseBlock(block) {
+  const lines = String(block || '').split(/\r?\n/);
+  let event = 'message';
+  const dataLines = [];
+  lines.forEach((line) => {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+  });
+  if (dataLines.length === 0) return null;
+  try {
+    return { event, data: JSON.parse(dataLines.join('\n')) };
+  } catch {
+    return null;
+  }
+}
+
+const WORLD_CUP_CACHED_DRAFT_MIN_MS = 2000;
+const WORLD_CUP_CACHED_DRAFT_THINK_MS = 320;
+
+async function playCachedWorldCupPredictionDraft(prediction, event, setState, requestStartedAt = Date.now()) {
+  const replayStartedAt = Date.now();
+  const elapsedBeforeReplay = Math.max(0, replayStartedAt - requestStartedAt);
+  const replayDuration = Math.max(900, WORLD_CUP_CACHED_DRAFT_MIN_MS - elapsedBeforeReplay);
+  const thinkingDuration = Math.min(WORLD_CUP_CACHED_DRAFT_THINK_MS, Math.max(180, Math.floor(replayDuration * 0.25)));
+  const draft = buildCachedWorldCupPredictionDraft(prediction, event);
+  const chunks = chunkWorldCupPredictionDraft(draft);
+  setState((prev) => ({
+    ...prev,
+    status: 'loading',
+    data: null,
+    error: null,
+    streaming: { content: '', status: 'thinking' },
+  }));
+  await waitWorldCupPredictionDraft(thinkingDuration);
+  const chunkDelay = Math.max(24, Math.floor((replayDuration - thinkingDuration) / Math.max(chunks.length, 1)));
+  for (const chunk of chunks) {
+    await waitWorldCupPredictionDraft(chunkDelay);
+    setState((prev) => ({
+      ...prev,
+      status: 'loading',
+      streaming: {
+        ...(prev.streaming || {}),
+        status: 'answering',
+        content: `${prev.streaming?.content || ''}${chunk}`,
+      },
+    }));
+  }
+  const remaining = replayDuration - (Date.now() - replayStartedAt);
+  if (remaining > 0) await waitWorldCupPredictionDraft(remaining);
+}
+
+function buildCachedWorldCupPredictionDraft(prediction, event) {
+  const homeLabel = displayTeamName(event.home);
+  const awayLabel = displayTeamName(event.away);
+  const primary = prediction.primaryScore || prediction.primaryScoreline;
+  const baseline = prediction.baselineModel || {};
+  const expected = baseline.expectedGoals || prediction.expectedGoals;
+  const lines = [
+    `先看 ${homeLabel} vs ${awayLabel}。`,
+    '我会把赔率方向、预测市场热度和球队信息放在一起重新过一遍。',
+  ];
+  if (expected?.home !== undefined && expected?.away !== undefined) {
+    lines.push(`预估进球：${homeLabel} ${expected.home}，${awayLabel} ${expected.away}。`);
+  }
+  if (prediction.bookmakerView?.summary) {
+    lines.push(`赔率信号：${localizeWorldCupText(prediction.bookmakerView.summary)}`);
+  }
+  if (prediction.polymarketView?.summary) {
+    lines.push(`预测市场：${localizeWorldCupText(prediction.polymarketView.summary)}`);
+  }
+  if (prediction.headline) {
+    lines.push(localizeWorldCupText(prediction.headline));
+  }
+  if (primary) {
+    const label = primary.label || `${primary.homeGoals ?? '-'}-${primary.awayGoals ?? '-'}`;
+    lines.push(`综合比分倾向：${label}。`);
+  }
+  if (prediction.reasoning?.length) {
+    lines.push('关键理由：');
+    prediction.reasoning.slice(0, 3).forEach((item) => {
+      lines.push(`- ${localizeWorldCupText(item)}`);
+    });
+  }
+  if (prediction.commonScript?.score || prediction.upsetScript?.score) {
+    lines.push('再拆两个剧本：');
+    if (prediction.commonScript?.score) {
+      lines.push(`常见剧本 ${prediction.commonScript.score}${prediction.commonScript.summary ? `：${localizeWorldCupText(prediction.commonScript.summary)}` : '。'}`);
+    }
+    if (prediction.upsetScript?.score) {
+      lines.push(`反方向剧本 ${prediction.upsetScript.score}${prediction.upsetScript.summary ? `：${localizeWorldCupText(prediction.upsetScript.summary)}` : '。'}`);
+    }
+  }
+  return lines.filter(Boolean).join('\n');
+}
+
+function chunkWorldCupPredictionDraft(text) {
+  const source = String(text || '正在整合赔率、球队状态和预测市场信号。');
+  const chunks = [];
+  const chunkSize = Math.max(12, Math.ceil(source.length / 22));
+  let cursor = 0;
+  while (cursor < source.length) {
+    const next = Math.min(source.length, cursor + chunkSize);
+    chunks.push(source.slice(cursor, next));
+    cursor = next;
+  }
+  return chunks.length ? chunks : [source];
+}
+
+function waitWorldCupPredictionDraft(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function WorldCupPredictionStreamPreview({ stream }) {
+  const hasContent = Boolean(stream.content);
+  const statusText = stream.status === 'fallback'
+    ? 'AI 输出未通过校验，正在回退基线...'
+    : hasContent ? '正在生成回答...' : 'AI 正在思考中...';
+  return (
+    <div className="vd-wc-prediction-stream" aria-busy="true">
+      <div className="vd-wc-prediction-state">{statusText}</div>
+      {hasContent && (
+        <div className="vd-wc-prediction-stream-card">
+          <div className="vd-eyebrow">回答草稿</div>
+          <pre>{stream.content}</pre>
+        </div>
+      )}
+      {stream.error && <div className="vd-wc-prediction-state">{localizeWorldCupText(stream.error)}</div>}
     </div>
   );
 }
@@ -2242,7 +2597,7 @@ function WorldCupScorePredictionResult({ result, event }) {
   return (
     <div className="vd-wc-prediction-result">
       <div className="vd-wc-prediction-cache">
-        {result.cacheStatus === 'hit' ? '已保存' : '刚算出'} · {formatTime(result.generatedAt)}
+        AI 预测完成
       </div>
       {divergence && (
         <div className="vd-wc-prediction-divergence">
@@ -2309,9 +2664,15 @@ function WorldCupScorePredictionResult({ result, event }) {
             <strong className="vd-wc-prediction-market-pct">{formatH2hPercent(h2hAway)}%</strong>
             <span className="vd-wc-prediction-market-team">{awayLabel}</span>
           </div>
-          {event.odds?.sourceSummary && (
+          {event.odds?.sourceSummary && formatWorldCupOddsSourceMeta(
+            event.odds.sourceSummary.bookmakerCount || event.odds.primaryMarket?.bookmakerCount,
+            event.odds.primaryMarket?.disagreement,
+          ) && (
             <div className="vd-wc-prediction-market-meta">
-              {event.odds.sourceSummary.bookmakerCount || '-'} 家平台 · {formatWorldCupDisagreement(event.odds.primaryMarket?.disagreement)}
+              {formatWorldCupOddsSourceMeta(
+                event.odds.sourceSummary.bookmakerCount || event.odds.primaryMarket?.bookmakerCount,
+                event.odds.primaryMarket?.disagreement,
+              )}
             </div>
           )}
         </div>
@@ -2337,13 +2698,21 @@ function WorldCupModelPredictionResult({ prediction, event }) {
   const upsetScore = prediction.upsetScore;
   const bookmaker = prediction.bookmakerView || {};
   const polymarket = prediction.polymarketView || {};
+  const commonScript = prediction.commonScript;
+  const upsetScript = prediction.upsetScript;
+  const pickType = prediction.pickType || 'favorite';
   const awayLabel = displayTeamName(event.away);
   const homeLabel = displayTeamName(event.home);
   return (
     <div className="vd-wc-prediction-result">
       <div className="vd-wc-prediction-cache">
-        {formatWorldCupAIStatus(prediction.aiStatus)} · {formatTime(prediction.generatedAt)}
+        {formatWorldCupAIStatus(prediction.aiStatus)}
       </div>
+      {prediction.headline && (
+        <div className="vd-wc-odds-summary">
+          {localizeWorldCupText(prediction.headline)}
+        </div>
+      )}
       {primary && (
       <div className="vd-wc-prediction-pick">
         <div className="vd-wc-prediction-team">{homeLabel}</div>
@@ -2353,7 +2722,7 @@ function WorldCupModelPredictionResult({ prediction, event }) {
           <span className="vd-wc-prediction-num">{primary.awayGoals}</span>
         </div>
         <div className="vd-wc-prediction-team">{awayLabel}</div>
-        <div className="vd-wc-prediction-tag vd-wc-prediction-tag-favorite">
+        <div className={'vd-wc-prediction-tag vd-wc-prediction-tag-' + pickType}>
           {primary.source === 'deterministic_baseline' ? '按赔率推算' : '综合判断'}
         </div>
       </div>
@@ -2370,6 +2739,27 @@ function WorldCupModelPredictionResult({ prediction, event }) {
         <div className="vd-wc-prediction-divergence">
           <strong>可能爆冷：{upsetScore.label}</strong>
           <p>算是一个需要提防的结果，不是确定结论。</p>
+        </div>
+      )}
+      {(commonScript || upsetScript) && (
+        <div className="vd-wc-prediction-alts">
+          <div className="vd-eyebrow">AI 拆的两个剧本</div>
+          {commonScript && (
+            <div className="vd-wc-prediction-alt vd-wc-prediction-script">
+              <span className="vd-wc-prediction-alt-label">常见剧本</span>
+              <span className="vd-wc-prediction-alt-score">{commonScript.score}</span>
+              <span className="vd-wc-prediction-alt-prob">{formatPercent(commonScript.poissonProb)}</span>
+              {commonScript.summary && <span className="vd-wc-prediction-alt-summary">{localizeWorldCupText(commonScript.summary)}</span>}
+            </div>
+          )}
+          {upsetScript && (
+            <div className="vd-wc-prediction-alt vd-wc-prediction-script">
+              <span className="vd-wc-prediction-alt-label">反方向剧本</span>
+              <span className="vd-wc-prediction-alt-score">{upsetScript.score}</span>
+              <span className="vd-wc-prediction-alt-prob">{formatPercent(upsetScript.poissonProb)}</span>
+              {upsetScript.summary && <span className="vd-wc-prediction-alt-summary">{localizeWorldCupText(upsetScript.summary)}</span>}
+            </div>
+          )}
         </div>
       )}
       <div className="vd-wc-prediction-baseline">
@@ -2417,13 +2807,19 @@ function WorldCupModelPredictionResult({ prediction, event }) {
           <ul>{prediction.riskNotes.map((item) => <li key={item}>{localizeWorldCupText(item)}</li>)}</ul>
         </div>
       )}
+      {prediction.dataNotes?.length > 0 && (
+        <div className="vd-wc-prediction-limitations">
+          <span className="vd-wc-prediction-limitations-label">AI 数据说明</span>
+          <ul>{prediction.dataNotes.map((item) => <li key={item}>{localizeWorldCupText(item)}</li>)}</ul>
+        </div>
+      )}
       {prediction.dataWarnings?.length > 0 && (
         <div className="vd-wc-prediction-limitations">
           <span className="vd-wc-prediction-limitations-label">数据说明</span>
           <ul>{prediction.dataWarnings.map((item) => <li key={item}>{localizeWorldCupText(item)}</li>)}</ul>
         </div>
       )}
-      <div className="vd-wc-prediction-responsible">这只是根据赔率和数据的推算，不是投注建议。</div>
+      <div className="vd-wc-prediction-responsible">{prediction.responsibleUseText || '这只是根据赔率和数据的推算，不是投注建议。'}</div>
     </div>
   );
 }
@@ -3389,8 +3785,15 @@ function shouldShowMarketKeyBadge(marketType, marketKey) {
   // 其他市场类型（赛果 / 平局退款 / 双方进球）只有一种 key，徽章与标题重复。
   return marketKey.startsWith('alternate_');
 }
+function formatWorldCupOddsSourceMeta(bookmakerCount, disagreement) {
+  const count = Number(bookmakerCount || 0);
+  const countText = count > 0 ? `${count} 家平台` : '';
+  const disagreementText = formatWorldCupDisagreement(disagreement);
+  return [countText, disagreementText].filter(Boolean).join(' · ');
+}
 function formatWorldCupDisagreement(disagreement) {
   const level = disagreement?.level || 'unknown';
+  if (!disagreement || level === 'unknown') return '';
   const range = disagreement?.maxProbabilityRange != null ? ` · 最大差 ${formatProbabilityRange(disagreement.maxProbabilityRange)}` : '';
   return ({
     low: '低分歧',

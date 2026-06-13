@@ -354,7 +354,7 @@ def _attach_world_cup_unmatched_notice(event: dict[str, Any], source: dict[str, 
 def _world_cup_provider_notice_message(code: str, fallback: Any) -> str:
     return {
         "provider_quota_limited": "配置的多 bookmaker 赔率来源达到额度限制，本场仅保留备用赔率或缺失状态。",
-        "provider_auth_error": "配置的多 bookmaker 赔率来源认证失败，本场仅保留备用赔率或缺失状态。",
+        "provider_auth_error": "多 bookmaker 赔率平台认证或订阅校验未通过，本场仅保留备用赔率或缺失状态。",
         "provider_empty": "配置的多 bookmaker 赔率来源当前没有返回本场可匹配盘口。",
         "provider_error": "配置的多 bookmaker 赔率来源暂时失败，本场仅保留备用赔率或缺失状态。",
     }.get(code, str(fallback or "多 bookmaker 赔率来源暂时不可用。"))
@@ -856,8 +856,6 @@ def _parse_start_date(value: str | None, fallback: date) -> date:
 
 
 def _sports_slate_date(now: datetime) -> date:
-    if now.hour < 5:
-        return now.date() - timedelta(days=1)
     return now.date()
 
 

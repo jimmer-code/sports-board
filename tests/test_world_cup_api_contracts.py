@@ -74,6 +74,66 @@ def test_world_cup_prediction_contract_exposes_ai_and_baseline(monkeypatch, tmp_
     assert "polymarketView" in prediction
 
 
+def test_world_cup_prediction_archive_contract_exposes_final_comparison(monkeypatch, tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(db_path))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    app.test_client().get("/api/world-cup/status")
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [_wc_event()],
+                source={"source": "contract-provider", "status": "ok", "fetchedAt": "2026-06-12T00:00:00Z"},
+            )
+
+    prediction_response = app.test_client().get("/api/world-cup/matches/wc-contract-1/prediction")
+    prediction = prediction_response.get_json()["data"]["prediction"]
+    predicted = prediction["primaryScore"]
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [{
+                    **_wc_event(),
+                    "status": "final",
+                    "home": {**_wc_event()["home"], "score": predicted["homeGoals"]},
+                    "away": {**_wc_event()["away"], "score": predicted["awayGoals"]},
+                }],
+                source={"source": "contract-provider", "status": "ok", "fetchedAt": "2026-06-13T06:00:00Z"},
+            )
+
+    response = app.test_client().get("/api/world-cup/matches/wc-contract-1/prediction/archive")
+    assert response.status_code == 200
+    payload = response.get_json()["data"]["predictionArchive"]
+    assert payload["status"] == "available"
+    assert payload["archive"]["predictedScore"]["label"] == predicted["label"]
+    assert payload["comparison"]["exactScore"] is True
+
+
+def test_world_cup_prediction_stream_hides_thinking_events(monkeypatch):
+    def fake_stream(match_id, *, force=False):
+        assert match_id == "wc-stream-1"
+        assert force is False
+        yield {"type": "thinking_delta", "text": "hidden reasoning"}
+        yield {"type": "content_delta", "text": "visible draft"}
+        yield {
+            "type": "final",
+            "cacheStatus": "hit",
+            "prediction": {"matchId": match_id, "status": "ok"},
+        }
+
+    monkeypatch.setattr("wc_predictions.stream_prediction_for_match", fake_stream)
+    response = app.test_client().get("/api/world-cup/matches/wc-stream-1/prediction/stream")
+    text = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "event: content" in text
+    assert "visible draft" in text
+    assert "hidden reasoning" not in text
+    assert "event: thinking" not in text
+
+
 def test_world_cup_sync_accepts_polymarket_public_scope(monkeypatch, tmp_path):
     monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
     monkeypatch.setattr("wc_polymarket.fetch_world_cup_events", lambda: [])

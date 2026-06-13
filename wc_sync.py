@@ -24,6 +24,7 @@ from wc_database import (
 ALLOWED_SCOPES = {
     "teams",
     "schedule",
+    "bookmaker_odds",
     "polymarket_events",
     "polymarket_prices",
     "rankings",
@@ -185,7 +186,7 @@ def _sync_availability_placeholder(conn, run_id: str, scope: str) -> dict[str, A
 def _sync_polymarket_events(conn, run_id: str) -> dict[str, Any]:
     from wc_polymarket import fetch_world_cup_events, normalize_gamma_events
 
-    raw_events = fetch_world_cup_events(limit=200, max_pages=40)
+    raw_events = fetch_world_cup_events()
     normalized_events = normalize_gamma_events(raw_events)
     payload_hash = None
     if raw_events:
@@ -232,8 +233,8 @@ def _sync_polymarket_prices(conn, run_id: str) -> dict[str, Any]:
         SELECT id, clob_token_ids, outcomes
         FROM polymarket_markets
         WHERE active = 1 AND closed = 0
-        ORDER BY last_update DESC
-        LIMIT 20
+        ORDER BY COALESCE(liquidity, 0) DESC, last_update DESC
+        LIMIT 6
         """
     ).fetchall()
     all_snapshots = []
@@ -243,7 +244,7 @@ def _sync_polymarket_prices(conn, run_id: str) -> dict[str, Any]:
             "clobTokenIds": json.loads(row["clob_token_ids"] or "[]"),
             "outcomes": json.loads(row["outcomes"] or "[]"),
         }
-        all_snapshots.extend(token_snapshots_for_market(market, max_tokens=4))
+        all_snapshots.extend(token_snapshots_for_market(market, max_tokens=2))
     payload_hash = None
     if all_snapshots:
         import hashlib

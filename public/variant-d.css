@@ -2811,6 +2811,82 @@ a { color: inherit; text-decoration: none; }
   cursor: not-allowed;
   opacity: 0.5;
 }
+.vd-wc-prediction-final-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.vd-wc-prediction-final-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vd-wc-prediction-final-score {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.vd-wc-prediction-final-score-strong {
+  background: var(--bg-base);
+  border-color: rgba(212, 175, 55, 0.35);
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-team {
+  text-align: right;
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-team:last-child {
+  text-align: left;
+}
+.vd-wc-prediction-final-label {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.vd-wc-prediction-compare {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.vd-wc-prediction-compare strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+.vd-wc-prediction-compare p {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.vd-wc-prediction-compare-hit {
+  border-color: rgba(32, 176, 125, 0.35);
+}
+.vd-wc-prediction-compare-hit strong {
+  color: #15865f;
+}
+.vd-wc-prediction-compare-close {
+  border-color: rgba(212, 175, 55, 0.4);
+}
+.vd-wc-prediction-compare-close strong {
+  color: var(--warning);
+}
+.vd-wc-prediction-compare-miss {
+  border-color: rgba(255, 99, 99, 0.24);
+}
 .vd-wc-prediction-placeholder {
   padding: 14px;
   color: var(--text-secondary);
@@ -2978,6 +3054,25 @@ a { color: inherit; text-decoration: none; }
   flex-direction: column;
   gap: 3px;
 }
+.vd-wc-prediction-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 2px;
+}
+.vd-wc-prediction-stream-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  padding: 9px 10px;
+}
+.vd-wc-prediction-stream pre {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-secondary);
+  font: 11.5px/1.55 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
 .vd-wc-prediction-signal-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3019,7 +3114,7 @@ a { color: inherit; text-decoration: none; }
 }
 .vd-wc-prediction-alt {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: baseline;
   gap: 10px;
   font-size: 12px;
@@ -3037,11 +3132,27 @@ a { color: inherit; text-decoration: none; }
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
+  justify-self: end;
+  min-width: 42px;
+  text-align: right;
 }
 .vd-wc-prediction-alt-prob {
   color: var(--text-tertiary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  justify-self: end;
+  min-width: 52px;
+  text-align: right;
+}
+.vd-wc-prediction-script .vd-wc-prediction-alt-label {
+  min-width: 0;
+}
+.vd-wc-prediction-alt-summary {
+  grid-column: 1 / -1;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: left;
 }
 .vd-wc-prediction-market {
   display: flex;
@@ -4131,6 +4242,16 @@ a { color: inherit; text-decoration: none; }
     font-size: 11.5px;
   }
   .vd-wc-prediction-sub { font-size: 11px; }
+  .vd-wc-prediction-final-score {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+  .vd-wc-prediction-final-label {
+    grid-column: 1 / -1;
+  }
+  .vd-wc-prediction-alt {
+    gap: 8px;
+  }
 }
 
 /* ================================================================

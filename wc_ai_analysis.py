@@ -17,7 +17,15 @@ from wc_match_analysis import RESPONSIBLE_USE_TEXT, has_prohibited_wording
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
-PROMPT_SCHEMA_VERSION = "wc_ai_prompt_v2"
+PROMPT_SCHEMA_VERSION = "wc_ai_prompt_v4"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-v4-pro"
+DEEPSEEK_DEFAULT_THINKING = "enabled"
+SOFT_CERTAINTY_REPLACEMENTS = {
+    "成定局": "更像主线",
+    "稳了": "更占优",
+    "铁定": "更倾向",
+    "锁定胜局": "接近胜势",
+}
 REQUIRED_ANALYSIS_FIELDS = (
     "pick",
     "pickType",
@@ -61,13 +69,33 @@ class AIAnalysisError(Exception):
 def deepseek_config() -> dict[str, Any]:
     return {
         "apiKey": os.environ.get("DEEPSEEK_API_KEY", "").strip(),
-        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat").strip() or "deepseek-chat",
+        "model": os.environ.get("DEEPSEEK_MODEL", DEEPSEEK_DEFAULT_MODEL).strip() or DEEPSEEK_DEFAULT_MODEL,
         "baseUrl": os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip().rstrip("/"),
         "cacheTtlSeconds": _env_int("DEEPSEEK_AI_CACHE_TTL_SECONDS", 1800, minimum=30),
         "timeoutSeconds": _env_int("DEEPSEEK_TIMEOUT_SECONDS", 30, minimum=3),
-        "thinking": os.environ.get("DEEPSEEK_THINKING", "disabled").strip().lower(),
-        "reasoningEffort": os.environ.get("DEEPSEEK_REASONING_EFFORT", "high").strip().lower() or "high",
+        "thinking": _normalize_thinking(os.environ.get("DEEPSEEK_THINKING", DEEPSEEK_DEFAULT_THINKING)),
+        "reasoningEffort": _normalize_reasoning_effort(os.environ.get("DEEPSEEK_REASONING_EFFORT", "high")),
     }
+
+
+def _normalize_thinking(value: Any) -> str:
+    return "disabled" if str(value or "").strip().lower() == "disabled" else "enabled"
+
+
+def _normalize_reasoning_effort(value: Any) -> str:
+    text = str(value or "high").strip().lower()
+    if text in {"max", "xhigh"}:
+        return "max"
+    return "high"
+
+
+def _apply_deepseek_mode(payload: dict[str, Any], config: dict[str, Any], *, temperature: float) -> None:
+    thinking = _normalize_thinking(config.get("thinking"))
+    payload["thinking"] = {"type": thinking}
+    if thinking == "enabled":
+        payload["reasoning_effort"] = _normalize_reasoning_effort(config.get("reasoningEffort"))
+        return
+    payload["temperature"] = temperature
 
 
 def analyze_match(match: dict[str, Any]) -> tuple[dict[str, Any], int]:
@@ -220,7 +248,7 @@ def build_prompt_context(match: dict[str, Any]) -> tuple[dict[str, Any], list[st
             "mayOverrideBaseline": "可以覆盖泊松基线——当上下文支持冷门（排名差距小、平局概率升高、近期状态信号、世界杯历史异象、来源分歧）时，就该选冷门。",
             "doNot": [
                 "不要给出下注建议、注码建议或「推荐投注」之类的措辞",
-                "不要使用任何禁词，即使是否定句：sure win、guaranteed、must win、must bet、recommended bet、stake、投注、押注、稳胆、下注、稳赢、必胜",
+                "不要使用任何禁词，即使是否定句：sure win、guaranteed、must win、must bet、recommended bet、stake、投注、押注、稳胆、下注、稳赢、必胜、成定局、稳了、铁定、锁定胜局",
                 "不要编造数据中没有的事实或信号",
                 "不要包含博彩公司链接或行动号召",
                 "不要输出自评的 confidence 百分比、确定性标签或对所选比分的概率值",
@@ -274,6 +302,7 @@ def validate_ai_output(raw: Any, limitations: list[str] | None = None) -> dict[s
     if empty_text:
         raise _invalid_provider_response("比分预测存在空的必填项。")
     result["responsibleUseText"] = RESPONSIBLE_USE_TEXT
+    result = _soften_overcertainty(result)
     if has_prohibited_wording(result):
         raise AIAnalysisError(
             "unsafe_output",
@@ -299,27 +328,63 @@ def source_constrained_score_judgement(context: dict[str, Any]) -> dict[str, Any
         return fallback
 
 
+def stream_score_judgement(context: dict[str, Any]):
+    config = deepseek_config()
+    if not config["apiKey"]:
+        yield {"type": "judgement", "data": _baseline_judgement(context, ai_status="not_configured")}
+        return
+    content_parts: list[str] = []
+    try:
+        for event in _stream_deepseek_for_score_judgement(config, context):
+            if event["type"] == "content_delta":
+                content_parts.append(event["text"])
+            yield event
+        raw_content = "".join(content_parts)
+        judgement = validate_score_judgement_output(raw_content, context)
+        yield {"type": "judgement", "data": judgement}
+    except AIAnalysisError as exc:
+        status = "unsafe" if exc.code in {"unsafe_output", "invalid_provider_response"} else "unavailable"
+        fallback = _baseline_judgement(context, ai_status=status)
+        fallback["riskNotes"].append(f"AI 判断失败：{exc.message}")
+        yield {"type": "provider_error", "data": {"code": exc.code, "message": exc.message}}
+        yield {"type": "judgement", "data": fallback}
+
+
 def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[str, Any]:
     data = _coerce_json_object(raw)
-    required = ("primaryScore", "upsetScore", "reasoning", "marketComparison", "riskNotes")
+    required = ("primaryScore", "reasoning", "commonScript", "upsetScript", "marketComparison", "riskNotes")
     missing = [field for field in required if field not in data]
     if missing:
         raise _invalid_provider_response("AI 比分判断缺少必要字段。")
-    allowed = _allowed_score_labels(context)
-    primary = _score_choice(data.get("primaryScore"), allowed, source="ai_judgement")
-    upset = _score_choice(data.get("upsetScore"), allowed, source="ai_judgement", required=False)
+    primary = _score_choice(data.get("primaryScore"), None, source="ai_judgement")
+    upset = _score_choice(data.get("upsetScore"), None, source="ai_judgement", required=False)
+    common = _clean_script(data.get("commonScript"))
+    upset_script = _clean_script(data.get("upsetScript"))
+    if not common or not upset_script:
+        raise _invalid_provider_response("AI 比分判断的剧本必须包含 score 和 poissonProb。")
+    pick_type = _score_pick_type(data, primary, context)
     result = {
         "aiStatus": "ready",
+        "headline": _clean_text(data.get("headline")),
         "primaryScore": primary,
         "upsetScore": upset,
+        "pickType": pick_type,
         "reasoning": _clean_list(data.get("reasoning")),
+        "commonScript": common,
+        "upsetScript": upset_script,
         "marketComparison": _clean_list(data.get("marketComparison")),
         "riskNotes": _clean_list(data.get("riskNotes")),
+        "dataNotes": _clean_list(data.get("dataNotes")),
+        "citedSignals": _clean_list(data.get("citedSignals")),
+        "responsibleUseText": RESPONSIBLE_USE_TEXT,
     }
+    result = _soften_overcertainty(result)
     if not result["reasoning"]:
         raise _invalid_provider_response("AI 比分判断的理由为空。")
     supplied_signals = set(_context_signal_strings(context))
-    cited = set(_clean_list(data.get("citedSignals")))
+    cited = set(result["citedSignals"])
+    if supplied_signals and not cited:
+        raise _invalid_provider_response("AI 比分判断必须引用至少一个 SportsBoard 提供的信号。")
     if cited and not cited.issubset(supplied_signals):
         raise AIAnalysisError(
             "unsafe_output",
@@ -352,47 +417,29 @@ def _baseline_judgement(context: dict[str, Any], *, ai_status: str) -> dict[str,
         warnings.append("AI 服务未配置，当前显示按赔率推算的基线比分。")
     return {
         "aiStatus": ai_status,
+        "headline": "按赔率基线给出比分",
         "primaryScore": primary,
         "upsetScore": upset,
+        "pickType": _score_pick_type({}, primary, context),
         "reasoning": [
             "AI 判断暂不可用，采用按赔率推算的基线比分。",
             f"基线从比分矩阵中选择了 {primary['label']}。",
         ],
+        "commonScript": _script_from_scoreline(baseline.get("primaryScoreline")),
+        "upsetScript": _script_from_scoreline((upset_watch or {}).get("scoreline")) or _script_from_scoreline((baseline.get("alternativeScorelines") or [None])[0]),
         "marketComparison": [
             (context.get("bookmakerView") or {}).get("summary") or "暂无赔率数据。",
             (context.get("polymarketView") or {}).get("summary") or "暂无相关预测市场。",
         ],
         "riskNotes": warnings,
+        "dataNotes": list(context.get("dataWarnings") or []),
+        "citedSignals": _context_signal_strings(context)[:2],
+        "responsibleUseText": RESPONSIBLE_USE_TEXT,
     }
 
 
 def _call_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-    payload = {
-        "model": config["model"],
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "你为 SportsBoard 生成世界杯比分判断。只能使用提供的 JSON 上下文。"
-                    "primaryScore 和 upsetScore 必须从 allowedScorelines 中选择。"
-                    "不得编造伤病、首发、战术、赔率、Polymarket 市场、概率或隐藏信息。"
-                    "返回 JSON，包含 primaryScore、upsetScore、reasoning 数组、marketComparison 数组、"
-                    "riskNotes 数组和 citedSignals 数组。避免下注建议、保证性措辞、投注指令、"
-                    "行动号召和自信百分比。所有说明文字使用中文。"
-                ),
-            },
-            {
-                "role": "user",
-                "content": json.dumps({
-                    **context,
-                    "allowedScorelines": sorted(_allowed_score_labels(context)),
-                    "availableSignals": _context_signal_strings(context),
-                }, ensure_ascii=False, sort_keys=True),
-            },
-        ],
-        "response_format": {"type": "json_object"},
-        "temperature": 0.2,
-    }
+    payload = _score_judgement_payload(config, context, stream=False)
     try:
         with httpx.Client(timeout=float(config["timeoutSeconds"])) as client:
             response = client.post(
@@ -431,6 +478,118 @@ def _call_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str
     return _coerce_json_object(content)
 
 
+def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *, stream: bool) -> dict[str, Any]:
+    payload = {
+        "model": config["model"],
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "你是一个看球 20 年的老球迷，赛前给朋友一个具体世界杯比分判断。"
+                    "你只能使用提供的 JSON 上下文，但可以覆盖 Poisson 基线，不必从 baselineScorelines 中选择。"
+                    "如果覆盖基线，必须说明依据；如果数据没有给出伤病、首发、战术或 Polymarket 事实，"
+                    "就把它当作数据缺口，不能脑补。"
+                    "返回 JSON，包含 headline、primaryScore、pickType、upsetScore、reasoning 数组、"
+                    "commonScript、upsetScript、marketComparison 数组、riskNotes 数组、dataNotes 数组、"
+                    "citedSignals 数组和 responsibleUseText。primaryScore、upsetScore、commonScript.score、"
+                    "upsetScript.score 都必须是 X-Y 格式。commonScript/upsetScript 要附 poissonProb，"
+                    "可以再附一句 summary。citedSignals 必须从 availableSignals 中选择至少一个。"
+                    "避免下注建议、保证性措辞（如成定局、稳了、铁定、锁定胜局）、"
+                    "投注指令、行动号召和自信百分比。所有说明文字使用中文。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": json.dumps({
+                    **context,
+                    "baselineScorelines": sorted(_allowed_score_labels(context)),
+                    "availableSignals": _context_signal_strings(context),
+                    "responsibleUseText": RESPONSIBLE_USE_TEXT,
+                    "outputStyle": {
+                        "tone": "口语化、敢拍板、不打太极；不要用「可能/或许」这种模糊词。",
+                        "layout": "headline 一句话；reasoning 2-3 条；commonScript 表示最常见剧本；upsetScript 表示反方向剧本。",
+                        "baselinePolicy": "Poisson 基线是参考，不是硬限制；覆盖时说明哪个赔率、预测市场或数据缺口影响了判断。",
+                    },
+                }, ensure_ascii=False, sort_keys=True),
+            },
+        ],
+        "response_format": {"type": "json_object"},
+    }
+    if stream:
+        payload["stream"] = True
+    _apply_deepseek_mode(payload, config, temperature=0.5)
+    return payload
+
+
+def _stream_deepseek_for_score_judgement(config: dict[str, Any], context: dict[str, Any]):
+    payload = _score_judgement_payload(config, context, stream=True)
+    try:
+        with httpx.Client(timeout=float(config["timeoutSeconds"])) as client:
+            with client.stream(
+                "POST",
+                f"{config['baseUrl']}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {config['apiKey']}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            ) as response:
+                if response.status_code == 429:
+                    raise AIAnalysisError(
+                        "rate_limited",
+                        "AI 比分判断请求过于频繁，请稍后再试。",
+                        http_status=429,
+                        status="rate_limited",
+                        retryable=True,
+                    )
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    if line.startswith("data: "):
+                        line = line[6:].strip()
+                    if line == "[DONE]":
+                        break
+                    try:
+                        payload_chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = (((payload_chunk.get("choices") or [{}])[0].get("delta") or {}))
+                    reasoning = delta.get("reasoning_content")
+                    content = delta.get("content")
+                    if reasoning:
+                        yield {"type": "thinking_delta", "text": str(reasoning)}
+                    if content:
+                        yield {"type": "content_delta", "text": str(content)}
+    except AIAnalysisError:
+        raise
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code if exc.response is not None else None
+        if status_code == 429:
+            raise AIAnalysisError(
+                "rate_limited",
+                "AI 比分判断请求过于频繁，请稍后再试。",
+                http_status=429,
+                status="rate_limited",
+                retryable=True,
+            ) from exc
+        raise AIAnalysisError(
+            "provider_error",
+            "AI 比分判断服务暂时不可用，请稍后再试。",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise AIAnalysisError(
+            "provider_error",
+            "AI 比分判断服务暂时不可用，请稍后再试。",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        ) from exc
+
+
 def _allowed_score_labels(context: dict[str, Any]) -> set[str]:
     baseline = context.get("baselineModel") or {}
     labels = {
@@ -444,7 +603,7 @@ def _allowed_score_labels(context: dict[str, Any]) -> set[str]:
     return {label for label in labels if label}
 
 
-def _score_choice(value: Any, allowed: set[str], *, source: str, required: bool = True) -> dict[str, Any] | None:
+def _score_choice(value: Any, allowed: set[str] | None, *, source: str, required: bool = True) -> dict[str, Any] | None:
     if value is None and not required:
         return None
     if isinstance(value, str):
@@ -457,7 +616,7 @@ def _score_choice(value: Any, allowed: set[str], *, source: str, required: bool 
         label = ""
     if not VALID_SCORE_PATTERN.match(label):
         raise _invalid_provider_response("AI score judgement score must be in 'X-Y' format.")
-    if label not in allowed:
+    if allowed is not None and label not in allowed:
         raise AIAnalysisError(
             "unsafe_output",
             "AI score judgement selected a score that was not supplied by the baseline candidates.",
@@ -475,20 +634,80 @@ def _score_choice(value: Any, allowed: set[str], *, source: str, required: bool 
     }
 
 
+def _score_pick_type(data: dict[str, Any], primary: dict[str, Any], context: dict[str, Any]) -> str:
+    raw = data.get("pickType")
+    if isinstance(data.get("primaryScore"), dict):
+        raw = raw or data["primaryScore"].get("pickType")
+    pick_type = str(raw or "").strip().lower()
+    if pick_type in VALID_PICK_TYPES:
+        return pick_type
+    if primary["homeGoals"] == primary["awayGoals"]:
+        return "draw"
+    winner = "home" if primary["homeGoals"] > primary["awayGoals"] else "away"
+    probabilities = ((context.get("bookmakerView") or {}).get("probabilities") or {})
+    try:
+        favorite = "home" if float(probabilities.get("home", 0)) >= float(probabilities.get("away", 0)) else "away"
+    except (TypeError, ValueError):
+        favorite = winner
+    return "favorite" if winner == favorite else "upset"
+
+
+def _script_from_scoreline(scoreline: Any) -> dict[str, Any] | None:
+    if not isinstance(scoreline, dict):
+        return None
+    label = str(scoreline.get("label") or scoreline.get("score") or "").strip()
+    if not VALID_SCORE_PATTERN.match(label):
+        return None
+    try:
+        probability = float(scoreline.get("probability", 0))
+    except (TypeError, ValueError):
+        probability = 0.0
+    return {"score": label, "poissonProb": round(max(0.0, min(1.0, probability)), 6)}
+
+
+def _soften_overcertainty(value: Any) -> Any:
+    if isinstance(value, str):
+        text = value
+        for source, replacement in SOFT_CERTAINTY_REPLACEMENTS.items():
+            text = text.replace(source, replacement)
+        return text
+    if isinstance(value, list):
+        return [_soften_overcertainty(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _soften_overcertainty(item) for key, item in value.items()}
+    return value
+
+
 def _context_signal_strings(context: dict[str, Any]) -> list[str]:
     signals = []
     baseline = context.get("baselineModel") or {}
     if baseline.get("primaryScoreline"):
         signals.append(f"baseline:{baseline['primaryScoreline'].get('label')}")
+    expected = baseline.get("expectedGoals") or {}
+    if expected.get("home") is not None and expected.get("away") is not None:
+        signals.append(f"expected_goals:{expected.get('home')}-{expected.get('away')}")
+    wdl = context.get("winDrawLoss") or {}
+    if all(wdl.get(key) is not None for key in ("home", "draw", "away")):
+        signals.append("model_wdl:available")
     bookmaker = context.get("bookmakerView") or {}
     if bookmaker.get("agreement"):
         signals.append(f"bookmaker:{bookmaker.get('agreement')}")
+    if bookmaker.get("status"):
+        signals.append(f"bookmaker_status:{bookmaker.get('status')}")
     polymarket = context.get("polymarketView") or {}
     if polymarket.get("status"):
         signals.append(f"polymarket:{polymarket.get('status')}")
+    if polymarket.get("mappedMarkets"):
+        signals.append(f"polymarket_mapped:{polymarket.get('mappedMarkets')}")
+    availability = context.get("availability") or {}
+    for side in ("home", "away"):
+        side_value = availability.get(side)
+        status = side_value.get("status") if isinstance(side_value, dict) else None
+        if status:
+            signals.append(f"availability:{side}:{status}")
     for warning in context.get("dataWarnings") or []:
         signals.append(f"warning:{warning}")
-    return signals
+    return signals[:24]
 
 
 def error_response(match_id: str, exc: AIAnalysisError) -> tuple[dict[str, Any], int]:
@@ -534,7 +753,7 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
                     "风格: 口语化、敢拍板、不堆砌数据、不要「可能/或许」这种\n"
                     "打太极的词。\n\n"
                     "禁止:\n"
-                    "- 推荐下注、押注、稳赢之类的内容\n"
+                    "- 推荐下注、押注、稳赢、成定局、稳了、铁定、锁定胜局之类的内容\n"
                     "- 使用 'guaranteed' 'sure win' 'must win' 等禁词\n"
                     "- 编造数据里没有的信号\n"
                     "- 输出 confidence 百分比或「我很确定」这种自评\n\n"
@@ -551,11 +770,8 @@ def _call_deepseek(config: dict[str, Any], prompt_context: dict[str, Any]) -> di
             },
         ],
         "response_format": {"type": "json_object"},
-        "temperature": 0.5,
     }
-    if config.get("thinking") == "enabled":
-        payload["thinking"] = {"type": "enabled"}
-        payload["reasoning_effort"] = config.get("reasoningEffort") or "high"
+    _apply_deepseek_mode(payload, config, temperature=0.5)
     try:
         with httpx.Client(timeout=float(config["timeoutSeconds"])) as client:
             response = client.post(
@@ -708,7 +924,11 @@ def _clean_script(value: Any) -> dict[str, Any] | None:
         return None
     if prob < 0 or prob > 1:
         return None
-    return {"score": score, "poissonProb": round(prob, 6)}
+    result: dict[str, Any] = {"score": score, "poissonProb": round(prob, 6)}
+    summary = _clean_text(value.get("summary"))
+    if summary:
+        result["summary"] = summary
+    return result
 
 
 def _clean_list(value: Any) -> list[str]:
@@ -817,7 +1037,12 @@ def validate_narrative_output(raw: Any, prediction: dict[str, Any]) -> dict[str,
     }
     if not result["summary"]:
         raise _invalid_provider_response("AI 解释摘要为空。")
+    result = _soften_overcertainty(result)
     allowed_scores = {
+        (prediction.get("primaryScore") or {}).get("label"),
+        (prediction.get("upsetScore") or {}).get("label"),
+        (prediction.get("commonScript") or {}).get("score"),
+        (prediction.get("upsetScript") or {}).get("score"),
         (prediction.get("primaryScoreline") or {}).get("label"),
         *[item.get("label") for item in prediction.get("alternativeScorelines") or []],
     }
@@ -848,6 +1073,10 @@ def _narrative_context(prediction: dict[str, Any]) -> dict[str, Any]:
         "task": "仅解释提供的 SportsBoard 模型输出。不得选择或修改比分、概率、伤病、首发或战术事实。所有说明文字使用中文。",
         "prediction": prediction,
         "allowedScorelines": [
+            (prediction.get("primaryScore") or {}).get("label"),
+            (prediction.get("upsetScore") or {}).get("label"),
+            (prediction.get("commonScript") or {}).get("score"),
+            (prediction.get("upsetScript") or {}).get("score"),
             (prediction.get("primaryScoreline") or {}).get("label"),
             *[item.get("label") for item in prediction.get("alternativeScorelines") or []],
         ],
@@ -872,8 +1101,8 @@ def _call_deepseek_for_narrative(config: dict[str, Any], context: dict[str, Any]
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, sort_keys=True)},
         ],
         "response_format": {"type": "json_object"},
-        "temperature": 0.3,
     }
+    _apply_deepseek_mode(payload, config, temperature=0.3)
     try:
         with httpx.Client(timeout=float(config["timeoutSeconds"])) as client:
             response = client.post(

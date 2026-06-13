@@ -10,15 +10,17 @@ from zoneinfo import ZoneInfo
 
 from wc_ai_analysis import (
     AIAnalysisError,
+    _call_deepseek_for_score_judgement,
     _coerce_json_object,
     build_prompt_context,
+    deepseek_config,
     source_constrained_score_judgement,
     validate_ai_output,
     validate_score_judgement_output,
     validate_narrative_output,
 )
 from wc_match_analysis import RESPONSIBLE_USE_TEXT, build_poisson_matrix, has_prohibited_wording
-from wc_odds import _odds_api_window, fetch_the_odds_api_events, normalize_the_odds_api_odds, parse_odds_price
+from wc_odds import _odds_api_window, fetch_the_odds_api_events, normalize_the_odds_api_odds, odds_api_config, parse_odds_price
 from wc_profiles import build_team_context, load_profile_coverage, load_team_profiles
 import sports_sources
 from sports_sources import find_world_cup_event_by_id
@@ -151,6 +153,39 @@ class FakeOddsClient:
         return self.responses.pop(0)
 
 
+class FakeDeepSeekResponse:
+    status_code = 200
+
+    def __init__(self, content: dict) -> None:
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self):
+        return {
+            "choices": [
+                {"message": {"content": json.dumps(self.content, ensure_ascii=False)}}
+            ]
+        }
+
+
+class FakeDeepSeekClient:
+    def __init__(self, response: FakeDeepSeekResponse) -> None:
+        self.response = response
+        self.posts: list[dict] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def post(self, url, headers, json):
+        self.posts.append({"url": url, "headers": headers, "json": json})
+        return self.response
+
+
 class WorldCupAISafetyTests(unittest.TestCase):
     def test_prohibited_phrases_are_blocked(self) -> None:
         phrases = [
@@ -162,6 +197,10 @@ class WorldCupAISafetyTests(unittest.TestCase):
             "sure win",
             "guaranteed",
             "stake",
+            "这场已经成定局",
+            "主队稳了",
+            "比分铁定 1-0",
+            "已经锁定胜局",
         ]
         for phrase in phrases:
             with self.subTest(phrase=phrase):
@@ -252,7 +291,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(judgement["primaryScore"]["label"], "1-0")
         self.assertEqual(judgement["primaryScore"]["source"], "deterministic_baseline")
 
-    def test_source_constrained_judgement_rejects_score_outside_backend_candidates(self) -> None:
+    def test_score_judgement_allows_ai_score_outside_backend_candidates(self) -> None:
         context = {
             "baselineModel": {
                 "primaryScoreline": {"label": "1-0"},
@@ -262,15 +301,116 @@ class WorldCupAISafetyTests(unittest.TestCase):
             "bookmakerView": {"agreement": "aligned"},
             "polymarketView": {"status": "no_mapped_markets"},
         }
+        judgement = validate_score_judgement_output({
+            "headline": "这场会比基线更开放",
+            "primaryScore": "3-3",
+            "pickType": "draw",
+            "upsetScore": "1-1",
+            "reasoning": ["赔率一致性低，比分可以比基线更开放。"],
+            "commonScript": {"score": "1-0", "poissonProb": 0.12, "summary": "基线最常见剧本。"},
+            "upsetScript": {"score": "0-1", "poissonProb": 0.06, "summary": "反方向剧本。"},
+            "marketComparison": ["bookmaker:aligned"],
+            "riskNotes": ["暂无确认首发。"],
+            "dataNotes": ["伤停数据覆盖不足。"],
+            "citedSignals": ["baseline:1-0", "bookmaker:aligned"],
+            "responsibleUseText": RESPONSIBLE_USE_TEXT,
+        }, context)
+        self.assertEqual(judgement["primaryScore"]["label"], "3-3")
+        self.assertEqual(judgement["primaryScore"]["source"], "ai_judgement")
+        self.assertEqual(judgement["commonScript"]["summary"], "基线最常见剧本。")
+
+    def test_score_judgement_requires_cited_backend_signal(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+        }
         with self.assertRaises(AIAnalysisError) as raised:
             validate_score_judgement_output({
-                "primaryScore": "3-3",
-                "upsetScore": "1-1",
-                "reasoning": ["baseline:1-0"],
-                "marketComparison": ["bookmaker:aligned"],
-                "riskNotes": ["polymarket:no_mapped_markets"],
+                "primaryScore": "2-1",
+                "reasoning": ["主队小胜。"],
+                "commonScript": {"score": "1-0", "poissonProb": 0.12},
+                "upsetScript": {"score": "0-1", "poissonProb": 0.06},
+                "marketComparison": ["赔率支持主队。"],
+                "riskNotes": [],
+                "citedSignals": [],
             }, context)
-        self.assertEqual(raised.exception.code, "unsafe_output")
+        self.assertEqual(raised.exception.code, "invalid_provider_response")
+
+    def test_score_judgement_inferrs_pick_type_when_provider_uses_unknown_label(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned", "probabilities": {"home": 0.55, "away": 0.25}},
+        }
+        judgement = validate_score_judgement_output({
+            "primaryScore": "2-1",
+            "pickType": "home_win",
+            "reasoning": ["主队小胜。"],
+            "commonScript": {"score": "1-0", "poissonProb": 0.12},
+            "upsetScript": {"score": "0-1", "poissonProb": 0.06},
+            "marketComparison": ["赔率支持主队。"],
+            "riskNotes": [],
+            "citedSignals": ["baseline:1-0"],
+        }, context)
+        self.assertEqual(judgement["pickType"], "favorite")
+
+    def test_score_judgement_softens_overcertain_chinese_headline(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+        }
+        judgement = validate_score_judgement_output({
+            "headline": "美国 1-0 已成定局",
+            "primaryScore": "1-0",
+            "pickType": "favorite",
+            "reasoning": ["baseline:1-0 支持主队小胜。"],
+            "commonScript": {"score": "1-0", "poissonProb": 0.12},
+            "upsetScript": {"score": "0-1", "poissonProb": 0.06},
+            "marketComparison": ["bookmaker:aligned"],
+            "riskNotes": [],
+            "citedSignals": ["baseline:1-0"],
+        }, context)
+        self.assertEqual(judgement["headline"], "美国 1-0 已更像主线")
+
+    def test_deepseek_defaults_to_v4_pro_thinking(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            config = deepseek_config()
+        self.assertEqual(config["model"], "deepseek-v4-pro")
+        self.assertEqual(config["thinking"], "enabled")
+        self.assertEqual(config["reasoningEffort"], "high")
+
+    def test_score_judgement_payload_enables_thinking_without_temperature(self) -> None:
+        fake = FakeDeepSeekClient(FakeDeepSeekResponse({
+            "headline": "小胜格局",
+            "primaryScore": "2-1",
+            "pickType": "favorite",
+            "upsetScore": "1-1",
+            "reasoning": ["baseline:1-0 只是起点，赔率信号支持更开放。"],
+            "commonScript": {"score": "1-0", "poissonProb": 0.12},
+            "upsetScript": {"score": "1-1", "poissonProb": 0.08},
+            "marketComparison": ["bookmaker:aligned"],
+            "riskNotes": [],
+            "dataNotes": [],
+            "citedSignals": ["baseline:1-0"],
+            "responsibleUseText": RESPONSIBLE_USE_TEXT,
+        }))
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+        }
+        with patch("wc_ai_analysis.httpx.Client", return_value=fake):
+            _call_deepseek_for_score_judgement({
+                "apiKey": "test-key",
+                "model": "deepseek-v4-pro",
+                "baseUrl": "https://api.deepseek.com",
+                "timeoutSeconds": 3,
+                "thinking": "enabled",
+                "reasoningEffort": "high",
+            }, context)
+        payload = fake.posts[0]["json"]
+        self.assertEqual(payload["model"], "deepseek-v4-pro")
+        self.assertEqual(payload["thinking"], {"type": "enabled"})
+        self.assertEqual(payload["reasoning_effort"], "high")
+        self.assertNotIn("temperature", payload)
 
     def test_world_cup_lookup_uses_schedule_context(self) -> None:
         expected = {"id": "wc-context-match", "sourceEventId": "context-match", "sport": "wc"}
@@ -588,6 +728,28 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(returned["code"], "provider_quota_limited")
         self.assertTrue(any(item["code"] == "provider_quota_limited" for item in event["dataQuality"]))
 
+    def test_provider_auth_notice_mentions_subscription_check(self) -> None:
+        event = {**mexico_south_africa_event(), "dataQuality": []}
+        source = {
+            "source": "the-odds-api",
+            "status": "error",
+            "code": "provider_auth_error",
+            "message": "The Odds API rejected the backend key or subscription. (INVALID_KEY)",
+            "fetchedAt": "2026-06-11T18:00:00+00:00",
+            "matchedEventIds": [],
+        }
+        with patch("sports_sources.enrich_events_with_the_odds_api", return_value=source):
+            sports_sources._apply_world_cup_multi_market_odds(
+                [event],
+                date(2026, 6, 12),
+                date(2026, 6, 14),
+                ZoneInfo("Asia/Shanghai"),
+                client=None,
+            )
+
+        auth_notice = next(item for item in event["dataQuality"] if item["code"] == "provider_auth_error")
+        self.assertIn("订阅校验", auth_notice["message"])
+
     def test_partial_multi_market_match_adds_notice_to_unmatched_events(self) -> None:
         matched = {**mexico_south_africa_event(), "id": "wc-matched", "dataQuality": []}
         unmatched = {**mexico_south_africa_event(), "id": "wc-unmatched", "dataQuality": []}
@@ -643,6 +805,97 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(source["credentialCount"], 2)
         self.assertEqual(source["credentialFailures"][0]["code"], "provider_quota_limited")
 
+    def test_odds_api_config_strips_wrapping_quotes_from_deployment_keys(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "ODDS_API_KEY": '"primary-key"',
+                "ODDS_API_KEYS": "'backup-one', \"backup-two\"",
+            },
+            clear=False,
+        ):
+            config = odds_api_config()
+
+        self.assertEqual(config["apiKeys"], ["primary-key", "backup-one", "backup-two"])
+
+    def test_odds_api_auth_error_preserves_provider_diagnostic_code(self) -> None:
+        client = FakeOddsClient([
+            FakeOddsResponse(
+                401,
+                {
+                    "error_code": "INVALID_KEY",
+                    "message": "The API key was invalid or not associated with a subscription.",
+                },
+            ),
+        ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("wc_odds.CACHE_DIR", Path(tmp)):
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "ODDS_API_KEY": "bad-key",
+                        "ODDS_API_KEYS": "",
+                    },
+                    clear=False,
+                ):
+                    events, source = fetch_the_odds_api_events(
+                        date(2026, 6, 12),
+                        date(2026, 6, 14),
+                        ZoneInfo("Asia/Shanghai"),
+                        client,
+                    )
+
+        self.assertEqual(events, [])
+        self.assertEqual(source["status"], "error")
+        self.assertEqual(source["code"], "provider_auth_error")
+        self.assertEqual(source["providerError"]["providerErrorCode"], "INVALID_KEY")
+        self.assertIn("INVALID_KEY", source["message"])
+        self.assertEqual(source["credentialFailures"][0]["providerError"]["providerErrorCode"], "INVALID_KEY")
+
+    def test_odds_api_usage_credit_error_is_negative_cached(self) -> None:
+        client = FakeOddsClient([
+            FakeOddsResponse(
+                401,
+                {
+                    "error_code": "OUT_OF_USAGE_CREDITS",
+                    "message": "Usage quota has been reached.",
+                },
+                {"x-requests-remaining": "8", "x-requests-used": "492", "x-requests-last": "0"},
+            ),
+        ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("wc_odds.CACHE_DIR", Path(tmp)):
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "ODDS_API_KEY": "quota-key",
+                        "ODDS_API_KEYS": "",
+                    },
+                    clear=False,
+                ):
+                    first_events, first_source = fetch_the_odds_api_events(
+                        date(2026, 6, 12),
+                        date(2026, 6, 14),
+                        ZoneInfo("Asia/Shanghai"),
+                        client,
+                    )
+                    second_events, second_source = fetch_the_odds_api_events(
+                        date(2026, 6, 12),
+                        date(2026, 6, 14),
+                        ZoneInfo("Asia/Shanghai"),
+                        client,
+                    )
+
+        self.assertEqual(first_events, [])
+        self.assertEqual(second_events, [])
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(first_source["code"], "provider_quota_limited")
+        self.assertEqual(second_source["source"], "the-odds-api-cache")
+        self.assertEqual(second_source["code"], "provider_quota_limited")
+        self.assertEqual(second_source["providerError"]["providerErrorCode"], "OUT_OF_USAGE_CREDITS")
+
     def test_odds_api_cache_reuses_first_live_fetch(self) -> None:
         client = FakeOddsClient([
             FakeOddsResponse(200, [{"id": "cached-provider-event"}], {"x-requests-remaining": "99"}),
@@ -681,7 +934,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(second_source["source"], "the-odds-api-cache")
         self.assertEqual(second_source["status"], "ok")
         self.assertEqual(len(cache_files), 1)
-        self.assertEqual(cache_payload["ttl"], 3600)
+        self.assertEqual(cache_payload["ttl"], 21600)
 
     def test_odds_api_window_uses_provider_accepted_second_precision(self) -> None:
         window_from, window_to = _odds_api_window(

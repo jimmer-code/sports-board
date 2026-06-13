@@ -14,6 +14,7 @@ from wc_database import json_dumps, now_iso
 GAMMA_BASE_URL = "https://gamma-api.polymarket.com"
 CLOB_BASE_URL = "https://clob.polymarket.com"
 HTTP_TIMEOUT = httpx.Timeout(12.0, connect=5.0)
+CLOB_HTTP_TIMEOUT = httpx.Timeout(4.0, connect=2.0)
 USER_AGENT = "SportsBoard/1.0 (+local read-only market data)"
 AUTO_MERGE_THRESHOLD = 0.86
 WORLD_CUP_TERMS = ("world cup", "fifa", "2026 world cup", "fifa world cup")
@@ -69,7 +70,7 @@ def fetch_event_by_slug(slug: str) -> dict[str, Any] | None:
 
 
 def fetch_clob_snapshot(token_id: str) -> dict[str, Any]:
-    with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
+    with httpx.Client(timeout=CLOB_HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
         buy = _get_json_or_empty(client, f"{CLOB_BASE_URL}/price", params={"token_id": token_id, "side": "BUY"})
         sell = _get_json_or_empty(client, f"{CLOB_BASE_URL}/price", params={"token_id": token_id, "side": "SELL"})
         midpoint = _get_json_or_empty(client, f"{CLOB_BASE_URL}/midpoint", params={"token_id": token_id})

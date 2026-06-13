@@ -5,10 +5,12 @@ import json
 import math
 import re
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from wc_database import (
+    archive_score_prediction,
     get_connection,
     get_match,
     initialize_database,
@@ -21,8 +23,28 @@ from wc_database import (
 from wc_match_analysis import has_prohibited_wording
 
 
-MODEL_VERSION = "wc_poisson_baseline_v1"
+MODEL_VERSION = "wc_poisson_baseline_v5"
 MIN_PRIOR_KEYS = {"home", "draw", "away"}
+PREDICTION_IN_PROGRESS_TTL_SECONDS = 180
+PREDICTION_SHARED_WAIT_SECONDS = 2.0
+VOLATILE_HASH_KEYS = {
+    "capturedAt",
+    "candidateId",
+    "createdAt",
+    "event",
+    "expiresAt",
+    "fetchedAt",
+    "lastUpdate",
+    "marketId",
+    "rawPayloadHash",
+    "slug",
+    "source",
+    "sourceUpdatedAt",
+    "sourceUrl",
+    "sources",
+    "syncRunId",
+    "updatedAt",
+}
 
 
 def prediction_for_match(match_id: str) -> dict[str, Any]:
@@ -37,11 +59,85 @@ def prediction_for_match(match_id: str) -> dict[str, Any]:
         cached = _latest_valid_prediction(conn, match_id, digest)
         if cached:
             return cached
-        result = calculate_prediction(inputs)
         with transaction(conn):
             input_id = persist_model_inputs(conn, match_id, inputs)
+            owns_generation = _claim_prediction_generation(conn, match_id, input_id, digest)
+        if not owns_generation:
+            return _wait_for_valid_prediction(conn, match_id, digest)
+        result = calculate_prediction(inputs)
+        with transaction(conn):
             persist_prediction_result(conn, match_id, input_id, result)
         return result
+
+
+def stream_prediction_for_match(match_id: str, *, force: bool = False):
+    initialize_database()
+    with get_connection() as conn:
+        match = get_match(conn, match_id)
+        if not match:
+            yield {"type": "final", "prediction": _error(match_id, "not_found", "未找到该世界杯比赛。", status="not_found")}
+            return
+        prior = latest_market_prior(conn, match_id)
+        inputs = build_model_inputs(match, prior)
+        digest = input_hash(inputs)
+        cached = None if force else _latest_valid_prediction(conn, match_id, digest)
+        if cached:
+            yield {"type": "final", "prediction": cached, "cacheStatus": "hit"}
+            return
+        input_id = None
+        if not force:
+            with transaction(conn):
+                input_id = persist_model_inputs(conn, match_id, inputs)
+                owns_generation = _claim_prediction_generation(conn, match_id, input_id, digest)
+            if not owns_generation:
+                shared = _wait_for_valid_prediction(conn, match_id, digest)
+                yield {
+                    "type": "final",
+                    "prediction": shared,
+                    "cacheStatus": "hit" if shared.get("status") != "in_progress" else "pending",
+                }
+                return
+        prepared = _prepare_prediction(inputs)
+        if prepared.get("status") != "ok":
+            if input_id:
+                with transaction(conn):
+                    persist_prediction_result(conn, match_id, input_id, prepared)
+            yield {"type": "final", "prediction": prepared}
+            return
+        yield {
+            "type": "baseline",
+            "baseline": {
+                "expectedGoals": prepared["baselineModel"].get("expectedGoals"),
+                "primaryScoreline": prepared["baselineModel"].get("primaryScoreline"),
+            },
+            "bookmakerView": {
+                "status": prepared["bookmakerView"].get("status"),
+                "agreement": prepared["bookmakerView"].get("agreement"),
+                "summary": prepared["bookmakerView"].get("summary"),
+            },
+            "polymarketView": {
+                "status": prepared["polymarketView"].get("status"),
+                "mappedMarkets": prepared["polymarketView"].get("mappedMarkets"),
+                "summary": prepared["polymarketView"].get("summary"),
+            },
+        }
+        from wc_ai_analysis import stream_score_judgement
+
+        ai_judgement = None
+        for event in stream_score_judgement(prepared["judgementContext"]):
+            if event.get("type") == "judgement":
+                ai_judgement = event["data"]
+                continue
+            yield event
+        if ai_judgement is None:
+            from wc_ai_analysis import source_constrained_score_judgement
+
+            ai_judgement = source_constrained_score_judgement(prepared["judgementContext"])
+        result = _prediction_result_from_judgement(inputs, prepared, ai_judgement)
+        with transaction(conn):
+            input_id = input_id or persist_model_inputs(conn, match_id, inputs)
+            persist_prediction_result(conn, match_id, input_id, result)
+        yield {"type": "final", "prediction": result, "cacheStatus": "miss"}
 
 
 def _latest_valid_prediction(
@@ -65,6 +161,8 @@ def _latest_valid_prediction(
         if expires_at and expires_at < now:
             continue
         data = json_loads(row["result"], None)
+        if isinstance(data, dict) and data.get("status") == "in_progress":
+            continue
         if isinstance(data, dict) and data.get("inputHash") == digest:
             return data
     return None
@@ -89,6 +187,16 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
 
 
 def calculate_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
+    prepared = _prepare_prediction(inputs)
+    if prepared.get("status") != "ok":
+        return prepared
+    from wc_ai_analysis import source_constrained_score_judgement
+
+    ai_judgement = source_constrained_score_judgement(prepared["judgementContext"])
+    return _prediction_result_from_judgement(inputs, prepared, ai_judgement)
+
+
+def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
     match_id = inputs.get("matchId")
     warnings = list(inputs.get("warnings") or [])
     prior = inputs.get("bookmakerMarketPrior") or {}
@@ -152,9 +260,37 @@ def calculate_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         "dataWarnings": warnings,
         "upsetWatch": upset_watch,
     }
-    from wc_ai_analysis import source_constrained_score_judgement
+    return {
+        "status": "ok",
+        "matchId": match_id,
+        "warnings": warnings,
+        "prior": prior,
+        "baselineModel": baseline_model,
+        "modelWdl": model_wdl,
+        "totalGoalsLean": total_goals_lean,
+        "marketAgreement": market_agreement,
+        "bookmakerView": bookmaker_view,
+        "polymarketView": polymarket_view,
+        "upsetWatch": upset_watch,
+        "judgementContext": judgement_context,
+    }
 
-    ai_judgement = source_constrained_score_judgement(judgement_context)
+
+def _prediction_result_from_judgement(
+    inputs: dict[str, Any],
+    prepared: dict[str, Any],
+    ai_judgement: dict[str, Any],
+) -> dict[str, Any]:
+    match_id = prepared["matchId"]
+    warnings = prepared["warnings"]
+    prior = prepared["prior"]
+    baseline_model = prepared["baselineModel"]
+    model_wdl = prepared["modelWdl"]
+    total_goals_lean = prepared["totalGoalsLean"]
+    market_agreement = prepared["marketAgreement"]
+    bookmaker_view = prepared["bookmakerView"]
+    polymarket_view = prepared["polymarketView"]
+    upset_watch = prepared["upsetWatch"]
     result = {
         "matchId": match_id,
         "status": "ok",
@@ -165,10 +301,17 @@ def calculate_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         "modelInputs": inputs,
         "expectedGoals": baseline_model["expectedGoals"],
         "baselineModel": baseline_model,
+        "headline": ai_judgement.get("headline"),
         "primaryScore": ai_judgement["primaryScore"],
         "upsetScore": ai_judgement.get("upsetScore"),
+        "pickType": ai_judgement.get("pickType"),
         "reasoning": ai_judgement.get("reasoning") or [],
+        "commonScript": ai_judgement.get("commonScript"),
+        "upsetScript": ai_judgement.get("upsetScript"),
         "riskNotes": ai_judgement.get("riskNotes") or [],
+        "dataNotes": ai_judgement.get("dataNotes") or [],
+        "citedSignals": ai_judgement.get("citedSignals") or [],
+        "responsibleUseText": ai_judgement.get("responsibleUseText"),
         "primaryScoreline": baseline_model["primaryScoreline"],
         "alternativeScorelines": baseline_model["alternativeScorelines"],
         "probabilities": {
@@ -303,22 +446,112 @@ def persist_model_inputs(conn, match_id: str, inputs: dict[str, Any]) -> str:
     input_id = f"input_{match_id}_{digest}"
     conn.execute(
         """
-        INSERT OR REPLACE INTO prediction_model_input_sets(
+        INSERT INTO prediction_model_input_sets(
             id, match_id, model_version, input_hash, inputs, source_record_ids, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            model_version = excluded.model_version,
+            input_hash = excluded.input_hash,
+            inputs = excluded.inputs,
+            source_record_ids = excluded.source_record_ids,
+            created_at = excluded.created_at
         """,
         (input_id, match_id, MODEL_VERSION, digest, json_dumps(inputs), json_dumps([]), now_iso()),
     )
     return input_id
 
 
+def _prediction_result_id(match_id: str, digest: str) -> str:
+    return f"pred_{match_id}_{digest}"
+
+
+def _claim_prediction_generation(conn, match_id: str, input_id: str, digest: str) -> bool:
+    result_id = _prediction_result_id(match_id, digest)
+    now = now_iso()
+    placeholder = {
+        "matchId": match_id,
+        "status": "in_progress",
+        "aiStatus": "queued",
+        "modelVersion": MODEL_VERSION,
+        "generatedAt": now,
+        "inputHash": digest,
+    }
+    in_progress_expires_at = (
+        datetime.now(timezone.utc) + timedelta(seconds=PREDICTION_IN_PROGRESS_TTL_SECONDS)
+    ).isoformat()
+    cursor = conn.execute(
+        """
+        UPDATE score_prediction_results
+        SET input_set_id = ?,
+            status = 'in_progress',
+            result = ?,
+            warnings = '[]',
+            created_at = ?,
+            expires_at = ?
+        WHERE id = ?
+          AND expires_at IS NOT NULL
+          AND expires_at < ?
+        """,
+        (input_id, json_dumps(placeholder), now, in_progress_expires_at, result_id, now),
+    )
+    if cursor.rowcount == 1:
+        return True
+    cursor = conn.execute(
+        """
+        INSERT OR IGNORE INTO score_prediction_results(
+            id, match_id, input_set_id, status, result, warnings, created_at, expires_at
+        ) VALUES (?, ?, ?, 'in_progress', ?, '[]', ?, ?)
+        """,
+        (
+            result_id,
+            match_id,
+            input_id,
+            json_dumps(placeholder),
+            now,
+            in_progress_expires_at,
+        ),
+    )
+    return cursor.rowcount == 1
+
+
+def _wait_for_valid_prediction(
+    conn: sqlite3.Connection,
+    match_id: str,
+    digest: str,
+    *,
+    timeout_seconds: float = PREDICTION_SHARED_WAIT_SECONDS,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    while time.monotonic() < deadline:
+        cached = _latest_valid_prediction(conn, match_id, digest)
+        if cached:
+            return cached
+        time.sleep(0.2)
+    return {
+        "matchId": match_id,
+        "status": "in_progress",
+        "aiStatus": "queued",
+        "modelVersion": MODEL_VERSION,
+        "generatedAt": now_iso(),
+        "inputHash": digest,
+        "message": "AI 正在生成这场比赛的预测，请稍等片刻。",
+    }
+
+
 def persist_prediction_result(conn, match_id: str, input_id: str, result: dict[str, Any]) -> str:
-    result_id = f"pred_{match_id}_{result.get('inputHash') or input_hash(result)}"
+    result_id = _prediction_result_id(match_id, result.get("inputHash") or input_hash(result))
     conn.execute(
         """
-        INSERT OR REPLACE INTO score_prediction_results(
+        INSERT INTO score_prediction_results(
             id, match_id, input_set_id, status, result, warnings, created_at, expires_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            input_set_id = excluded.input_set_id,
+            status = excluded.status,
+            result = excluded.result,
+            warnings = excluded.warnings,
+            created_at = excluded.created_at,
+            expires_at = excluded.expires_at
         """,
         (
             result_id,
@@ -331,11 +564,25 @@ def persist_prediction_result(conn, match_id: str, input_id: str, result: dict[s
             (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat(),
         ),
     )
+    archive_score_prediction(conn, match_id, result_id, result)
     return result_id
 
 
 def input_hash(inputs: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    stable_inputs = _stable_prediction_hash_payload(inputs)
+    return hashlib.sha256(json.dumps(stable_inputs, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _stable_prediction_hash_payload(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _stable_prediction_hash_payload(item)
+            for key, item in sorted(value.items())
+            if key not in VOLATILE_HASH_KEYS
+        }
+    if isinstance(value, list):
+        return [_stable_prediction_hash_payload(item) for item in value]
+    return value
 
 
 def has_unsafe_wording(value: Any) -> bool:

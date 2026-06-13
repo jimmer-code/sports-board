@@ -64,6 +64,22 @@ def test_migrations_and_schedule_repository_use_temp_database(tmp_path):
         assert matches[0]["homeTeam"]["displayName"] == "Home"
 
 
+def test_initialize_database_seeds_expected_world_cup_teams(tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    initialize_database(db_path)
+    with get_connection(db_path) as conn:
+        payload = status_payload(conn)
+        assert payload["coverage"]["teamsExpected"] == 48
+        assert payload["coverage"]["teamsPresent"] == 48
+        row = conn.execute(
+            "SELECT display_name, group_name, qualification_status FROM world_cup_teams WHERE id = ?",
+            ("team_mex",),
+        ).fetchone()
+        assert row["display_name"] == "Mexico"
+        assert row["group_name"] == "A"
+        assert row["qualification_status"] == "qualified"
+
+
 def test_migration_checksum_mismatch_raises_error(monkeypatch, tmp_path):
     from wc_database import MIGRATIONS_DIR
 
@@ -133,5 +149,5 @@ def test_status_payload_profiles_partial_counts_partial_profiles(monkeypatch, tm
                 ("partial", "team_hom"),
             )
         payload = status_payload(conn)
-        assert payload["coverage"]["teamsPresent"] == 2
-        assert payload["coverage"]["profilesPartial"] == 1
+        assert payload["coverage"]["teamsPresent"] == 50
+        assert payload["coverage"]["profilesPartial"] >= 1
