@@ -1244,6 +1244,9 @@ function DetailPanel({ event, onClose, scheduleContext }) {
                 <div className="vd-dp-block vd-dp-block-prediction">
                   <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
                 </div>
+                <div className="vd-dp-block vd-dp-block-apifootball">
+                  <WorldCupApiFootballPanel event={event} />
+                </div>
               </>
             )}
           </div>
@@ -1601,6 +1604,307 @@ function WorldCupDatabaseHealth({ event }) {
     </div>
   );
 }
+
+// ── API-Football data panel ──────────────────────────────────────────────
+//
+// Sits below the AI score prediction. Data is 24h cached by the backend,
+// so re-renders for the same match are instant — only the very first
+// load of a never-fetched fixture pays the slow API round-trip.
+
+const APIFOOTBALL_CDN_PLAYER = (id) => `https://media.api-sports.io/football/players/${id}.png`;
+
+function WorldCupPlayerPhoto({ playerId, playerName, size = 36 }) {
+  const [errored, setErrored] = React.useState(false);
+  if (!playerId || errored) {
+    const initials = (playerName || '?')
+      .split(/\s+/)
+      .map((s) => s[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join('')
+      .toUpperCase();
+    return (
+      <div className="vd-wc-apifb-photo vd-wc-apifb-photo-fallback" style={{ width: size, height: size }}>
+        {initials || '?'}
+      </div>
+    );
+  }
+  return (
+    <img
+      className="vd-wc-apifb-photo"
+      src={APIFOOTBALL_CDN_PLAYER(playerId)}
+      alt={playerName || ''}
+      width={size}
+      height={size}
+      onError={() => setErrored(true)}
+      loading="lazy"
+    />
+  );
+}
+
+function WorldCupApiFootballPanel({ event }) {
+  const [state, setState] = React.useState({ status: 'loading', data: null, error: null });
+  React.useEffect(() => {
+    let cancelled = false;
+    setState({ status: 'loading', data: null, error: null });
+    fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}/apifootball`)
+      .then(async (resp) => {
+        const body = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`);
+        return body.data || body;
+      })
+      .then((payload) => {
+        if (!cancelled) setState({ status: 'success', data: payload, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) setState({ status: 'failed', data: null, error: err.message || '数据暂不可用' });
+      });
+    return () => { cancelled = true; };
+  }, [event.id]);
+
+  const data = state.data;
+  const status = data?.status;
+  const hasMatchData = status === 'available'
+    && (data?.teamStats?.length > 0 || data?.playerStats?.length > 0 || data?.events?.length > 0);
+  const hasLineups = Array.isArray(data?.lineups) && data.lineups.length > 0;
+
+  return (
+    <section className="vd-wc-apifb" aria-label="API-Football 比赛数据">
+      <div className="vd-wc-apifb-head">
+        <div className="vd-eyebrow">比赛数据</div>
+        <span className="vd-wc-apifb-source">数据来源 API-Football · 缓存 24 小时</span>
+      </div>
+
+      {state.status === 'loading' && (
+        <div className="vd-wc-apifb-state">加载中…</div>
+      )}
+      {state.status === 'failed' && (
+        <div className="vd-wc-apifb-state vd-wc-apifb-state-error">{state.error}</div>
+      )}
+      {state.status === 'success' && status === 'not_available' && (
+        <div className="vd-wc-apifb-state">还没找到这场比赛的 API-Football 数据。</div>
+      )}
+      {state.status === 'success' && status !== 'not_available' && hasMatchData && (
+        <>
+          {data.teamStats?.length > 0 && <WorldCupApiFootballTeamStats teamStats={data.teamStats} />}
+          {data.playerStats?.length > 0 && <WorldCupApiFootballTopPlayers playerStats={data.playerStats} />}
+          {data.events?.length > 0 && <WorldCupApiFootballTimeline events={data.events} />}
+        </>
+      )}
+      {state.status === 'success' && !hasMatchData && hasLineups && (
+        <WorldCupApiFootballLineups lineups={data.lineups} />
+      )}
+      {state.status === 'success' && !hasMatchData && !hasLineups && status !== 'not_available' && (
+        <div className="vd-wc-apifb-state">比赛还没开始，首发阵容预计赛前 1 小时公布。</div>
+      )}
+    </section>
+  );
+}
+
+// ── Team comparison bars (post-match) ────────────────────────────────────
+
+const APIFOOTBALL_TEAM_STAT_FIELDS = [
+  { key: 'possession', label: '控球率' },
+  { key: 'passAccuracy', label: '传球准确率' },
+  { key: 'totalShots', label: '总射门' },
+  { key: 'shotsOnGoal', label: '射正' },
+  { key: 'expectedGoals', label: 'xG (预期进球)' },
+];
+
+function parseStatValue(raw) {
+  // API returns "65%" / "85" / "1.27" / number / null. We need a number for
+  // the bar width, but keep the original string for display.
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number') return raw;
+  const str = String(raw);
+  const num = Number.parseFloat(str.replace('%', ''));
+  return Number.isFinite(num) ? num : null;
+}
+
+function WorldCupApiFootballTeamStats({ teamStats }) {
+  if (teamStats.length < 2) return null;
+  const [home, away] = teamStats;
+  return (
+    <div className="vd-wc-apifb-section">
+      <div className="vd-wc-apifb-section-title">球队对比</div>
+      <div className="vd-wc-apifb-team-row vd-wc-apifb-team-header">
+        <div className="vd-wc-apifb-team-label">
+          {home.teamLogo && <img src={home.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
+          <span>{home.teamName}</span>
+        </div>
+        <div className="vd-wc-apifb-team-label vd-wc-apifb-team-label-right">
+          <span>{away.teamName}</span>
+          {away.teamLogo && <img src={away.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
+        </div>
+      </div>
+      {APIFOOTBALL_TEAM_STAT_FIELDS.map(({ key, label }) => {
+        const hRaw = home[key];
+        const aRaw = away[key];
+        const hNum = parseStatValue(hRaw);
+        const aNum = parseStatValue(aRaw);
+        const sum = (hNum || 0) + (aNum || 0);
+        const hPct = sum > 0 ? Math.round((hNum / sum) * 100) : 50;
+        const aPct = sum > 0 ? 100 - hPct : 50;
+        return (
+          <div className="vd-wc-apifb-stat-row" key={key}>
+            <div className="vd-wc-apifb-stat-val vd-wc-apifb-stat-val-left">
+              {hRaw === null || hRaw === undefined ? '—' : String(hRaw)}
+            </div>
+            <div className="vd-wc-apifb-stat-label">{label}</div>
+            <div className="vd-wc-apifb-stat-val vd-wc-apifb-stat-val-right">
+              {aRaw === null || aRaw === undefined ? '—' : String(aRaw)}
+            </div>
+            <div className="vd-wc-apifb-stat-bar">
+              <div className="vd-wc-apifb-stat-bar-left" style={{ width: `${hPct}%` }} />
+              <div className="vd-wc-apifb-stat-bar-right" style={{ width: `${aPct}%` }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Top players (post-match) ─────────────────────────────────────────────
+
+function WorldCupApiFootballTopPlayers({ playerStats }) {
+  // Mix both teams' rated players, sort by rating desc, take top 3.
+  const ranked = playerStats
+    .filter((p) => Number.parseFloat(p.rating || '') > 0)
+    .sort((a, b) => Number.parseFloat(b.rating || 0) - Number.parseFloat(a.rating || 0))
+    .slice(0, 3);
+  if (ranked.length === 0) return null;
+  return (
+    <div className="vd-wc-apifb-section">
+      <div className="vd-wc-apifb-section-title">最佳球员</div>
+      <div className="vd-wc-apifb-players">
+        {ranked.map((p, idx) => {
+          const goals = p.stats?.goals?.total || 0;
+          const assists = p.stats?.goals?.assists || 0;
+          const keyPasses = p.stats?.passes?.key || 0;
+          const tags = [];
+          if (goals > 0) tags.push(`${goals} 球`);
+          if (assists > 0) tags.push(`${assists} 助攻`);
+          if (keyPasses > 0 && tags.length < 2) tags.push(`${keyPasses} 关键传球`);
+          return (
+            <div className="vd-wc-apifb-player-card" key={`${p.playerId}-${idx}`}>
+              <div className="vd-wc-apifb-player-rank">{idx + 1}</div>
+              <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={44} />
+              <div className="vd-wc-apifb-player-meta">
+                <div className="vd-wc-apifb-player-name">{p.playerName}</div>
+                <div className="vd-wc-apifb-player-team">{p.teamName} · {formatApifootballPosition(p.position)}</div>
+                {tags.length > 0 && (
+                  <div className="vd-wc-apifb-player-tags">{tags.join(' · ')}</div>
+                )}
+              </div>
+              <div className="vd-wc-apifb-player-rating">{p.rating}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function formatApifootballPosition(code) {
+  const map = { G: '门将', D: '后卫', M: '中场', F: '前锋' };
+  return map[code] || code || '';
+}
+
+// ── Goal / card timeline (post-match) ────────────────────────────────────
+
+function WorldCupApiFootballTimeline({ events }) {
+  // Find half-time slot (events with minute > 45 fall in 2nd half).
+  let halfTimeInserted = false;
+  return (
+    <div className="vd-wc-apifb-section">
+      <div className="vd-wc-apifb-section-title">关键事件</div>
+      <ol className="vd-wc-apifb-timeline">
+        {events.map((ev, idx) => {
+          const minute = ev.minute || 0;
+          const elements = [];
+          if (!halfTimeInserted && minute > 45) {
+            halfTimeInserted = true;
+            elements.push(
+              <li className="vd-wc-apifb-timeline-half" key="ht">
+                <span>半场</span>
+              </li>
+            );
+          }
+          const minuteText = ev.extra ? `${minute}+${ev.extra}'` : `${minute}'`;
+          const icon = ev.type === 'Goal' ? (ev.detail === 'Own Goal' ? '⚽️' : '⚽') :
+            (ev.detail || '').toLowerCase().includes('red') ? '🟥' : '🟨';
+          elements.push(
+            <li className={`vd-wc-apifb-timeline-item vd-wc-apifb-timeline-${ev.type.toLowerCase()}`} key={`ev-${idx}`}>
+              <span className="vd-wc-apifb-timeline-min">{minuteText}</span>
+              <span className="vd-wc-apifb-timeline-icon" aria-hidden>{icon}</span>
+              <span className="vd-wc-apifb-timeline-body">
+                <span className="vd-wc-apifb-timeline-player">{ev.playerName}</span>
+                {ev.assistName && <span className="vd-wc-apifb-timeline-assist"> ← {ev.assistName}</span>}
+                {ev.detail && ev.detail !== 'Normal Goal' && (
+                  <span className="vd-wc-apifb-timeline-detail"> ({formatApifootballEventDetail(ev.detail)})</span>
+                )}
+              </span>
+              <span className="vd-wc-apifb-timeline-team">{ev.teamName}</span>
+            </li>
+          );
+          return elements;
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function formatApifootballEventDetail(detail) {
+  const map = {
+    'Own Goal': '乌龙球',
+    'Penalty': '点球',
+    'Missed Penalty': '罚丢点球',
+    'Yellow Card': '黄牌',
+    'Red Card': '红牌',
+    'Second Yellow card': '两黄变红',
+  };
+  return map[detail] || detail;
+}
+
+// ── Pre-match starting lineups ───────────────────────────────────────────
+
+function WorldCupApiFootballLineups({ lineups }) {
+  return (
+    <div className="vd-wc-apifb-section">
+      <div className="vd-wc-apifb-section-title">首发阵容</div>
+      <div className="vd-wc-apifb-lineups">
+        {lineups.map((team) => (
+          <div className="vd-wc-apifb-lineup-team" key={team.teamId}>
+            <div className="vd-wc-apifb-lineup-head">
+              {team.teamLogo && <img src={team.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
+              <div className="vd-wc-apifb-lineup-head-text">
+                <div className="vd-wc-apifb-lineup-name">{team.teamName}</div>
+                <div className="vd-wc-apifb-lineup-form">
+                  {team.formation ? `阵型 ${team.formation}` : '阵型待定'}
+                  {team.coach && ` · 主帅 ${team.coach}`}
+                </div>
+              </div>
+            </div>
+            <div className="vd-wc-apifb-lineup-grid">
+              {team.startXI.map((p) => (
+                <div className="vd-wc-apifb-lineup-player" key={p.playerId}>
+                  <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={40} />
+                  <div className="vd-wc-apifb-lineup-player-meta">
+                    <span className="vd-wc-apifb-lineup-num">#{p.number ?? '?'}</span>
+                    <span className="vd-wc-apifb-lineup-pname">{p.playerName}</span>
+                  </div>
+                  <div className="vd-wc-apifb-lineup-pos">{formatApifootballPosition(p.position)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 
 const WORLD_CUP_ODDS_NOTICE_CODES = new Set([
   'odds_missing',

@@ -213,6 +213,12 @@ def api_world_cup_match(match_id):
 def api_world_cup_match_apifootball(match_id):
     from wc_database import get_connection, get_match, initialize_database, get_apifootball_player_stats
     from wc_sync import _find_apifootball_fixture_id
+    from wc_apifootball import (
+        fetch_fixture_detail,
+        normalize_team_statistics,
+        normalize_events,
+        normalize_starting_lineups,
+    )
 
     initialize_database()
     with get_connection() as conn:
@@ -227,16 +233,30 @@ def api_world_cup_match_apifootball(match_id):
             "status": "not_available",
             "message": "No API-Football data found for this match.",
             "playerStats": [],
+            "teamStats": [],
+            "events": [],
+            "lineups": [],
         }))
 
     with get_connection() as conn:
         stats = get_apifootball_player_stats(conn, fixture_id)
+
+    # Pull richer fields out of the cached fixture detail (24h disk cache).
+    # fetch_fixture_detail returns instantly when the cache is fresh, so
+    # the only slow path is the very first call for a new fixture.
+    fixture_detail, _ = fetch_fixture_detail(fixture_id)
+    team_stats = normalize_team_statistics(fixture_detail) if fixture_detail else []
+    events = normalize_events(fixture_detail) if fixture_detail else []
+    lineups = normalize_starting_lineups(fixture_detail) if fixture_detail else []
 
     return jsonify(_wc_contract_response({
         "matchId": match_id,
         "apifootballFixtureId": fixture_id,
         "status": "available" if stats else "empty",
         "playerStats": stats,
+        "teamStats": team_stats,
+        "events": events,
+        "lineups": lineups,
     }))
 
 

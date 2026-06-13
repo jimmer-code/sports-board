@@ -435,3 +435,141 @@ def _clean_stats(raw: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
     return {k: v for k, v in raw.items() if v is not None}
+
+
+# ── Detail-card normalizers (consumed by /apifootball endpoint) ─────────
+
+# The five team-comparison metrics shown in the post-match card.
+# Each entry is (api_field_label, response_key). We use this fixed list
+# rather than echoing every stat the API returns so the UI stays focused.
+_TEAM_STAT_FIELDS: list[tuple[str, str]] = [
+    ("Ball Possession", "possession"),
+    ("Passes %", "passAccuracy"),
+    ("Total Shots", "totalShots"),
+    ("Shots on Goal", "shotsOnGoal"),
+    ("expected_goals", "expectedGoals"),
+]
+
+
+def normalize_team_statistics(fixture: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract per-team comparison stats (possession/passes/shots/xG).
+
+    Returns one entry per team with raw API string values preserved
+    (e.g. "65%" for possession). Empty list if the fixture has no
+    statistics block — typically true before kickoff.
+    """
+    teams_stats = fixture.get("statistics") or []
+    if not isinstance(teams_stats, list):
+        return []
+
+    results: list[dict[str, Any]] = []
+    for team_block in teams_stats:
+        if not isinstance(team_block, dict):
+            continue
+        team_info = team_block.get("team") or {}
+        stat_list = team_block.get("statistics") or []
+        by_type = {
+            str(s.get("type") or ""): s.get("value")
+            for s in stat_list if isinstance(s, dict)
+        }
+        entry: dict[str, Any] = {
+            "teamId": team_info.get("id"),
+            "teamName": team_info.get("name") or "",
+            "teamLogo": team_info.get("logo") or "",
+        }
+        for api_label, response_key in _TEAM_STAT_FIELDS:
+            value = by_type.get(api_label)
+            entry[response_key] = value if value is not None else None
+        results.append(entry)
+    return results
+
+
+# Event types we surface in the timeline. API-Football also emits "subst"
+# and "Var" but those add noise without much storyline value.
+_TIMELINE_EVENT_TYPES = {"Goal", "Card"}
+
+
+def normalize_events(fixture: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract a compact goal/card timeline from a fixture's events.
+
+    Filters out substitutions and VAR rulings, keeps Goal + Card events
+    in chronological order. Each entry has minute, type, detail, team,
+    player, and (for goals) assist.
+    """
+    events = fixture.get("events") or []
+    if not isinstance(events, list):
+        return []
+
+    timeline: list[dict[str, Any]] = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        ev_type = str(ev.get("type") or "")
+        if ev_type not in _TIMELINE_EVENT_TYPES:
+            continue
+        time_info = ev.get("time") or {}
+        elapsed = time_info.get("elapsed")
+        extra = time_info.get("extra")
+        team_info = ev.get("team") or {}
+        player_info = ev.get("player") or {}
+        assist_info = ev.get("assist") or {}
+        timeline.append({
+            "minute": elapsed if isinstance(elapsed, int) else None,
+            "extra": extra if isinstance(extra, int) else None,
+            "type": ev_type,
+            "detail": str(ev.get("detail") or ""),
+            "teamId": team_info.get("id"),
+            "teamName": team_info.get("name") or "",
+            "playerId": player_info.get("id"),
+            "playerName": player_info.get("name") or "",
+            "assistName": assist_info.get("name") or "",
+        })
+    # Sort by (minute, extra) ascending; None minutes sink to the end.
+    timeline.sort(key=lambda e: (
+        e.get("minute") if e.get("minute") is not None else 999,
+        e.get("extra") or 0,
+    ))
+    return timeline
+
+
+def normalize_starting_lineups(fixture: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract starting lineups for the pre-match preview card.
+
+    Returns one entry per team with formation + startXI + bench. Player
+    photo URLs are not in the API lineup payload; the frontend builds
+    them from player IDs via the api-sports CDN pattern.
+    """
+    lineups = fixture.get("lineups") or []
+    if not isinstance(lineups, list):
+        return []
+
+    results: list[dict[str, Any]] = []
+    for lu in lineups:
+        if not isinstance(lu, dict):
+            continue
+        team_info = lu.get("team") or {}
+        coach_info = lu.get("coach") or {}
+        start_xi = lu.get("startXI") or []
+        substitutes = lu.get("substitutes") or []
+
+        results.append({
+            "teamId": team_info.get("id"),
+            "teamName": team_info.get("name") or "",
+            "teamLogo": team_info.get("logo") or "",
+            "formation": lu.get("formation"),
+            "coach": coach_info.get("name") or "",
+            "startXI": [_normalize_lineup_player(p) for p in start_xi if isinstance(p, dict)],
+            "substitutes": [_normalize_lineup_player(p) for p in substitutes if isinstance(p, dict)],
+        })
+    return results
+
+
+def _normalize_lineup_player(entry: dict[str, Any]) -> dict[str, Any]:
+    player = entry.get("player") or {}
+    return {
+        "playerId": player.get("id"),
+        "playerName": player.get("name") or "",
+        "number": player.get("number"),
+        "position": player.get("pos") or "",
+        "grid": player.get("grid"),
+    }
