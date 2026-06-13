@@ -31,10 +31,16 @@ def database_path() -> Path:
 def get_connection(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     db_path = Path(path).expanduser().resolve() if path else database_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    # timeout: wait up to 10s for an in-flight writer before giving up. Without
+    # this, a concurrent sync (e.g. /apifootball Wikidata batch resolution)
+    # holding the write lock for tens of seconds will instantly fail any other
+    # request with "database is locked" — see the multi-gunicorn-worker
+    # incident on production where WAL alone wasn't enough.
+    conn = sqlite3.connect(db_path, timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 10000")
     return conn
 
 

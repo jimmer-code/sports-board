@@ -259,7 +259,10 @@ def batch_resolve_zh(
         return results
 
     # Lazy fetch missing ones from Wikidata. We open one client to reuse
-    # the HTTP connection across all lookups in this batch.
+    # the HTTP connection across all lookups in this batch. Commit per
+    # player so the write lock is held for milliseconds at a time — a
+    # concurrent /apifootball reader on another gunicorn worker stays
+    # responsive instead of timing out on "database is locked".
     with httpx.Client() as client:
         for pid, name in missing:
             zh_name: str | None = None
@@ -276,6 +279,6 @@ def batch_resolve_zh(
                 zh_name = _to_simplified(_pick_best_label(labels))
 
             upsert_player_name(conn, pid, name, zh_name, qid)
+            conn.commit()
             results[pid] = zh_name
-    conn.commit()
     return results
