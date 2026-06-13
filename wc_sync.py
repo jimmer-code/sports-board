@@ -396,13 +396,20 @@ def _provider_for_scope(scope: str) -> str:
 def _find_apifootball_fixture_id(match: dict[str, Any]) -> int | None:
     """Given our match dict, find the corresponding API-Football fixture ID.
 
-    Uses the cached fixture list for today+tomorrow.
+    Uses the cached fixture list for a 3-day window (yesterday + today +
+    tomorrow). The yesterday slot matters because API-Football indexes
+    fixtures by UTC date — a match shown as "today" in Asia/Shanghai may
+    fall on the previous UTC day for kickoffs before 08:00 local time.
     """
     from datetime import date, timedelta
     from wc_apifootball import fetch_wc_fixtures_for_dates
 
     today = date.today()
-    dates = [today.isoformat(), (today + timedelta(days=1)).isoformat()]
+    dates = [
+        (today - timedelta(days=1)).isoformat(),
+        today.isoformat(),
+        (today + timedelta(days=1)).isoformat(),
+    ]
     fixtures, _ = fetch_wc_fixtures_for_dates(dates)
 
     home = match.get("homeTeam") or {}
@@ -457,10 +464,13 @@ def _canonical_team_key(name: str) -> str:
 
 
 def _sync_apifootball_today(conn, run_id: str) -> dict[str, Any]:
-    """Sync World Cup match data from API-Football for today and tomorrow.
+    """Sync World Cup match data from API-Football for the active window.
 
-    Fetches fixtures via the date endpoint (bypassing season restriction),
-    then fetches detail + player stats for each WC fixture found.
+    Fetches fixtures via the date endpoint (bypassing season restriction)
+    for yesterday + today + tomorrow, then fetches detail + player stats
+    for each WC fixture found. The yesterday slot covers matches that
+    already kicked off (post-match data is the richest), and matches that
+    fall on the previous UTC day for early-morning Asia kickoffs.
     Stores lineups and player stats in the database.
     """
     from datetime import date, timedelta
@@ -474,6 +484,7 @@ def _sync_apifootball_today(conn, run_id: str) -> dict[str, Any]:
 
     today = date.today()
     dates = [
+        (today - timedelta(days=1)).isoformat(),
         today.isoformat(),
         (today + timedelta(days=1)).isoformat(),
     ]
