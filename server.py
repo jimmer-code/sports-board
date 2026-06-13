@@ -358,10 +358,10 @@ def api_world_cup_prediction_stream(match_id):
         for item in stream_prediction_for_match(match_id, force=force):
             item_type = item.get("type") or "message"
             if item_type == "thinking_delta":
+                yield emit("thinking", {"text": item.get("text", "")})
                 continue
             if item_type == "content_delta":
                 yield emit("content", {"text": item.get("text", "")})
-            elif item_type == "provider_error":
                 yield emit("provider_error", item.get("data") or {})
             elif item_type == "baseline":
                 yield emit("baseline", item)

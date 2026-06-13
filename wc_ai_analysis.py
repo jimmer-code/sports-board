@@ -73,8 +73,9 @@ def deepseek_config() -> dict[str, Any]:
         "baseUrl": os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip().rstrip("/"),
         "cacheTtlSeconds": _env_int("DEEPSEEK_AI_CACHE_TTL_SECONDS", 1800, minimum=30),
         "timeoutSeconds": _env_int("DEEPSEEK_TIMEOUT_SECONDS", 30, minimum=3),
+        "maxTokens": _env_int("DEEPSEEK_MAX_TOKENS", 4096, minimum=256),
         "thinking": _normalize_thinking(os.environ.get("DEEPSEEK_THINKING", DEEPSEEK_DEFAULT_THINKING)),
-        "reasoningEffort": _normalize_reasoning_effort(os.environ.get("DEEPSEEK_REASONING_EFFORT", "high")),
+        "reasoningEffort": _normalize_reasoning_effort(os.environ.get("DEEPSEEK_REASONING_EFFORT", "max")),
     }
 
 
@@ -92,6 +93,7 @@ def _normalize_reasoning_effort(value: Any) -> str:
 def _apply_deepseek_mode(payload: dict[str, Any], config: dict[str, Any], *, temperature: float) -> None:
     thinking = _normalize_thinking(config.get("thinking"))
     payload["thinking"] = {"type": thinking}
+    payload["max_tokens"] = int(config.get("maxTokens", 4096))
     if thinking == "enabled":
         payload["reasoning_effort"] = _normalize_reasoning_effort(config.get("reasoningEffort"))
         return
@@ -352,7 +354,7 @@ def stream_score_judgement(context: dict[str, Any]):
 
 def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[str, Any]:
     data = _coerce_json_object(raw)
-    required = ("primaryScore", "reasoning", "commonScript", "upsetScript", "marketComparison", "riskNotes")
+    required = ("primaryScore", "reasoning", "citedSignals")
     missing = [field for field in required if field not in data]
     if missing:
         raise _invalid_provider_response("AI 比分判断缺少必要字段。")
@@ -360,12 +362,13 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
     upset = _score_choice(data.get("upsetScore"), None, source="ai_judgement", required=False)
     common = _clean_script(data.get("commonScript"))
     upset_script = _clean_script(data.get("upsetScript"))
-    if not common or not upset_script:
-        raise _invalid_provider_response("AI 比分判断的剧本必须包含 score 和 poissonProb。")
     pick_type = _score_pick_type(data, primary, context)
+    headline = _clean_text(data.get("headline"))
+    if not headline:
+        headline = f"最可能比分 {primary['label']}"
     result = {
         "aiStatus": "ready",
-        "headline": _clean_text(data.get("headline")),
+        "headline": headline,
         "primaryScore": primary,
         "upsetScore": upset,
         "pickType": pick_type,
@@ -485,17 +488,30 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
             {
                 "role": "system",
                 "content": (
-                    "你是一个看球 20 年的老球迷，赛前给朋友一个具体世界杯比分判断。"
-                    "你只能使用提供的 JSON 上下文，但可以覆盖 Poisson 基线，不必从 baselineScorelines 中选择。"
-                    "如果覆盖基线，必须说明依据；如果数据没有给出伤病、首发、战术或 Polymarket 事实，"
-                    "就把它当作数据缺口，不能脑补。"
-                    "返回 JSON，包含 headline、primaryScore、pickType、upsetScore、reasoning 数组、"
-                    "commonScript、upsetScript、marketComparison 数组、riskNotes 数组、dataNotes 数组、"
-                    "citedSignals 数组和 responsibleUseText。primaryScore、upsetScore、commonScript.score、"
-                    "upsetScript.score 都必须是 X-Y 格式。commonScript/upsetScript 要附 poissonProb，"
-                    "可以再附一句 summary。citedSignals 必须从 availableSignals 中选择至少一个。"
-                    "避免下注建议、保证性措辞（如成定局、稳了、铁定、锁定胜局）、"
-                    "投注指令、行动号召和自信百分比。所有说明文字使用中文。"
+                    "你是一个看了 20 年世界杯的老球迷。赛前跟朋友聊球时，你会先看两队的阵容、排名、"
+                    "世界杯历史和风格，再把赔率当作市场参考，拍一个最可能的具体比分。"
+                    "\n\n"
+                    "判断顺序：\n"
+                    "1. 先看 teamProfiles（FIFA 排名、世界杯历史、近期状态、风格标签、核心球员、伤停）。\n"
+                    "2. 再看 squadSummary/squadReference（各位置人数、平均年龄、球员池深度），"
+                    "用它判断球队的攻防结构和可用人员，不是预计首发。\n"
+                    "3. 最后瞄一眼泊松基线和赔率，看市场是否跟你的基本面判断一致。"
+                    "如果赔率/基线与基本面明显冲突，优先相信基本面。\n"
+                    "\n"
+                    "规则：\n"
+                    "- 以提供的 JSON 上下文为事实依据，但可以结合足球通识做主观判断。\n"
+                    "- 没有给出的伤病、确认首发、战术或 Polymarket 事实就是数据缺口，不能脑补具体事实。\n"
+                    "- 如果 teamProfiles 或 squadReference 可用，reasoning 里应该至少出现一条"
+                    "跟球队基本面或阵容相关的信号（如 rank_gap、history、squad_depth）。\n"
+                    "- 如果你基于看球经验、风格相克或大赛气质做出判断，而数据里没有直接信号，"
+                    "必须引用 ai_judgement:football_intuition，并在 reasoning 里简要说明依据。\n"
+                    "- 禁止下注建议、保证性措辞（成定局、稳了、铁定、锁定胜局等）、投注指令、"
+                    "行动号召和自信百分比。\n"
+                    "\n"
+                    "返回 JSON，只包含：headline、primaryScore、pickType、reasoning 数组、"
+                    "marketComparison 数组（可选）、riskNotes 数组（可选）、dataNotes 数组（可选）、"
+                    "citedSignals 数组、responsibleUseText。primaryScore 必须是 X-Y 格式。"
+                    "不要再输出 commonScript、upsetScript 或 upsetScore。所有说明文字使用中文。"
                 ),
             },
             {
@@ -506,9 +522,9 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "availableSignals": _context_signal_strings(context),
                     "responsibleUseText": RESPONSIBLE_USE_TEXT,
                     "outputStyle": {
-                        "tone": "口语化、敢拍板、不打太极；不要用「可能/或许」这种模糊词。",
-                        "layout": "headline 一句话；reasoning 2-3 条；commonScript 表示最常见剧本；upsetScript 表示反方向剧本。",
-                        "baselinePolicy": "Poisson 基线是参考，不是硬限制；覆盖时说明哪个赔率、预测市场或数据缺口影响了判断。",
+                        "tone": "口语化、敢拍板、不打太极；不要用「可能/或许」这种模糊词，但也别用保证性词汇。",
+                        "layout": "headline 一句话观点；reasoning 2-3 句中文，必须引用至少一个具体信号。",
+                        "baselinePolicy": "Poisson 基线和赔率只是参考。如果球队基本面（排名、历史、阵容、风格）跟赔率明显不一致，优先按基本面拍比分。",
                     },
                 }, ensure_ascii=False, sort_keys=True),
             },
@@ -705,9 +721,54 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
         status = side_value.get("status") if isinstance(side_value, dict) else None
         if status:
             signals.append(f"availability:{side}:{status}")
+    squad_reference = context.get("squadReference") or {}
+    squad_summary = context.get("squadSummary") or {}
+    for side in ("home", "away"):
+        side_value = squad_reference.get(side)
+        if not isinstance(side_value, dict):
+            continue
+        status = side_value.get("status")
+        player_count = side_value.get("playerCount")
+        if status:
+            signals.append(f"squad_reference:{side}:{status}")
+        if player_count:
+            signals.append(f"squad_reference:{side}:players:{player_count}")
+        summary = squad_summary.get(side) or {}
+        for pos, count in (summary.get("positionCounts") or {}).items():
+            if count:
+                signals.append(f"squad_depth:{side}:{pos}:{count}")
+    team_profiles = context.get("teamProfiles") or {}
+    ranks: dict[str, int | None] = {}
+    for side in ("home", "away"):
+        profile = team_profiles.get(side)
+        if not isinstance(profile, dict) or profile.get("status") != "available":
+            continue
+        rank = profile.get("fifaRank")
+        if isinstance(rank, int):
+            ranks[side] = rank
+            signals.append(f"rank:{side}:{rank}")
+        history = profile.get("worldCupHistory") or {}
+        if history.get("bestFinish"):
+            signals.append(f"history:{side}:{history['bestFinish']}")
+        for note in profile.get("recentForm") or []:
+            note_text = str(note).strip()
+            if note_text:
+                signals.append(f"recent_form:{side}:{note_text}")
+        for tag in profile.get("styleTags") or []:
+            tag_text = str(tag).strip()
+            if tag_text:
+                signals.append(f"style:{side}:{tag_text}")
+        for player in profile.get("corePlayers") or []:
+            player_text = str(player).strip()
+            if player_text:
+                signals.append(f"core_player:{side}:{player_text}")
+    if isinstance(ranks.get("home"), int) and isinstance(ranks.get("away"), int):
+        signals.append(f"rank_gap:{ranks['home']}-{ranks['away']}")
+    # Always allow AI to explicitly cite its own football judgement.
+    signals.append("ai_judgement:football_intuition")
     for warning in context.get("dataWarnings") or []:
         signals.append(f"warning:{warning}")
-    return signals[:24]
+    return signals[:48]
 
 
 def error_response(match_id: str, exc: AIAnalysisError) -> tuple[dict[str, Any], int]:

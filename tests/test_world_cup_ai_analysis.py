@@ -376,7 +376,7 @@ class WorldCupAISafetyTests(unittest.TestCase):
             config = deepseek_config()
         self.assertEqual(config["model"], "deepseek-v4-pro")
         self.assertEqual(config["thinking"], "enabled")
-        self.assertEqual(config["reasoningEffort"], "high")
+        self.assertEqual(config["reasoningEffort"], "max")
 
     def test_score_judgement_payload_enables_thinking_without_temperature(self) -> None:
         fake = FakeDeepSeekClient(FakeDeepSeekResponse({
@@ -411,6 +411,42 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(payload["thinking"], {"type": "enabled"})
         self.assertEqual(payload["reasoning_effort"], "high")
         self.assertNotIn("temperature", payload)
+
+    def test_score_judgement_accepts_minimal_output_without_scripts(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+        }
+        judgement = validate_score_judgement_output({
+            "headline": "主队小胜",
+            "primaryScore": "2-1",
+            "pickType": "favorite",
+            "reasoning": ["主队最近状态更好，应该能拿下比赛。"],
+            "citedSignals": ["baseline:1-0"],
+            "responsibleUseText": RESPONSIBLE_USE_TEXT,
+        }, context)
+        self.assertEqual(judgement["primaryScore"]["label"], "2-1")
+        self.assertIsNone(judgement["upsetScore"])
+        self.assertIsNone(judgement["commonScript"])
+        self.assertIsNone(judgement["upsetScript"])
+
+    def test_score_judgement_allows_football_intuition_signal(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+            "teamProfiles": {
+                "home": {"status": "available", "fifaRank": 5},
+                "away": {"status": "available", "fifaRank": 45},
+            },
+        }
+        judgement = validate_score_judgement_output({
+            "primaryScore": "3-0",
+            "reasoning": ["排名差距巨大，而且主队大赛气质明显占优。"],
+            "citedSignals": ["rank_gap:5-45", "ai_judgement:football_intuition"],
+            "responsibleUseText": RESPONSIBLE_USE_TEXT,
+        }, context)
+        self.assertEqual(judgement["primaryScore"]["label"], "3-0")
+        self.assertIn("ai_judgement:football_intuition", judgement["citedSignals"])
 
     def test_world_cup_lookup_uses_schedule_context(self) -> None:
         expected = {"id": "wc-context-match", "sourceEventId": "context-match", "sport": "wc"}

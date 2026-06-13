@@ -111,11 +111,11 @@ def test_world_cup_prediction_archive_contract_exposes_final_comparison(monkeypa
     assert payload["comparison"]["exactScore"] is True
 
 
-def test_world_cup_prediction_stream_hides_thinking_events(monkeypatch):
+def test_world_cup_prediction_stream_forwards_thinking_events(monkeypatch):
     def fake_stream(match_id, *, force=False):
         assert match_id == "wc-stream-1"
         assert force is False
-        yield {"type": "thinking_delta", "text": "hidden reasoning"}
+        yield {"type": "thinking_delta", "text": "thinking about squad depth"}
         yield {"type": "content_delta", "text": "visible draft"}
         yield {
             "type": "final",
@@ -130,8 +130,8 @@ def test_world_cup_prediction_stream_hides_thinking_events(monkeypatch):
     assert response.status_code == 200
     assert "event: content" in text
     assert "visible draft" in text
-    assert "hidden reasoning" not in text
-    assert "event: thinking" not in text
+    assert "event: thinking" in text
+    assert "thinking about squad depth" in text
 
 
 def test_world_cup_sync_accepts_polymarket_public_scope(monkeypatch, tmp_path):

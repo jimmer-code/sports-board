@@ -21,9 +21,10 @@ from wc_database import (
     transaction,
 )
 from wc_match_analysis import has_prohibited_wording
+from wc_profiles import find_team_profile
 
 
-MODEL_VERSION = "wc_poisson_baseline_v5"
+MODEL_VERSION = "wc_poisson_baseline_v7"
 MIN_PRIOR_KEYS = {"home", "draw", "away"}
 PREDICTION_IN_PROGRESS_TTL_SECONDS = 180
 PREDICTION_SHARED_WAIT_SECONDS = 2.0
@@ -34,8 +35,10 @@ VOLATILE_HASH_KEYS = {
     "event",
     "expiresAt",
     "fetchedAt",
+    "lastReviewedAt",
     "lastUpdate",
     "marketId",
+    "rankingFetchedAt",
     "rawPayloadHash",
     "slug",
     "source",
@@ -172,6 +175,10 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
     warnings = []
     if not prior:
         warnings.append("暂无完整的胜平负赔率数据。")
+    squad_reference = _squad_reference_for_model(match.get("squadReference") or {})
+    if _has_squad_reference(squad_reference):
+        warnings.append("squadReference 仅代表球队大名单/球员池，不是预计首发或确认首发。")
+    team_profiles = _team_profiles_for_model(match)
     return {
         "modelVersion": MODEL_VERSION,
         "matchId": match["id"],
@@ -181,6 +188,8 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
         "startTime": match.get("startTime"),
         "bookmakerMarketPrior": prior,
         "availability": match.get("availability") or {},
+        "squadReference": squad_reference,
+        "teamProfiles": team_profiles,
         "polymarketSignals": match.get("polymarketSignals") or {"status": "no_mapped_markets", "signals": [], "candidates": []},
         "warnings": warnings,
     }
@@ -244,6 +253,7 @@ def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
     }
     bookmaker_view = bookmaker_view_from_prior(prior, market_agreement)
     polymarket_view = polymarket_view_from_inputs(inputs)
+    squad_reference = inputs.get("squadReference") or {}
     judgement_context = {
         "matchId": match_id,
         "homeTeam": inputs.get("homeTeam"),
@@ -257,6 +267,9 @@ def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         "bookmakerView": bookmaker_view,
         "polymarketView": polymarket_view,
         "availability": inputs.get("availability") or {},
+        "squadReference": squad_reference,
+        "squadSummary": _squad_summary(squad_reference),
+        "teamProfiles": inputs.get("teamProfiles") or {},
         "dataWarnings": warnings,
         "upsetWatch": upset_watch,
     }
@@ -276,6 +289,109 @@ def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _squad_reference_for_model(raw: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for side in ("home", "away"):
+        item = raw.get(side) if isinstance(raw, dict) else None
+        if not isinstance(item, dict):
+            result[side] = {"status": "unavailable", "playerCount": 0, "corePlayerPool": [], "positions": {}}
+            continue
+        result[side] = {
+            "status": item.get("status") or "unknown",
+            "provider": item.get("provider"),
+            "playerCount": item.get("playerCount") or 0,
+            "positions": item.get("positions") or {},
+            "corePlayerPool": item.get("corePlayerPool") or [],
+            "expiresAt": item.get("expiresAt"),
+            "usageNote": item.get("usageNote") or "Squad reference is not a projected or confirmed starting XI.",
+        }
+    return result
+
+
+def _has_squad_reference(squad_reference: dict[str, Any]) -> bool:
+    for side in ("home", "away"):
+        item = squad_reference.get(side)
+        if isinstance(item, dict) and item.get("status") in {"fresh", "available"} and int(item.get("playerCount") or 0) > 0:
+            return True
+    return False
+
+
+def _team_profiles_for_model(match: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for side in ("home", "away"):
+        team = match.get(side) or match.get(f"{side}Team") or {}
+        lookup_team = {
+            "name": team.get("displayName") or team.get("name"),
+            "code": team.get("code"),
+        }
+        profile = find_team_profile(lookup_team)
+        if not profile:
+            result[side] = {"status": "unavailable"}
+            continue
+        history = profile.get("worldCupHistory") or {}
+        result[side] = {
+            "status": "available",
+            "teamId": profile.get("teamId"),
+            "displayName": profile.get("displayName"),
+            "fifaRank": profile.get("fifaRank"),
+            "fifaPoints": profile.get("fifaPoints"),
+            "worldCupHistory": {
+                "appearances": history.get("appearances"),
+                "bestFinish": history.get("bestFinish"),
+                "lastAppearance": history.get("lastAppearance"),
+                "notes": history.get("notes"),
+                "confidence": history.get("confidence"),
+            },
+            "recentForm": profile.get("recentForm") or [],
+            "corePlayers": profile.get("corePlayers") or [],
+            "injuries": profile.get("injuries") or [],
+            "styleTags": profile.get("styleTags") or [],
+            "rankingFetchedAt": profile.get("rankingFetchedAt"),
+        }
+    return result
+
+
+def _squad_summary(squad_reference: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for side in ("home", "away"):
+        item = squad_reference.get(side)
+        if not isinstance(item, dict) or not item.get("corePlayerPool"):
+            result[side] = {"status": item.get("status") if isinstance(item, dict) else "unavailable", "playerCount": 0}
+            continue
+        players = item.get("corePlayerPool") or []
+        counts: dict[str, int] = {"GK": 0, "DF": 0, "MF": 0, "FW": 0, "Unknown": 0}
+        ages: list[int] = []
+        for player in players:
+            pos = _normalize_squad_position(player.get("position"))
+            counts[pos] = counts.get(pos, 0) + 1
+            age = player.get("age")
+            if isinstance(age, int):
+                ages.append(age)
+        notable = [str(p.get("displayName") or "") for p in players if p.get("displayName")][:3]
+        result[side] = {
+            "status": item.get("status"),
+            "playerCount": item.get("playerCount") or len(players),
+            "positionCounts": counts,
+            "averageAge": round(sum(ages) / len(ages), 1) if ages else None,
+            "notableNames": notable,
+            "usageNote": item.get("usageNote") or "Squad reference is a player pool, not a projected or confirmed starting XI.",
+        }
+    return result
+
+
+def _normalize_squad_position(position: Any) -> str:
+    text = str(position or "").strip().lower()
+    if text in {"goalkeeper", "keeper", "gk"}:
+        return "GK"
+    if text in {"defender", "defence", "df", "defenders"}:
+        return "DF"
+    if text in {"midfielder", "midfield", "mf", "midfielders"}:
+        return "MF"
+    if text in {"attacker", "forward", "striker", "fw", "forwards", "attackers", "strikers"}:
+        return "FW"
+    return "Unknown"
+
+
 def _prediction_result_from_judgement(
     inputs: dict[str, Any],
     prepared: dict[str, Any],
@@ -291,6 +407,10 @@ def _prediction_result_from_judgement(
     bookmaker_view = prepared["bookmakerView"]
     polymarket_view = prepared["polymarketView"]
     upset_watch = prepared["upsetWatch"]
+    # AI 只负责给出一个比分和理由；备选剧本由后端从基线矩阵填充，仅作为统计参考。
+    common_script = ai_judgement.get("commonScript") or _script_from_scoreline(baseline_model["primaryScoreline"])
+    alternatives = baseline_model.get("alternativeScorelines") or []
+    upset_script = ai_judgement.get("upsetScript") or (_script_from_scoreline(alternatives[0]) if alternatives else None)
     result = {
         "matchId": match_id,
         "status": "ok",
@@ -303,11 +423,10 @@ def _prediction_result_from_judgement(
         "baselineModel": baseline_model,
         "headline": ai_judgement.get("headline"),
         "primaryScore": ai_judgement["primaryScore"],
-        "upsetScore": ai_judgement.get("upsetScore"),
         "pickType": ai_judgement.get("pickType"),
         "reasoning": ai_judgement.get("reasoning") or [],
-        "commonScript": ai_judgement.get("commonScript"),
-        "upsetScript": ai_judgement.get("upsetScript"),
+        "commonScript": common_script,
+        "upsetScript": upset_script,
         "riskNotes": ai_judgement.get("riskNotes") or [],
         "dataNotes": ai_judgement.get("dataNotes") or [],
         "citedSignals": ai_judgement.get("citedSignals") or [],
@@ -603,6 +722,19 @@ def _scoreline_payload(score: str, probability: float) -> dict[str, Any]:
         "awayGoals": away,
         "probability": round(probability, 6),
     }
+
+
+def _script_from_scoreline(scoreline: Any) -> dict[str, Any] | None:
+    if not isinstance(scoreline, dict):
+        return None
+    label = str(scoreline.get("label") or "").strip()
+    if not re.fullmatch(r"\d{1,2}-\d{1,2}", label):
+        return None
+    try:
+        probability = float(scoreline.get("probability", 0))
+    except (TypeError, ValueError):
+        probability = 0.0
+    return {"score": label, "poissonProb": round(max(0.0, min(1.0, probability)), 6)}
 
 
 def _data_insufficient(match_id: str, inputs: dict[str, Any], warnings: list[str]) -> dict[str, Any]:

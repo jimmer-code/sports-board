@@ -30,6 +30,15 @@
   --success: #10B981;
   --warning: #F59E0B;
 
+  /* Team comparison palette — used for prob bars / score bars on the WC
+     detail page. Mirrors the light blue / light pink in the API-Football
+     球队对比 block. Left = home, right = away. */
+  --bar-blue: rgba(99, 179, 237, 0.92);
+  --bar-blue-soft: rgba(99, 179, 237, 0.45);
+  --bar-pink: rgba(244, 114, 182, 0.92);
+  --bar-pink-soft: rgba(244, 114, 182, 0.45);
+  --bar-neutral: rgba(255, 255, 255, 0.35);
+
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.32);
   --shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 16px 40px rgba(0, 0, 0, 0.5);
   --shadow-hero: 0 24px 64px -16px rgba(0, 0, 0, 0.5);
@@ -71,6 +80,14 @@
   --live: #DC2626;
   --live-soft: rgba(220, 38, 38, 0.10);
   --success: #059669;
+
+  /* Light theme bar palette — same hues as dark theme, slightly more
+     saturated so the gradient still reads on a near-white background. */
+  --bar-blue: rgba(56, 144, 210, 0.95);
+  --bar-blue-soft: rgba(56, 144, 210, 0.40);
+  --bar-pink: rgba(220, 90, 160, 0.95);
+  --bar-pink-soft: rgba(220, 90, 160, 0.40);
+  --bar-neutral: rgba(15, 18, 25, 0.30);
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
   --shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.10);
@@ -2026,7 +2043,32 @@ a { color: inherit; text-decoration: none; }
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--accent);
+  /* Default to neutral; outcome-specific class (vd-wc-prob-bar-home /
+     -draw / -away or vd-wc-poly-prob-bar-home etc.) overrides the gradient. */
+  background: var(--bar-neutral);
+  transition: width 0.18s ease;
+}
+.vd-wc-prob-bar-home,
+.vd-wc-prob-bar-away,
+.vd-wc-prob-bar-draw,
+.vd-wc-prob-bar-yes,
+.vd-wc-prob-bar-no,
+.vd-wc-prob-bar-over,
+.vd-wc-prob-bar-under {
+  transition: width 0.18s ease;
+}
+.vd-wc-prob-bar-home > span,
+.vd-wc-prob-bar-yes > span,
+.vd-wc-prob-bar-over > span {
+  background: linear-gradient(90deg, var(--bar-blue-soft), var(--bar-blue));
+}
+.vd-wc-prob-bar-away > span,
+.vd-wc-prob-bar-no > span,
+.vd-wc-prob-bar-under > span {
+  background: linear-gradient(90deg, var(--bar-pink), var(--bar-pink-soft));
+}
+.vd-wc-prob-bar-draw > span {
+  background: var(--bar-neutral);
 }
 .vd-wc-prob-val {
   text-align: right;
@@ -2449,8 +2491,22 @@ a { color: inherit; text-decoration: none; }
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--bar-neutral);
   min-width: 2px;
+  transition: width 0.18s ease;
+}
+.vd-wc-poly-prob-bar-home > span,
+.vd-wc-poly-prob-bar-yes > span,
+.vd-wc-poly-prob-bar-over > span {
+  background: linear-gradient(90deg, var(--bar-blue-soft), var(--bar-blue));
+}
+.vd-wc-poly-prob-bar-away > span,
+.vd-wc-poly-prob-bar-no > span,
+.vd-wc-poly-prob-bar-under > span {
+  background: linear-gradient(90deg, var(--bar-pink), var(--bar-pink-soft));
+}
+.vd-wc-poly-prob-bar-draw > span {
+  background: var(--bar-neutral);
 }
 
 /* ----- Two-outcome bar (让球 / 大小 / BTTS / 平局退钱 / 谁能晋级) ----- */
@@ -2514,7 +2570,16 @@ a { color: inherit; text-decoration: none; }
   height: 100%;
   transition: width 0.18s ease;
 }
-.vd-wc-2way-seg-favored { background: var(--accent); }
+.vd-wc-2way-seg-favored.vd-wc-2way-seg-home,
+.vd-wc-2way-seg-favored.vd-wc-2way-seg-over,
+.vd-wc-2way-seg-favored.vd-wc-2way-seg-yes {
+  background: linear-gradient(90deg, var(--bar-blue-soft), var(--bar-blue));
+}
+.vd-wc-2way-seg-favored.vd-wc-2way-seg-away,
+.vd-wc-2way-seg-favored.vd-wc-2way-seg-under,
+.vd-wc-2way-seg-favored.vd-wc-2way-seg-no {
+  background: linear-gradient(90deg, var(--bar-pink), var(--bar-pink-soft));
+}
 .vd-wc-2way-seg-under { background: var(--border-strong, var(--border-default)); opacity: 0.55; }
 .vd-wc-poly-line {
   display: flex;
@@ -2983,6 +3048,11 @@ a { color: inherit; text-decoration: none; }
   font-weight: 900;
   line-height: 1;
 }
+/* Score bar — home side tinted light blue, away side tinted light pink,
+   so the prediction score reads as a mini comparison bar instead of a
+   single dark-red accent. */
+.vd-wc-prediction-num.vd-wc-prediction-num-home { color: var(--bar-blue); }
+.vd-wc-prediction-num.vd-wc-prediction-num-away { color: var(--bar-pink); }
 .vd-wc-prediction-sep {
   color: var(--text-tertiary);
   font-size: 22px;
@@ -3104,6 +3174,41 @@ a { color: inherit; text-decoration: none; }
   color: var(--text-secondary);
   font-size: 11.5px;
   line-height: 1.45;
+}
+.vd-wc-prediction-fundamentals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--border-subtle);
+  padding-top: 10px;
+}
+.vd-wc-prediction-fundamentals-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.vd-wc-prediction-fundamentals-card {
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 9px;
+  background: var(--bg-base);
+}
+.vd-wc-prediction-fundamentals-team {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.vd-wc-prediction-fundamentals-card ul {
+  margin: 0;
+  padding-left: 14px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .vd-wc-prediction-alts {
   display: flex;

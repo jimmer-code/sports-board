@@ -1398,6 +1398,9 @@ function WorldCupProbRow({ event, market, outcome }) {
   const label = displayWorldCupOutcome(event, outcome, market);
   const oddsText = formatConsensusOdds(outcome);
   const hasOdds = oddsText && oddsText !== '-';
+  // Pick a side-key so the bar can be tinted light blue (home / over / yes)
+  // or light pink (away / under / no). Mirrors the team-comparison palette.
+  const sideKey = normalizeProbBarSide(outcome.outcomeKey);
   return (
     <div className="vd-wc-poly-prob-row">
       <div className="vd-wc-poly-prob-top">
@@ -1407,7 +1410,7 @@ function WorldCupProbRow({ event, market, outcome }) {
         </span>
         <span className="vd-wc-poly-prob-val">{formatPercent(probability)}</span>
       </div>
-      <div className="vd-wc-poly-prob-bar" aria-hidden="true">
+      <div className={`vd-wc-poly-prob-bar vd-wc-poly-prob-bar-${sideKey}`} aria-hidden="true">
         <span style={{ width: `${Math.max(2, Math.min(100, (probability || 0) * 100))}%` }} />
       </div>
       {outcome.movement && (
@@ -1425,6 +1428,18 @@ function isTwoOutcomeWorldCupMarket(marketType) {
     || marketType === 'both_teams_to_score'
     || marketType === 'draw_no_bet'
     || marketType === 'team_to_advance';
+}
+
+// Map raw outcome keys to the bar palette (home/over/yes → light blue,
+// away/under/no → light pink, draw → neutral). Used by every prob-bar
+// component on the WC detail page.
+function normalizeProbBarSide(outcomeKey) {
+  if (!outcomeKey) return 'draw';
+  const key = String(outcomeKey).toLowerCase();
+  if (key === 'home' || key === 'advance_home' || key === 'over' || key === 'yes') return 'home';
+  if (key === 'away' || key === 'advance_away' || key === 'under' || key === 'no') return 'away';
+  if (key === 'draw') return 'draw';
+  return 'draw';
 }
 
 function displayWorldCupTwoOutcomeName(event, outcome, market) {
@@ -1479,11 +1494,19 @@ function WorldCupTwoOutcomeBar({ event, market, outcomes }) {
       </div>
       <div className="vd-wc-2way-bar" aria-hidden="true">
         <span
-          className={leftFavored ? 'vd-wc-2way-seg vd-wc-2way-seg-favored' : 'vd-wc-2way-seg vd-wc-2way-seg-under'}
+          className={[
+            'vd-wc-2way-seg',
+            `vd-wc-2way-seg-${normalizeProbBarSide(left?.outcomeKey)}`,
+            leftFavored ? 'vd-wc-2way-seg-favored' : 'vd-wc-2way-seg-under',
+          ].join(' ')}
           style={{ width: `${leftPct}%` }}
         />
         <span
-          className={!leftFavored ? 'vd-wc-2way-seg vd-wc-2way-seg-favored' : 'vd-wc-2way-seg vd-wc-2way-seg-under'}
+          className={[
+            'vd-wc-2way-seg',
+            `vd-wc-2way-seg-${normalizeProbBarSide(right?.outcomeKey)}`,
+            !leftFavored ? 'vd-wc-2way-seg-favored' : 'vd-wc-2way-seg-under',
+          ].join(' ')}
           style={{ width: `${rightPct}%` }}
         />
       </div>
@@ -1724,16 +1747,20 @@ function parseStatValue(raw) {
 function WorldCupApiFootballTeamStats({ teamStats }) {
   if (teamStats.length < 2) return null;
   const [home, away] = teamStats;
+  // API-Football returns English team names (e.g. "USA", "Paraguay");
+  // route them through displayTeamName so the 球队对比 row reads in Chinese.
+  const homeLabel = displayTeamName({ name: home.teamName });
+  const awayLabel = displayTeamName({ name: away.teamName });
   return (
     <div className="vd-wc-apifb-section">
       <div className="vd-wc-apifb-section-title">球队对比</div>
       <div className="vd-wc-apifb-team-row vd-wc-apifb-team-header">
         <div className="vd-wc-apifb-team-label">
           {home.teamLogo && <img src={home.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
-          <span>{home.teamName}</span>
+          <span>{homeLabel}</span>
         </div>
         <div className="vd-wc-apifb-team-label vd-wc-apifb-team-label-right">
-          <span>{away.teamName}</span>
+          <span>{awayLabel}</span>
           {away.teamLogo && <img src={away.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
         </div>
       </div>
@@ -1792,7 +1819,7 @@ function WorldCupApiFootballTopPlayers({ playerStats }) {
               <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={44} />
               <div className="vd-wc-apifb-player-meta">
                 <div className="vd-wc-apifb-player-name">{p.playerNameZh || p.playerName}</div>
-                <div className="vd-wc-apifb-player-team">{p.teamName} · {formatApifootballPosition(p.position)}</div>
+                <div className="vd-wc-apifb-player-team">{displayTeamName({ name: p.teamName })} · {formatApifootballPosition(p.position)}</div>
                 {tags.length > 0 && (
                   <div className="vd-wc-apifb-player-tags">{tags.join(' · ')}</div>
                 )}
@@ -1845,7 +1872,7 @@ function WorldCupApiFootballTimeline({ events }) {
                   <span className="vd-wc-apifb-timeline-detail"> ({formatApifootballEventDetail(ev.detail)})</span>
                 )}
               </span>
-              <span className="vd-wc-apifb-timeline-team">{ev.teamName}</span>
+              <span className="vd-wc-apifb-timeline-team">{displayTeamName({ name: ev.teamName })}</span>
             </li>
           );
           return elements;
@@ -1879,7 +1906,7 @@ function WorldCupApiFootballLineups({ lineups }) {
             <div className="vd-wc-apifb-lineup-head">
               {team.teamLogo && <img src={team.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
               <div className="vd-wc-apifb-lineup-head-text">
-                <div className="vd-wc-apifb-lineup-name">{team.teamName}</div>
+                <div className="vd-wc-apifb-lineup-name">{displayTeamName({ name: team.teamName })}</div>
                 <div className="vd-wc-apifb-lineup-form">
                   {team.formation ? `阵型 ${team.formation}` : '阵型待定'}
                   {team.coach && ` · 主帅 ${team.coach}`}
@@ -2135,13 +2162,14 @@ function WorldCupOutcomeRows({ event, market, compact = false }) {
           ?? outcome.noVigProbability
           ?? outcome.marginAdjustedProbability
           ?? outcome.rawImpliedProbability;
+        const sideKey = normalizeProbBarSide(outcome.outcomeKey);
         return (
           <div key={outcome.outcomeKey} className="vd-wc-prob-row">
             <div className="vd-wc-prob-main">
               <span className="vd-wc-prob-label">{displayWorldCupOutcome(event, outcome, market)}</span>
               <span className="vd-wc-odds">{formatConsensusOdds(outcome)}</span>
             </div>
-            <div className="vd-wc-prob-bar" aria-hidden="true">
+            <div className={`vd-wc-prob-bar vd-wc-prob-bar-${sideKey}`} aria-hidden="true">
               <span style={{ width: `${Math.max(4, Math.min(100, (probability || 0) * 100))}%` }} />
             </div>
             <div className="vd-wc-prob-val">
@@ -2445,7 +2473,16 @@ function WorldCupScorePrediction({ event, color, scheduleContext }) {
       let finalPrediction = null;
       let finalCacheStatus = null;
       await readWorldCupPredictionStream(resp, ({ event: streamEvent, data }) => {
-        if (streamEvent === 'content') {
+        if (streamEvent === 'thinking') {
+          setState((prev) => ({
+            ...prev,
+            streaming: {
+              ...(prev.streaming || {}),
+              status: 'thinking',
+              thinking: `${prev.streaming?.thinking || ''}${data.text || ''}`,
+            },
+          }));
+        } else if (streamEvent === 'content') {
           setState((prev) => ({
             ...prev,
             streaming: {
@@ -2557,7 +2594,7 @@ function WorldCupScorePrediction({ event, color, scheduleContext }) {
       <div className="vd-wc-prediction-head">
         <div>
           <div className="vd-eyebrow">比分预测</div>
-          <div className="vd-wc-prediction-sub">综合赔率走势、球队近况和预测市场热度，给出一个最可能的比分。</div>
+          <div className="vd-wc-prediction-sub">结合阵容、历史、风格和盘口，给出一个老球迷视角的比分判断。</div>
         </div>
         <button
           className="vd-wc-prediction-btn"
@@ -2666,9 +2703,9 @@ function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, strong = f
       <span className="vd-wc-prediction-final-label">{label}</span>
       <span className="vd-wc-prediction-team">{homeLabel}</span>
       <span className="vd-wc-prediction-score">
-        <span className="vd-wc-prediction-num">{score?.homeGoals ?? '-'}</span>
+        <span className="vd-wc-prediction-num vd-wc-prediction-num-home">{score?.homeGoals ?? '-'}</span>
         <span className="vd-wc-prediction-sep">:</span>
-        <span className="vd-wc-prediction-num">{score?.awayGoals ?? '-'}</span>
+        <span className="vd-wc-prediction-num vd-wc-prediction-num-away">{score?.awayGoals ?? '-'}</span>
       </span>
       <span className="vd-wc-prediction-team">{awayLabel}</span>
     </div>
@@ -2832,12 +2869,28 @@ function waitWorldCupPredictionDraft(ms) {
 
 function WorldCupPredictionStreamPreview({ stream }) {
   const hasContent = Boolean(stream.content);
+  const rawThinking = stream.thinking || '';
+  // Show the latest thinking sentence so the user sees the AI is "actually thinking".
+  const thinkingSnippet = rawThinking
+    .replace(/\n+/g, ' ')
+    .trim()
+    .split(/(?<=[。；.!?])/)
+    .filter((s) => s.trim())
+    .slice(-2)
+    .join('')
+    .trim();
   const statusText = stream.status === 'fallback'
     ? 'AI 输出未通过校验，正在回退基线...'
     : hasContent ? '正在生成回答...' : 'AI 正在思考中...';
   return (
     <div className="vd-wc-prediction-stream" aria-busy="true">
       <div className="vd-wc-prediction-state">{statusText}</div>
+      {thinkingSnippet && !hasContent && (
+        <div className="vd-wc-prediction-stream-card">
+          <div className="vd-eyebrow">AI 思路</div>
+          <pre>{thinkingSnippet}</pre>
+        </div>
+      )}
       {hasContent && (
         <div className="vd-wc-prediction-stream-card">
           <div className="vd-eyebrow">回答草稿</div>
@@ -2912,9 +2965,9 @@ function WorldCupScorePredictionResult({ result, event }) {
       <div className="vd-wc-prediction-pick">
         <div className="vd-wc-prediction-team">{awayLabel}</div>
         <div className="vd-wc-prediction-score">
-          <span className="vd-wc-prediction-num">{Number.isFinite(aScore) ? aScore : '-'}</span>
+          <span className="vd-wc-prediction-num vd-wc-prediction-num-away">{Number.isFinite(aScore) ? aScore : '-'}</span>
           <span className="vd-wc-prediction-sep">:</span>
-          <span className="vd-wc-prediction-num">{Number.isFinite(hScore) ? hScore : '-'}</span>
+          <span className="vd-wc-prediction-num vd-wc-prediction-num-home">{Number.isFinite(hScore) ? hScore : '-'}</span>
         </div>
         <div className="vd-wc-prediction-team">{homeLabel}</div>
         <div className={'vd-wc-prediction-tag vd-wc-prediction-tag-' + (analysis.pickType || 'favorite')}>
@@ -2994,16 +3047,74 @@ function WorldCupScorePredictionResult({ result, event }) {
   );
 }
 
+function _formatSquadCounts(counts) {
+  if (!counts) return null;
+  const parts = [];
+  if (counts.GK) parts.push(`门将 ${counts.GK}`);
+  if (counts.DF) parts.push(`后卫 ${counts.DF}`);
+  if (counts.MF) parts.push(`中场 ${counts.MF}`);
+  if (counts.FW) parts.push(`前锋 ${counts.FW}`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+function WorldCupPredictionTeamFundamentals({ modelInputs, homeLabel, awayLabel }) {
+  const profiles = (modelInputs || {}).teamProfiles || {};
+  const squads = (modelInputs || {}).squadSummary || {};
+  const hasData = profiles.home?.status === 'available' || profiles.away?.status === 'available'
+    || squads.home?.playerCount > 0 || squads.away?.playerCount > 0;
+  if (!hasData) return null;
+  const sides = [
+    { key: 'home', label: homeLabel },
+    { key: 'away', label: awayLabel },
+  ];
+  return (
+    <div className="vd-wc-prediction-fundamentals">
+      <div className="vd-eyebrow">AI 参考的球队基本面</div>
+      <div className="vd-wc-prediction-fundamentals-grid">
+        {sides.map(({ key, label }) => {
+          const profile = profiles[key] || {};
+          const squad = squads[key] || {};
+          const history = profile.worldCupHistory || {};
+          const rankText = profile.fifaRank ? `FIFA 第 ${profile.fifaRank} 名` : '暂无排名';
+          const historyText = history.bestFinish
+            ? `世界杯 ${history.bestFinish}${history.appearances ? `（${history.appearances} 次参赛）` : ''}`
+            : '暂无世界杯历史';
+          const squadText = _formatSquadCounts(squad.positionCounts);
+          const recent = (profile.recentForm || []).slice(0, 2).join('；') || null;
+          const styles = (profile.styleTags || []).slice(0, 3).join('、') || null;
+          const injuries = (profile.injuries || []).slice(0, 2).join('、') || null;
+          return (
+            <div key={key} className="vd-wc-prediction-fundamentals-card">
+              <div className="vd-wc-prediction-fundamentals-team">{label}</div>
+              <ul className="vd-wc-prediction-clean-list">
+                <li>{rankText}</li>
+                <li>{historyText}</li>
+                {squad.playerCount > 0 && (
+                  <li>
+                    大名单 {squad.playerCount} 人
+                    {squadText ? ` · ${squadText}` : ''}
+                    {squad.averageAge ? ` · 平均年龄 ${squad.averageAge}` : ''}
+                  </li>
+                )}
+                {recent && <li>近期状态：{localizeWorldCupText(recent)}</li>}
+                {styles && <li>风格：{styles}</li>}
+                {injuries && <li>伤停：{injuries}</li>}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function WorldCupModelPredictionResult({ prediction, event }) {
   const primary = prediction.primaryScore || prediction.primaryScoreline;
   const baseline = prediction.baselineModel || {};
   const baselinePrimary = baseline.primaryScoreline || prediction.primaryScoreline;
   const alternatives = baseline.alternativeScorelines || prediction.alternativeScorelines || [];
-  const upsetScore = prediction.upsetScore;
   const bookmaker = prediction.bookmakerView || {};
   const polymarket = prediction.polymarketView || {};
-  const commonScript = prediction.commonScript;
-  const upsetScript = prediction.upsetScript;
   const pickType = prediction.pickType || 'favorite';
   const awayLabel = displayTeamName(event.away);
   const homeLabel = displayTeamName(event.home);
@@ -3021,9 +3132,9 @@ function WorldCupModelPredictionResult({ prediction, event }) {
       <div className="vd-wc-prediction-pick">
         <div className="vd-wc-prediction-team">{homeLabel}</div>
         <div className="vd-wc-prediction-score">
-          <span className="vd-wc-prediction-num">{primary.homeGoals}</span>
+          <span className="vd-wc-prediction-num vd-wc-prediction-num-home">{primary.homeGoals}</span>
           <span className="vd-wc-prediction-sep">:</span>
-          <span className="vd-wc-prediction-num">{primary.awayGoals}</span>
+          <span className="vd-wc-prediction-num vd-wc-prediction-num-away">{primary.awayGoals}</span>
         </div>
         <div className="vd-wc-prediction-team">{awayLabel}</div>
         <div className={'vd-wc-prediction-tag vd-wc-prediction-tag-' + pickType}>
@@ -3039,33 +3150,7 @@ function WorldCupModelPredictionResult({ prediction, event }) {
           </ul>
         </div>
       )}
-      {upsetScore && (
-        <div className="vd-wc-prediction-divergence">
-          <strong>可能爆冷：{upsetScore.label}</strong>
-          <p>算是一个需要提防的结果，不是确定结论。</p>
-        </div>
-      )}
-      {(commonScript || upsetScript) && (
-        <div className="vd-wc-prediction-alts">
-          <div className="vd-eyebrow">AI 拆的两个剧本</div>
-          {commonScript && (
-            <div className="vd-wc-prediction-alt vd-wc-prediction-script">
-              <span className="vd-wc-prediction-alt-label">常见剧本</span>
-              <span className="vd-wc-prediction-alt-score">{commonScript.score}</span>
-              <span className="vd-wc-prediction-alt-prob">{formatPercent(commonScript.poissonProb)}</span>
-              {commonScript.summary && <span className="vd-wc-prediction-alt-summary">{localizeWorldCupText(commonScript.summary)}</span>}
-            </div>
-          )}
-          {upsetScript && (
-            <div className="vd-wc-prediction-alt vd-wc-prediction-script">
-              <span className="vd-wc-prediction-alt-label">反方向剧本</span>
-              <span className="vd-wc-prediction-alt-score">{upsetScript.score}</span>
-              <span className="vd-wc-prediction-alt-prob">{formatPercent(upsetScript.poissonProb)}</span>
-              {upsetScript.summary && <span className="vd-wc-prediction-alt-summary">{localizeWorldCupText(upsetScript.summary)}</span>}
-            </div>
-          )}
-        </div>
-      )}
+      <WorldCupPredictionTeamFundamentals modelInputs={prediction.modelInputs} homeLabel={homeLabel} awayLabel={awayLabel} />
       <div className="vd-wc-prediction-baseline">
         <div className="vd-eyebrow">怎么算出来的</div>
         <ul>

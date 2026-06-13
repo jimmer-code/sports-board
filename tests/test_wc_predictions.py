@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from wc_database import get_connection, initialize_database, prediction_archive_for_match, transaction, upsert_schedule_events
-from wc_predictions import calculate_prediction, input_hash, poisson_score_matrix, prediction_for_match, stream_prediction_for_match
+from wc_predictions import build_model_inputs, calculate_prediction, input_hash, poisson_score_matrix, prediction_for_match, stream_prediction_for_match
 
 
 def _event():
@@ -59,6 +59,95 @@ def test_prediction_uses_bookmaker_prior_for_scoreline_matrix(monkeypatch):
     assert result["polymarketView"]["status"] == "no_mapped_markets"
     assert result["primaryScoreline"]["label"]
     assert result["probabilities"]["homeWin"] > result["probabilities"]["awayWin"]
+
+
+def test_model_inputs_include_squad_reference_without_promoting_it_to_lineup():
+    inputs = build_model_inputs(
+        {
+            "id": "wc-squad-1",
+            "homeTeam": {"displayName": "Mexico"},
+            "awayTeam": {"displayName": "South Africa"},
+            "squadReference": {
+                "home": {
+                    "status": "fresh",
+                    "provider": "apifootball",
+                    "playerCount": 1,
+                    "positions": {"Forward": ["Santiago Gimenez"]},
+                    "corePlayerPool": [{"playerId": "1", "displayName": "Santiago Gimenez", "position": "Forward"}],
+                    "source": {"rawPayloadHash": "sha256:test"},
+                },
+                "away": {"status": "unavailable", "playerCount": 0},
+            },
+        },
+        {
+            "probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25},
+            "source": {"source": "test"},
+        },
+    )
+
+    assert inputs["squadReference"]["home"]["corePlayerPool"][0]["displayName"] == "Santiago Gimenez"
+    assert "source" not in inputs["squadReference"]["home"]
+    assert any("不是预计首发或确认首发" in warning for warning in inputs["warnings"])
+    assert inputs["teamProfiles"]["home"]["status"] == "available"
+    assert inputs["teamProfiles"]["home"]["fifaRank"] == 14
+    assert inputs["teamProfiles"]["away"]["status"] == "available"
+    assert inputs["teamProfiles"]["away"]["fifaRank"] == 60
+
+
+def test_squad_summary_counts_positions_and_ages():
+    from wc_predictions import _squad_summary
+    summary = _squad_summary({
+        "home": {
+            "status": "fresh",
+            "playerCount": 3,
+            "corePlayerPool": [
+                {"displayName": "A", "position": "Goalkeeper", "age": 28},
+                {"displayName": "B", "position": "Defender", "age": 24},
+                {"displayName": "C", "position": "Forward", "age": 30},
+            ],
+            "usageNote": "pool",
+        },
+        "away": {"status": "unavailable", "playerCount": 0},
+    })
+    assert summary["home"]["positionCounts"]["GK"] == 1
+    assert summary["home"]["positionCounts"]["DF"] == 1
+    assert summary["home"]["positionCounts"]["FW"] == 1
+    assert summary["home"]["averageAge"] == 27.3
+    assert summary["home"]["notableNames"] == ["A", "B", "C"]
+    assert summary["away"]["playerCount"] == 0
+
+
+def test_input_hash_ignores_team_profile_freshness_metadata():
+    inputs = {
+        "modelVersion": "test",
+        "matchId": "wc-hash-team",
+        "homeTeam": "Mexico",
+        "awayTeam": "South Africa",
+        "bookmakerMarketPrior": {
+            "probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25},
+            "source": {"source": "test"},
+        },
+        "teamProfiles": {
+            "home": {"status": "available", "fifaRank": 14, "rankingFetchedAt": "2026-06-11T10:00:00Z"},
+            "away": {"status": "available", "fifaRank": 60, "rankingFetchedAt": "2026-06-11T10:00:00Z"},
+        },
+    }
+    refreshed = {
+        **inputs,
+        "teamProfiles": {
+            "home": {"status": "available", "fifaRank": 14, "rankingFetchedAt": "2026-06-12T10:00:00Z"},
+            "away": {"status": "available", "fifaRank": 60, "rankingFetchedAt": "2026-06-12T10:00:00Z"},
+        },
+    }
+    changed_rank = {
+        **inputs,
+        "teamProfiles": {
+            "home": {"status": "available", "fifaRank": 15, "rankingFetchedAt": "2026-06-11T10:00:00Z"},
+            "away": {"status": "available", "fifaRank": 60, "rankingFetchedAt": "2026-06-11T10:00:00Z"},
+        },
+    }
+    assert input_hash(inputs) == input_hash(refreshed)
+    assert input_hash(inputs) != input_hash(changed_rank)
 
 
 def test_poisson_matrix_is_normalized():
