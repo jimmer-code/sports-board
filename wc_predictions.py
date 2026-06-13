@@ -24,7 +24,7 @@ from wc_match_analysis import has_prohibited_wording
 from wc_profiles import find_team_profile
 
 
-MODEL_VERSION = "wc_poisson_baseline_v7"
+MODEL_VERSION = "wc_poisson_baseline_v8"
 MIN_PRIOR_KEYS = {"home", "draw", "away"}
 PREDICTION_IN_PROGRESS_TTL_SECONDS = 180
 PREDICTION_SHARED_WAIT_SECONDS = 2.0
@@ -360,18 +360,23 @@ def _squad_summary(squad_reference: dict[str, Any]) -> dict[str, Any]:
             continue
         players = item.get("corePlayerPool") or []
         counts: dict[str, int] = {"GK": 0, "DF": 0, "MF": 0, "FW": 0, "Unknown": 0}
+        groups: dict[str, list[str]] = {"GK": [], "DF": [], "MF": [], "FW": [], "Unknown": []}
         ages: list[int] = []
         for player in players:
+            name = str(player.get("displayName") or "").strip()
             pos = _normalize_squad_position(player.get("position"))
             counts[pos] = counts.get(pos, 0) + 1
+            if name:
+                groups[pos].append(name)
             age = player.get("age")
             if isinstance(age, int):
                 ages.append(age)
-        notable = [str(p.get("displayName") or "") for p in players if p.get("displayName")][:3]
+        notable = [str(p.get("displayName") or "") for p in players if p.get("displayName")][:6]
         result[side] = {
             "status": item.get("status"),
             "playerCount": item.get("playerCount") or len(players),
             "positionCounts": counts,
+            "positionGroups": {k: v[:8] for k, v in groups.items() if v},
             "averageAge": round(sum(ages) / len(ages), 1) if ages else None,
             "notableNames": notable,
             "usageNote": item.get("usageNote") or "Squad reference is a player pool, not a projected or confirmed starting XI.",

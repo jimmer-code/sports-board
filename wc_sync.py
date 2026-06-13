@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from wc_database import (
@@ -21,7 +22,10 @@ from wc_database import (
     upsert_lineup_snapshot,
     upsert_tactical_profile_for_match,
     upsert_apifootball_player_stats,
+    upsert_squad_snapshot,
+    upsert_team_provider_id,
     get_apifootball_player_stats,
+    latest_squad_reference,
     list_apifootball_fixture_ids,
 )
 
@@ -37,6 +41,8 @@ ALLOWED_SCOPES = {
     "lineups",
     "tactics",
     "apifootball",
+    "apifootball_squads",
+    "public_squads",
     "all_safe",
 }
 
@@ -73,6 +79,10 @@ def sync_world_cup_scope(scope: str = "all_safe", *, force: bool = False, timezo
                 result = _sync_espn_lineups_and_tactics(conn, run_id)
             elif scope == "apifootball":
                 result = _sync_apifootball_today(conn, run_id)
+            elif scope == "apifootball_squads":
+                result = _sync_apifootball_squads(conn, run_id)
+            elif scope == "public_squads":
+                result = _sync_public_squads(conn, run_id)
             elif scope in {"rankings", "injuries"}:
                 result = _sync_availability_placeholder(conn, run_id, scope)
             else:
@@ -388,8 +398,10 @@ def _provider_for_scope(scope: str) -> str:
         return "polymarket_gamma"
     if scope == "polymarket_prices":
         return "polymarket_clob"
-    if scope == "apifootball":
+    if scope in {"apifootball", "apifootball_squads"}:
         return "apifootball"
+    if scope == "public_squads":
+        return "wikipedia"
     return "availability_provider"
 
 
@@ -452,15 +464,430 @@ def _canonical_team_key(name: str) -> str:
     # Known aliases: API-Football name → our canonical name
     KNOWN_ALIASES: dict[str, str] = {
         "usa": "united states",
+        "u.s.a.": "united states",
+        "united states": "united states",
+        "england": "england",
+        "uk": "england",
         "cote d'ivoire": "cote d'ivoire",
+        "ivory coast": "cote d'ivoire",
+        "côte d'ivoire": "cote d'ivoire",
         "bosnia & herzegovina": "bosnia and herzegovina",
         "bosnia-herzegovina": "bosnia and herzegovina",
+        "bosnia and herzegovina": "bosnia and herzegovina",
         "korea republic": "south korea",
         "south korea": "south korea",
         "korea dpr": "north korea",
         "ir iran": "iran",
+        "czech republic": "czechia",
+        "czech-republic": "czechia",
+        "dr congo": "congo dr",
+        "d r congo": "congo dr",
+        "congo dr": "congo dr",
+        "congo d.r.": "congo dr",
+        "cabo verde": "cape verde",
+        "cape verde": "cape verde",
+        "saudi arabia": "saudi arabia",
+        "saudi-arabia": "saudi arabia",
+        "new zealand": "new zealand",
+        "new-zealand": "new zealand",
+        "turkey": "turkiye",
+        "turkiye": "turkiye",
+        "türkiye": "turkiye",
     }
     return KNOWN_ALIASES.get(key, key)
+
+
+def _sync_apifootball_squads(conn, run_id: str) -> dict[str, Any]:
+    """Sync API-Football World Cup squad/player-pool references.
+
+    These squads are used as a lightweight pre-match reference for the AI
+    prompt. They are not projected or confirmed starting lineups.
+    """
+    from wc_apifootball import (
+        APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS,
+        fetch_account_status,
+        fetch_wc_fixtures_for_dates,
+        fetch_team_squad,
+        fetch_team_search,
+        fetch_wc_teams,
+        normalize_team_squad,
+    )
+    from wc_database import json_dumps
+
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    default_expires_at = (datetime.now(timezone.utc) + timedelta(seconds=APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS)).isoformat()
+    api_teams, teams_source = fetch_wc_teams(ttl=APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS)
+    if not api_teams:
+        api_teams, fixture_source = _apifootball_teams_from_match_fixtures(
+            conn,
+            fetch_wc_fixtures_for_dates=fetch_wc_fixtures_for_dates,
+            ttl=APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS,
+        )
+        if api_teams:
+            teams_source = {
+                **fixture_source,
+                "source": "apifootball-fixtures",
+                "message": "Team IDs derived from World Cup fixture date responses because season teams endpoint was unavailable.",
+            }
+    payload_hash = None
+    if api_teams:
+        import hashlib
+
+        payload_hash = "sha256:" + hashlib.sha256(json_dumps(api_teams).encode("utf-8")).hexdigest()
+
+    all_teams = list_teams(conn)
+    quota_status, quota_source = fetch_account_status()
+    api_teams, search_summary = _augment_apifootball_teams_from_search(
+        all_teams,
+        api_teams,
+        fetch_team_search=fetch_team_search,
+        quota_status=quota_status,
+    )
+    if api_teams and payload_hash is None:
+        import hashlib
+
+        payload_hash = "sha256:" + hashlib.sha256(json_dumps(api_teams).encode("utf-8")).hexdigest()
+
+    with transaction(conn):
+        source_id = upsert_source_record(
+            conn,
+            provider="apifootball",
+            source="API-Football v3 squads",
+            sync_run_id=run_id,
+            source_url="https://v3.football.api-sports.io/players/squads",
+            retrieval_method="licensed_api",
+            sync_cadence="2_months",
+            fetched_at=str(teams_source.get("fetchedAt") or fetched_at),
+            expires_at=default_expires_at,
+            freshness="fresh" if api_teams else teams_source.get("status") or "unavailable",
+            confidence="medium" if api_teams else "unknown",
+            raw_payload_hash=payload_hash,
+            notes="Squad/player-pool reference only; not projected or confirmed starting lineups.",
+        )
+
+    if not api_teams:
+        return {
+            "status": "partial_success",
+            "seen": 0,
+            "inserted": 0,
+            "updated": 0,
+            "unchanged": 0,
+            "payloadHash": payload_hash,
+            "errorCode": "provider_empty",
+            "errorMessage": teams_source.get("message") or "API-Football returned no World Cup teams.",
+        }
+
+    api_team_lookup = _apifootball_team_lookup(api_teams)
+    seen = inserted = updated = unchanged = 0
+    missing: list[str] = []
+    errors: list[str] = []
+
+    for team in all_teams:
+        team_id = str(team.get("id") or "")
+        api_team = _match_apifootball_team(team, api_team_lookup)
+        if not team_id or not api_team:
+            missing.append(str(team.get("displayName") or team_id or "unknown"))
+            continue
+
+        provider_team_id = (api_team.get("team") or {}).get("id")
+        provider_team_name = (api_team.get("team") or {}).get("name")
+        if provider_team_id is None:
+            missing.append(str(team.get("displayName") or team_id))
+            continue
+
+        seen += 1
+        with transaction(conn):
+            if upsert_team_provider_id(conn, team_id, "apiFootball", provider_team_id):
+                updated += 1
+
+        existing_reference = latest_squad_reference(conn, team_id)
+        if (
+            existing_reference.get("status") == "fresh"
+            and str(existing_reference.get("providerTeamId") or "") == str(provider_team_id)
+            and int(existing_reference.get("playerCount") or 0) > 0
+        ):
+            unchanged += 1
+            continue
+
+        squad, squad_source = fetch_team_squad(int(provider_team_id), ttl=APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS)
+        if not squad:
+            errors.append(f"{provider_team_name or provider_team_id}: {squad_source.get('message') or 'squad unavailable'}")
+            continue
+        _pause_after_live_apifootball_request(squad_source)
+
+        snapshot_fetched_at = str(squad_source.get("fetchedAt") or fetched_at)
+        snapshot = normalize_team_squad(
+            squad,
+            team_id=team_id,
+            fetched_at=snapshot_fetched_at,
+            expires_at=_expires_at_from(snapshot_fetched_at, APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS),
+        )
+        if not snapshot:
+            errors.append(f"{provider_team_name or provider_team_id}: empty squad")
+            continue
+        with transaction(conn):
+            upsert_squad_snapshot(conn, snapshot, source_id=source_id)
+        inserted += 1
+
+    return {
+        "status": "success" if inserted else "partial_success",
+        "seen": seen,
+        "inserted": inserted,
+        "updated": updated,
+        "unchanged": unchanged,
+        "payloadHash": payload_hash,
+        "missingTeams": missing[:20],
+        "searchSummary": search_summary,
+        "quota": _quota_summary(quota_status, quota_source),
+        "errorMessage": "; ".join(errors[:10]) if errors else None,
+    }
+
+
+def _sync_public_squads(conn, run_id: str) -> dict[str, Any]:
+    from wc_public_squads import sync_public_squad_references
+
+    missing_teams = [
+        team for team in list_teams(conn)
+        if latest_squad_reference(conn, str(team.get("id") or "")).get("status") == "unavailable"
+    ]
+    return sync_public_squad_references(conn, missing_teams, run_id=run_id)
+
+
+def _apifootball_team_lookup(api_teams: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    lookup: dict[str, dict[str, Any]] = {}
+    for item in api_teams:
+        if not isinstance(item, dict):
+            continue
+        team = item.get("team") or {}
+        for name in (team.get("name"), team.get("code"), team.get("country")):
+            key = _canonical_team_key(str(name or ""))
+            if key and key not in lookup:
+                lookup[key] = item
+    return lookup
+
+
+def _augment_apifootball_teams_from_search(
+    teams: list[dict[str, Any]],
+    api_teams: list[dict[str, Any]],
+    *,
+    fetch_team_search,
+    quota_status: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    merged = list(api_teams)
+    lookup = _apifootball_team_lookup(merged)
+    budget = _team_search_budget(quota_status)
+    searched = found = skipped = 0
+    errors: list[str] = []
+
+    for team in teams:
+        if budget <= 0:
+            break
+        if _match_apifootball_team(team, lookup):
+            skipped += 1
+            continue
+        provider_ids = team.get("providerIds") or {}
+        if provider_ids.get("apiFootball"):
+            item = {
+                "team": {
+                    "id": provider_ids.get("apiFootball"),
+                    "name": team.get("displayName"),
+                    "code": team.get("countryCode"),
+                    "country": team.get("displayName"),
+                },
+            }
+            merged.append(item)
+            lookup = _apifootball_team_lookup(merged)
+            skipped += 1
+            continue
+        candidate = None
+        source: dict[str, Any] = {}
+        for query in _team_search_queries(team):
+            if budget <= 0:
+                break
+            candidates, source = fetch_team_search(query)
+            _pause_after_live_apifootball_request(source)
+            searched += 1
+            budget -= 1
+            candidate = _best_apifootball_team_candidate(team, candidates)
+            if candidate:
+                break
+        if candidate:
+            merged.append(candidate)
+            lookup = _apifootball_team_lookup(merged)
+            found += 1
+        elif source.get("message"):
+            errors.append(f"{team.get('displayName')}: {source.get('message')}")
+
+    return merged, {
+        "searched": searched,
+        "found": found,
+        "skipped": skipped,
+        "remainingSearchBudget": budget,
+        "errors": errors[:10],
+        "quotaBefore": quota_status.get("requests") if isinstance(quota_status, dict) else None,
+    }
+
+
+def _team_search_budget(quota_status: dict[str, Any]) -> int:
+    requests = quota_status.get("requests") if isinstance(quota_status, dict) else {}
+    try:
+        current = int(requests.get("current"))
+        limit = int(requests.get("limit_day"))
+    except (TypeError, ValueError, AttributeError):
+        return 0
+    remaining = max(0, limit - current)
+    # Each new team normally costs one team search + one squad request. Keep a
+    # small reserve so the run does not intentionally pin the key at zero.
+    return max(0, (remaining - 4) // 2)
+
+
+def _team_search_queries(team: dict[str, Any]) -> list[str]:
+    names = [
+        team.get("displayName"),
+        team.get("shortName"),
+        *(team.get("aliases") or []),
+        team.get("countryCode"),
+    ]
+    key = _canonical_team_key(str(team.get("displayName") or ""))
+    if key == "cape verde":
+        names = ["Cape Verde", "Cabo Verde", *names]
+    elif key == "congo dr":
+        names = ["Congo DR", "DR Congo", "Congo", *names]
+    elif key == "cote d'ivoire":
+        names = ["Ivory Coast", "Cote d'Ivoire", *names]
+    result: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        value = str(name or "").strip()
+        if not value or value.casefold() in seen:
+            continue
+        seen.add(value.casefold())
+        result.append(value)
+    return result
+
+
+def _best_apifootball_team_candidate(team: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    expected_code = str(team.get("countryCode") or "").upper()
+    expected_names = {
+        _canonical_team_key(str(item or ""))
+        for item in [
+            team.get("displayName"),
+            team.get("shortName"),
+            *(team.get("aliases") or []),
+        ]
+        if item
+    }
+    best: tuple[int, dict[str, Any]] | None = None
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        info = candidate.get("team") or {}
+        if not info.get("national"):
+            continue
+        name_key = _canonical_team_key(str(info.get("name") or ""))
+        country_key = _canonical_team_key(str(info.get("country") or "").replace("-", " "))
+        code = str(info.get("code") or "").upper()
+        score = 0
+        if expected_code and code == expected_code:
+            score += 10
+        if name_key in expected_names:
+            score += 8
+        if country_key in expected_names:
+            score += 5
+        if not any(suffix in name_key for suffix in (" u17", " u20", " u21", " u23", " w")):
+            score += 2
+        if score and (best is None or score > best[0]):
+            best = (score, candidate)
+    return best[1] if best else None
+
+
+def _quota_summary(quota_status: dict[str, Any], quota_source: dict[str, Any]) -> dict[str, Any]:
+    requests = quota_status.get("requests") if isinstance(quota_status, dict) else None
+    return {
+        "status": quota_source.get("status"),
+        "requests": requests,
+        "credentialCount": quota_source.get("credentialCount"),
+        "failures": quota_source.get("failures") or [],
+    }
+
+
+def _apifootball_teams_from_match_fixtures(conn, *, fetch_wc_fixtures_for_dates, ttl: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    dates = _apifootball_fixture_dates_for_matches(list_matches(conn))
+    today = datetime.now(timezone.utc).date()
+    current_window = {
+        (today - timedelta(days=1)).isoformat(),
+        today.isoformat(),
+        (today + timedelta(days=1)).isoformat(),
+    }
+    dates = [item for item in dates if item in current_window]
+    if not dates:
+        return [], {"status": "empty", "message": "No World Cup match dates are stored."}
+    fixtures, source = fetch_wc_fixtures_for_dates(dates, ttl=ttl)
+    teams_by_id: dict[str, dict[str, Any]] = {}
+    for fixture in fixtures:
+        teams = fixture.get("teams") if isinstance(fixture, dict) else None
+        if not isinstance(teams, dict):
+            continue
+        for side in ("home", "away"):
+            team = teams.get(side) or {}
+            team_id = team.get("id")
+            name = team.get("name")
+            if team_id is None or not name:
+                continue
+            teams_by_id[str(team_id)] = {
+                "team": {
+                    "id": team_id,
+                    "name": name,
+                    "code": team.get("code"),
+                    "country": name,
+                    "logo": team.get("logo"),
+                },
+            }
+    return list(teams_by_id.values()), source
+
+
+def _apifootball_fixture_dates_for_matches(matches: list[dict[str, Any]]) -> list[str]:
+    dates: set[str] = set()
+    for match in matches:
+        raw = str(match.get("startTime") or "")
+        if not raw:
+            continue
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        for offset in (-1, 0, 1):
+            dates.add((dt + timedelta(days=offset)).date().isoformat())
+    return sorted(dates)
+
+
+def _match_apifootball_team(team: dict[str, Any], lookup: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    names = [
+        team.get("displayName"),
+        team.get("shortName"),
+        team.get("countryCode"),
+        *(team.get("aliases") or []),
+    ]
+    for name in names:
+        key = _canonical_team_key(str(name or ""))
+        if key in lookup:
+            return lookup[key]
+    return None
+
+
+def _expires_at_from(fetched_at: str, ttl_seconds: int) -> str:
+    try:
+        base = datetime.fromisoformat(fetched_at)
+    except (TypeError, ValueError):
+        base = datetime.now(timezone.utc)
+    if base.tzinfo is None:
+        base = base.replace(tzinfo=timezone.utc)
+    return (base + timedelta(seconds=ttl_seconds)).isoformat()
+
+
+def _pause_after_live_apifootball_request(source: dict[str, Any]) -> None:
+    if source.get("source") == "apifootball":
+        time.sleep(8.0)
 
 
 def _sync_apifootball_today(conn, run_id: str) -> dict[str, Any]:

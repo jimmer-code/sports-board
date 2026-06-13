@@ -137,7 +137,7 @@ This means: a credential change requires a process restart. The deploy script ha
 | Required key absent at process start | Application starts; the affected endpoint returns HTTP 5xx with a structured error like `{"error":{"code":"provider_unavailable","message":"No API-Football key configured"}}` on first call. |
 | Vendor rejects the key (401) | The application surfaces the upstream error code and message via the standard error envelope. No automatic fallback to fixtures. |
 | Vendor rate-limits the key (429) | If multiple keys are configured (e.g. `APIFOOTBALL_KEYS` plural with comma-separated values), the client rotates to the next key. If all keys are exhausted, the application returns provider_quota_limited. |
-| `secrets.age` cannot be decrypted on the deploy machine | `deploy.sh` step 3 fails the sanity gate (`grep -q '^APIFOOTBALL_KEY='`) and aborts before any production change is made. |
+| `secrets.age` cannot be decrypted on the deploy machine | `deploy.sh` step 3 fails the sanity gate (`grep -qE '^APIFOOTBALL_KEYS?='`) and aborts before any production change is made. |
 | `/opt/sports-board/.env` is missing on a cold deploy | systemd starts the unit anyway because of `EnvironmentFile=-/opt/sports-board/.env` (leading dash). The application reports missing credentials on first use. |
 | Operator hand-edits `/opt/sports-board/.env` directly | Drift. The next deploy overwrites the change. This is the intended behavior; the source of truth is `secrets.age`. |
 

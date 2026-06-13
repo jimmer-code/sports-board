@@ -15,6 +15,7 @@ from cache_maintenance import prune_cache_dir
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
 APIFOOTBALL_CACHE_PREFIX = "wc_apifootball"
 APIFOOTBALL_CACHE_TTL_SECONDS = 24 * 60 * 60  # 1 day
+APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS = 2 * 30 * 24 * 60 * 60  # 2 months
 APIFOOTBALL_BASE_URL = "https://v3.football.api-sports.io"
 
 # Track which key index to try first (rotates on rate-limit)
@@ -265,6 +266,157 @@ def fetch_fixture_detail(
         return None, {"source": "apifootball", "status": "error", "message": str(exc)}
 
 
+def fetch_wc_teams(
+    *,
+    league_id: int = 1,
+    season: int = 2026,
+    ttl: int = APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fetch World Cup teams from API-Football for provider ID mapping."""
+    cache_key = _cache_key("teams", str(league_id), str(season))
+
+    def _fetch():
+        return _api_get("/teams", {"league": str(league_id), "season": str(season)})
+
+    try:
+        teams, source = _get_cached_or_fetch(cache_key, _fetch, ttl)
+        return teams if isinstance(teams, list) else [], source
+    except RuntimeError as exc:
+        return [], {"source": "apifootball", "status": "error", "message": str(exc)}
+
+
+def fetch_account_status() -> tuple[dict[str, Any], dict[str, Any]]:
+    """Fetch API-Football account status and aggregate daily usage for all keys."""
+    keys = _apifootball_keys()
+    if not keys:
+        return {}, {
+            "source": "apifootball",
+            "status": "error",
+            "message": "No API-Football key configured (set APIFOOTBALL_KEY or APIFOOTBALL_KEYS)",
+            "credentialCount": 0,
+        }
+
+    statuses: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    url = f"{APIFOOTBALL_BASE_URL}/status"
+    for idx, api_key in enumerate(keys):
+        try:
+            resp = httpx.get(
+                url,
+                headers={
+                    "x-apisports-key": api_key,
+                    "Accept": "application/json",
+                },
+                timeout=15.0,
+            )
+            if resp.status_code >= 400:
+                failures.append({"keyIndex": idx, "reason": f"http_{resp.status_code}"})
+                continue
+            payload = resp.json()
+            errors = payload.get("errors")
+            if isinstance(errors, dict) and errors:
+                failures.append({"keyIndex": idx, "reason": _summarize_api_errors(errors)})
+                continue
+            data = payload.get("response")
+            if isinstance(data, dict):
+                statuses.append({"keyIndex": idx, **data})
+        except (httpx.HTTPError, json.JSONDecodeError, OSError) as exc:
+            failures.append({"keyIndex": idx, "reason": str(exc)[:100]})
+
+    if not statuses:
+        return {}, {
+            "source": "apifootball",
+            "status": "error",
+            "message": f"All {len(keys)} API-Football status checks failed.",
+            "credentialCount": len(keys),
+            "failures": failures,
+        }
+
+    status = _aggregate_account_status(statuses)
+    return status, {
+        "source": "apifootball",
+        "status": "ok" if not failures else "partial_success",
+        "credentialCount": len(keys),
+        "failures": failures,
+    }
+
+
+def _aggregate_account_status(statuses: list[dict[str, Any]]) -> dict[str, Any]:
+    first = dict(statuses[0])
+    accounts: list[dict[str, Any]] = []
+    current_total = 0
+    limit_total = 0
+    current_known = limit_known = False
+    for status in statuses:
+        requests = status.get("requests") if isinstance(status, dict) else {}
+        if not isinstance(requests, dict):
+            requests = {}
+        current = _safe_int(requests.get("current"))
+        limit = _safe_int(requests.get("limit_day"))
+        if current is not None:
+            current_total += current
+            current_known = True
+        if limit is not None:
+            limit_total += limit
+            limit_known = True
+        accounts.append({
+            "keyIndex": status.get("keyIndex"),
+            "requests": {
+                "current": current,
+                "limit_day": limit,
+                "remaining_day": max(0, limit - current) if current is not None and limit is not None else None,
+            },
+        })
+
+    if current_known and limit_known:
+        first["requests"] = {
+            "current": current_total,
+            "limit_day": limit_total,
+            "remaining_day": max(0, limit_total - current_total),
+        }
+    first["credentialCount"] = len(statuses)
+    first["accounts"] = accounts
+    return first
+
+
+def _safe_int(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _summarize_api_errors(errors: dict[str, Any]) -> str:
+    messages = []
+    for key, value in errors.items():
+        if value:
+            messages.append(f"{key}: {value}")
+        else:
+            messages.append(str(key))
+    return "; ".join(messages)[:200] if messages else "api_error"
+
+
+def fetch_team_search(
+    query: str,
+    *,
+    ttl: int = APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Search API-Football teams by country/name for national team IDs."""
+    query = str(query or "").strip()
+    if not query:
+        return [], {"source": "apifootball", "status": "empty", "message": "empty query"}
+    cache_key = _cache_key("team_search", query)
+
+    def _fetch():
+        return _api_get("/teams", {"search": query})
+
+    try:
+        teams, source = _get_cached_or_fetch(cache_key, _fetch, ttl)
+        return teams if isinstance(teams, list) else [], source
+    except RuntimeError as exc:
+        return [], {"source": "apifootball", "status": "error", "message": str(exc)}
+
+
 def fetch_player_stats(
     fixture_id: int,
     *,
@@ -286,7 +438,7 @@ def fetch_player_stats(
 def fetch_team_squad(
     team_id: int,
     *,
-    ttl: int = APIFOOTBALL_CACHE_TTL_SECONDS,
+    ttl: int = APIFOOTBALL_SQUAD_CACHE_TTL_SECONDS,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Fetch full team squad (26 players)."""
     cache_key = _cache_key("squad", str(team_id))
@@ -428,6 +580,51 @@ def normalize_player_stats(
                 },
             })
     return results
+
+
+def normalize_team_squad(
+    squad: dict[str, Any],
+    *,
+    team_id: str,
+    fetched_at: str,
+    expires_at: str,
+) -> dict[str, Any] | None:
+    """Normalize API-Football /players/squads response for DB storage."""
+    if not isinstance(squad, dict):
+        return None
+    team_info = squad.get("team") or {}
+    provider_team_id = team_info.get("id")
+    players = []
+    for raw_player in squad.get("players") or []:
+        if not isinstance(raw_player, dict):
+            continue
+        player_id = raw_player.get("id")
+        name = str(raw_player.get("name") or "").strip()
+        if not name:
+            continue
+        players.append({
+            "playerId": str(player_id or ""),
+            "displayName": name,
+            "age": raw_player.get("age"),
+            "number": raw_player.get("number"),
+            "position": str(raw_player.get("position") or "").strip(),
+            "photo": raw_player.get("photo"),
+        })
+    if not players:
+        return None
+    return {
+        "id": f"apifootball_squad_{team_id}",
+        "team_id": team_id,
+        "provider": "apifootball",
+        "provider_team_id": str(provider_team_id or ""),
+        "provider_team_name": str(team_info.get("name") or ""),
+        "players": players,
+        "player_count": len(players),
+        "fetched_at": fetched_at,
+        "expires_at": expires_at,
+        "freshness": "fresh",
+        "confidence": "medium",
+    }
 
 
 def _clean_stats(raw: dict[str, Any] | None) -> dict[str, Any]:

@@ -10,10 +10,12 @@ from wc_database import (
     apply_migrations,
     get_connection,
     initialize_database,
+    latest_squad_reference,
     list_matches,
     status_payload,
     transaction,
     upsert_schedule_events,
+    upsert_squad_snapshot,
 )
 
 
@@ -151,3 +153,42 @@ def test_status_payload_profiles_partial_counts_partial_profiles(monkeypatch, tm
         payload = status_payload(conn)
         assert payload["coverage"]["teamsPresent"] == 50
         assert payload["coverage"]["profilesPartial"] >= 1
+
+
+def test_squad_reference_snapshot_is_compact_and_source_safe(tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    initialize_database(db_path)
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_squad_snapshot(
+                conn,
+                {
+                    "id": "apifootball_squad_team_mex",
+                    "team_id": "team_mex",
+                    "provider": "apifootball",
+                    "provider_team_id": "16",
+                    "provider_team_name": "Mexico",
+                    "players": [
+                        {"playerId": "1", "displayName": "Guillermo Ochoa", "position": "Goalkeeper", "number": 13, "age": 40, "photo": "https://example.test/photo.png"},
+                        {"playerId": "2", "displayName": "Santiago Gimenez", "position": "Attacker", "number": 11, "age": 25},
+                    ],
+                    "player_count": 2,
+                    "fetched_at": "2026-06-13T00:00:00+00:00",
+                    "expires_at": "2026-06-16T00:00:00+00:00",
+                    "freshness": "fresh",
+                    "confidence": "medium",
+                },
+            )
+        reference = latest_squad_reference(conn, "team_mex")
+
+    assert reference["status"] == "fresh"
+    assert reference["playerCount"] == 2
+    assert reference["corePlayerPool"][0] == {
+        "playerId": "1",
+        "displayName": "Guillermo Ochoa",
+        "position": "Goalkeeper",
+        "number": 13,
+        "age": 40,
+    }
+    assert "photo" not in reference["corePlayerPool"][0]
+    assert reference["positions"]["Attacker"] == ["Santiago Gimenez"]

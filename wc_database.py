@@ -113,6 +113,7 @@ def status_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "matchesPresent": _count(conn, "world_cup_matches"),
         "profilesComplete": _count_status(conn, "team_strength_profiles", "complete"),
         "profilesPartial": _count_status(conn, "team_strength_profiles", "partial"),
+        "squadsPresent": _count(conn, "team_squad_snapshots"),
     }
     providers = []
     rows = conn.execute(
@@ -1091,6 +1092,10 @@ def serialize_match(conn: sqlite3.Connection, row: sqlite3.Row, *, detail: bool)
             "home": _team_detail_status(conn, row["home_team_id"], row["id"]),
             "away": _team_detail_status(conn, row["away_team_id"], row["id"]),
         }
+        payload["squadReference"] = {
+            "home": latest_squad_reference(conn, row["home_team_id"]) if row["home_team_id"] else {"status": "unavailable"},
+            "away": latest_squad_reference(conn, row["away_team_id"]) if row["away_team_id"] else {"status": "unavailable"},
+        }
         payload["modelInputs"] = {"status": "available" if payload["marketPrior"] else "data_insufficient"}
         payload["polymarketSignals"] = list_polymarket_signals(conn, row["id"])
         archive = latest_score_prediction_archive(conn, row["id"])
@@ -1765,7 +1770,7 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 
 def _count(conn: sqlite3.Connection, table: str) -> int:
-    allowed = {"world_cup_teams", "world_cup_matches", "team_strength_profiles"}
+    allowed = {"world_cup_teams", "world_cup_matches", "team_strength_profiles", "team_squad_snapshots"}
     if table not in allowed:
         raise WorldCupDatabaseError(f"Invalid count table: {table}")
     if not _table_exists(conn, table):
@@ -2207,6 +2212,157 @@ def get_match_tactics(conn: sqlite3.Connection, match_id: str) -> list[dict[str,
         }
         for row in rows
     ]
+
+
+# ── Squad reference DB helpers ────────────────────────────────────────────
+
+
+def upsert_team_provider_id(
+    conn: sqlite3.Connection,
+    team_id: str,
+    provider_key: str,
+    provider_value: Any,
+) -> bool:
+    """Attach a provider team ID to an existing World Cup team."""
+    if not team_id or provider_value is None:
+        return False
+    row = conn.execute(
+        "SELECT provider_ids FROM world_cup_teams WHERE id = ?",
+        (team_id,),
+    ).fetchone()
+    if not row:
+        return False
+    provider_ids = json_loads(row["provider_ids"], {})
+    if not isinstance(provider_ids, dict):
+        provider_ids = {}
+    value = str(provider_value)
+    if provider_ids.get(provider_key) == value:
+        return False
+    provider_ids[provider_key] = value
+    conn.execute(
+        "UPDATE world_cup_teams SET provider_ids = ?, updated_at = ? WHERE id = ?",
+        (json_dumps(provider_ids), now_iso(), team_id),
+    )
+    return True
+
+
+def upsert_squad_snapshot(
+    conn: sqlite3.Connection,
+    snapshot: dict[str, Any],
+    source_id: str | None = None,
+) -> None:
+    """Insert or replace a compact team squad reference snapshot."""
+    players = list(snapshot.get("players") or [])
+    conn.execute(
+        """
+        INSERT INTO team_squad_snapshots(
+            id, team_id, provider, provider_team_id, provider_team_name,
+            players, player_count, source_record_id, fetched_at, expires_at,
+            freshness, confidence
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            provider_team_id = excluded.provider_team_id,
+            provider_team_name = excluded.provider_team_name,
+            players = excluded.players,
+            player_count = excluded.player_count,
+            source_record_id = COALESCE(excluded.source_record_id, team_squad_snapshots.source_record_id),
+            fetched_at = excluded.fetched_at,
+            expires_at = excluded.expires_at,
+            freshness = excluded.freshness,
+            confidence = excluded.confidence
+        """,
+        (
+            snapshot["id"],
+            snapshot["team_id"],
+            snapshot.get("provider") or "apifootball",
+            _string_or_none(snapshot.get("provider_team_id")),
+            _string_or_none(snapshot.get("provider_team_name")),
+            json_dumps(players),
+            int(snapshot.get("player_count") or len(players)),
+            source_id,
+            snapshot.get("fetched_at") or now_iso(),
+            snapshot.get("expires_at"),
+            snapshot.get("freshness") or "fresh",
+            snapshot.get("confidence") or "medium",
+        ),
+    )
+
+
+def latest_squad_reference(conn: sqlite3.Connection, team_id: str) -> dict[str, Any]:
+    """Return a compact squad reference for prediction context.
+
+    This is a player pool, not a projected or confirmed starting XI.
+    """
+    if not team_id:
+        return {"status": "unavailable", "reason": "missing_team"}
+    row = conn.execute(
+        """
+        SELECT *
+        FROM team_squad_snapshots
+        WHERE team_id = ?
+        ORDER BY fetched_at DESC
+        LIMIT 1
+        """,
+        (team_id,),
+    ).fetchone()
+    if not row:
+        return {
+            "status": "unavailable",
+            "reason": "squad_not_synced",
+            "playerCount": 0,
+            "corePlayerPool": [],
+            "positions": {},
+        }
+    source_row = conn.execute(
+        "SELECT * FROM source_records WHERE id = ?",
+        (row["source_record_id"],),
+    ).fetchone() if row["source_record_id"] else None
+    status = row["freshness"] or "unknown"
+    if row["expires_at"] and row["expires_at"] < now_iso():
+        status = "stale"
+    players = _compact_squad_players(json_loads(row["players"], []))
+    return {
+        "status": status,
+        "provider": row["provider"],
+        "providerTeamId": row["provider_team_id"],
+        "providerTeamName": row["provider_team_name"],
+        "playerCount": row["player_count"],
+        "corePlayerPool": players,
+        "positions": _squad_positions(players),
+        "fetchedAt": row["fetched_at"],
+        "expiresAt": row["expires_at"],
+        "confidence": row["confidence"],
+        "usageNote": "squadReference is a squad/player pool from the recorded provider, not a projected or confirmed starting XI.",
+        "source": _source_record_from_row(source_row),
+    }
+
+
+def _compact_squad_players(players: Any) -> list[dict[str, Any]]:
+    if not isinstance(players, list):
+        return []
+    compact: list[dict[str, Any]] = []
+    for player in players:
+        if not isinstance(player, dict):
+            continue
+        name = _string_or_none(player.get("displayName") or player.get("playerName") or player.get("name"))
+        if not name:
+            continue
+        compact.append({
+            "playerId": _string_or_none(player.get("playerId")),
+            "displayName": name,
+            "position": _string_or_none(player.get("position")),
+            "number": _int_or_none(player.get("number")),
+            "age": _int_or_none(player.get("age")),
+        })
+    return compact[:30]
+
+
+def _squad_positions(players: list[dict[str, Any]]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for player in players:
+        position = str(player.get("position") or "Unknown").strip() or "Unknown"
+        grouped.setdefault(position, []).append(str(player.get("displayName") or ""))
+    return {key: values[:10] for key, values in sorted(grouped.items())}
 
 
 # ── API-Football player stats ────────────────────────────────────────────

@@ -2738,14 +2738,22 @@ function WorldCupScorePredictionResult({ result, event }) {
   );
 }
 
-function _formatSquadCounts(counts) {
-  if (!counts) return null;
-  const parts = [];
-  if (counts.GK) parts.push(`门将 ${counts.GK}`);
-  if (counts.DF) parts.push(`后卫 ${counts.DF}`);
-  if (counts.MF) parts.push(`中场 ${counts.MF}`);
-  if (counts.FW) parts.push(`前锋 ${counts.FW}`);
-  return parts.length ? parts.join(' · ') : null;
+const SQUAD_POSITION_LABELS = {
+  GK: '门将',
+  DF: '后卫',
+  MF: '中场',
+  FW: '前锋',
+  Unknown: '其他',
+};
+
+function _formatPositionGroups(groups, counts) {
+  if (!groups) return null;
+  return Object.entries(groups).map(([pos, names]) => {
+    const label = SQUAD_POSITION_LABELS[pos] || pos;
+    const count = counts?.[pos] ?? names.length;
+    const displayNames = names.slice(0, 5).join('、');
+    return `${label}（${count}）：${displayNames}${names.length > 5 ? '…' : ''}`;
+  });
 }
 
 function WorldCupPredictionTeamFundamentals({ modelInputs, homeLabel, awayLabel }) {
@@ -2770,7 +2778,7 @@ function WorldCupPredictionTeamFundamentals({ modelInputs, homeLabel, awayLabel 
           const historyText = history.bestFinish
             ? `世界杯 ${history.bestFinish}${history.appearances ? `（${history.appearances} 次参赛）` : ''}`
             : '暂无世界杯历史';
-          const squadText = _formatSquadCounts(squad.positionCounts);
+          const positionLines = _formatPositionGroups(squad.positionGroups, squad.positionCounts);
           const recent = (profile.recentForm || []).slice(0, 2).join('；') || null;
           const styles = (profile.styleTags || []).slice(0, 3).join('、') || null;
           const injuries = (profile.injuries || []).slice(0, 2).join('、') || null;
@@ -2783,10 +2791,10 @@ function WorldCupPredictionTeamFundamentals({ modelInputs, homeLabel, awayLabel 
                 {squad.playerCount > 0 && (
                   <li>
                     大名单 {squad.playerCount} 人
-                    {squadText ? ` · ${squadText}` : ''}
                     {squad.averageAge ? ` · 平均年龄 ${squad.averageAge}` : ''}
                   </li>
                 )}
+                {positionLines?.map((line) => <li key={line}>{line}</li>)}
                 {recent && <li>近期状态：{localizeWorldCupText(recent)}</li>}
                 {styles && <li>风格：{styles}</li>}
                 {injuries && <li>伤停：{injuries}</li>}
