@@ -404,6 +404,15 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
             status="failed",
             retryable=True,
         )
+    combined_text = (headline or "") + "".join(result["reasoning"] or [])
+    if re.search(r"主场|客场", combined_text):
+        raise AIAnalysisError(
+            "unsafe_output",
+            "AI 输出包含主客场假设，世界杯比赛为中立场地，已拒绝该结果。",
+            http_status=502,
+            status="failed",
+            retryable=True,
+        )
     return result
 
 
@@ -500,6 +509,11 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "3. 最后瞄一眼泊松基线和赔率，看市场是否跟你的基本面判断一致。"
                     "如果赔率/基线与基本面明显冲突，优先相信基本面。\n"
                     "\n"
+                    "中立场地说明：\n"
+                    "这是世界杯比赛，在美加墨的中立场地进行。上下文里的 home/away 只是对阵双方的列表顺序，"
+                    "不代表真正主客场优势。除非 venue 明确显示某队本土城市，否则不要假设任何一方有主场之利、"
+                    "球迷支持或旅途优势。也禁止在 headline 或 reasoning 中出现“主场”“客场”“主场优势”“客场虫”等表述。\n"
+                    "\n"
                     "规则：\n"
                     "- 以提供的 JSON 上下文为事实依据，但可以结合足球通识做主观判断。\n"
                     "- 不要只凭“后卫10人、前锋5人”这种数量下结论；要谈具体球员、球星质量和阵容结构。\n"
@@ -509,7 +523,7 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "- 如果你基于球星实力、风格相克或大赛气质做出判断，而数据里没有直接信号，"
                     "必须引用 ai_judgement:football_intuition，并在 reasoning 里简要说明依据。\n"
                     "- 禁止下注建议、保证性措辞（成定局、稳了、铁定、锁定胜局等）、投注指令、"
-                    "行动号召和自信百分比。\n"
+                    "行动号召和自信百分比；禁止使用“主场”“客场”等主客场假设词汇。\n"
                     "\n"
                     "返回 JSON，只包含：headline、primaryScore、pickType、reasoning 数组、"
                     "marketComparison 数组（可选）、riskNotes 数组（可选）、dataNotes 数组（可选）、"
@@ -528,6 +542,7 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                         "tone": "口语化、敢拍板、不打太极；不要用「可能/或许」这种模糊词，但也别用保证性词汇。",
                         "layout": "headline 一句话观点；reasoning 2-3 句中文，必须引用至少一个具体信号。",
                         "baselinePolicy": "Poisson 基线和赔率只是参考。如果球队基本面（排名、历史、阵容、风格）跟赔率明显不一致，优先按基本面拍比分。",
+                        "venuePolicy": "世界杯为中立场地，home/away 只是列表顺序。不要出现“主场”“客场”“主场优势”等词汇。",
                     },
                 }, ensure_ascii=False, sort_keys=True),
             },
@@ -699,6 +714,14 @@ def _soften_overcertainty(value: Any) -> Any:
 
 def _context_signal_strings(context: dict[str, Any]) -> list[str]:
     signals = []
+    match_stage = context.get("matchStage")
+    match_venue = context.get("matchVenue")
+    if match_stage:
+        signals.append(f"stage:{match_stage}")
+    if match_venue:
+        signals.append(f"venue:{match_venue}")
+    else:
+        signals.append("venue:neutral")
     baseline = context.get("baselineModel") or {}
     if baseline.get("primaryScoreline"):
         signals.append(f"baseline:{baseline['primaryScoreline'].get('label')}")

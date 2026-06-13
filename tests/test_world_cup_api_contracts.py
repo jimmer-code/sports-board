@@ -111,7 +111,9 @@ def test_world_cup_prediction_archive_contract_exposes_final_comparison(monkeypa
     assert payload["comparison"]["exactScore"] is True
 
 
-def test_world_cup_prediction_stream_forwards_thinking_events(monkeypatch):
+def test_world_cup_prediction_stream_does_not_forward_thinking_events(monkeypatch):
+    """Thinking content is kept internal to avoid leaking draft phrasing."""
+
     def fake_stream(match_id, *, force=False):
         assert match_id == "wc-stream-1"
         assert force is False
@@ -130,8 +132,8 @@ def test_world_cup_prediction_stream_forwards_thinking_events(monkeypatch):
     assert response.status_code == 200
     assert "event: content" in text
     assert "visible draft" in text
-    assert "event: thinking" in text
-    assert "thinking about squad depth" in text
+    assert "event: thinking" not in text
+    assert "thinking about squad depth" not in text
 
 
 def test_world_cup_sync_accepts_polymarket_public_scope(monkeypatch, tmp_path):

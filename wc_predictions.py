@@ -186,6 +186,8 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
         "awayTeam": (match.get("awayTeam") or {}).get("displayName"),
         "status": match.get("status"),
         "startTime": match.get("startTime"),
+        "matchVenue": match.get("venue"),
+        "matchStage": match.get("stage"),
         "bookmakerMarketPrior": prior,
         "availability": match.get("availability") or {},
         "squadReference": squad_reference,
@@ -258,6 +260,9 @@ def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         "matchId": match_id,
         "homeTeam": inputs.get("homeTeam"),
         "awayTeam": inputs.get("awayTeam"),
+        "matchVenue": inputs.get("matchVenue"),
+        "matchStage": inputs.get("matchStage"),
+        "startTime": inputs.get("startTime"),
         "baselineModel": baseline_model,
         "winDrawLoss": {
             "home": round(model_wdl["home"], 6),
