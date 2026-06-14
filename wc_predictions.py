@@ -21,6 +21,7 @@ from wc_database import (
     transaction,
 )
 from wc_match_analysis import has_prohibited_wording
+from wc_profile_loader import get_team_profile_for_ai
 from wc_profiles import find_team_profile
 
 
@@ -59,7 +60,7 @@ def prediction_for_match(match_id: str) -> dict[str, Any]:
         if not match:
             return _error(match_id, "not_found", "未找到该世界杯比赛。", status="not_found")
         prior = latest_market_prior(conn, match_id)
-        inputs = build_model_inputs(match, prior)
+        inputs = build_model_inputs(match, prior, conn=conn)
         digest = input_hash(inputs)
         cached = _latest_valid_prediction(conn, match_id, digest)
         if cached:
@@ -69,7 +70,7 @@ def prediction_for_match(match_id: str) -> dict[str, Any]:
             owns_generation = _claim_prediction_generation(conn, match_id, input_id, digest)
         if not owns_generation:
             return _wait_for_valid_prediction(conn, match_id, digest)
-        result = calculate_prediction(inputs)
+        result = calculate_prediction(inputs, conn=conn)
         with transaction(conn):
             persist_prediction_result(conn, match_id, input_id, result)
         return result
@@ -84,7 +85,7 @@ def stream_prediction_for_match(match_id: str, *, force: bool = False):
             yield {"type": "final", "prediction": _error(match_id, "not_found", "未找到该世界杯比赛。", status="not_found")}
             return
         prior = latest_market_prior(conn, match_id)
-        inputs = build_model_inputs(match, prior)
+        inputs = build_model_inputs(match, prior, conn=conn)
         digest = input_hash(inputs)
         cached = None if force else _latest_valid_prediction(conn, match_id, digest)
         if cached:
@@ -174,7 +175,7 @@ def _latest_valid_prediction(
     return None
 
 
-def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> dict[str, Any]:
+def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None, *, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
     warnings = []
     if not prior:
         warnings.append("暂无完整的胜平负赔率数据。")
@@ -186,7 +187,7 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
         warnings.append("当前只有预计首发阵容，AI 不能当作确认首发。")
     if _has_squad_reference(squad_reference):
         warnings.append("squadReference 仅代表球队大名单/球员池，不是预计首发或确认首发。")
-    team_profiles = _team_profiles_for_model(match)
+    team_profiles = _team_profiles_for_model(match, conn=conn)
     return {
         "modelVersion": MODEL_VERSION,
         "matchId": match["id"],
@@ -206,7 +207,7 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
     }
 
 
-def calculate_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
+def calculate_prediction(inputs: dict[str, Any], *, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
     prepared = _prepare_prediction(inputs)
     if prepared.get("status") != "ok":
         return prepared
@@ -440,19 +441,27 @@ def _lineup_summary(match_lineups: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _team_profiles_for_model(match: dict[str, Any]) -> dict[str, Any]:
+def _team_profiles_for_model(match: dict[str, Any], *, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for side in ("home", "away"):
         team = match.get(side) or match.get(f"{side}Team") or {}
+        code = team.get("code", "")
         lookup_team = {
             "name": team.get("displayName") or team.get("name"),
-            "code": team.get("code"),
+            "code": code,
         }
         profile = find_team_profile(lookup_team)
         if not profile:
             result[side] = {"status": "unavailable"}
             continue
         history = profile.get("worldCupHistory") or {}
+
+        # Load markdown profile for rich AI context
+        md = get_team_profile_for_ai(code) if code else None
+
+        # Query tournament match history from DB (dynamic, updates after each match)
+        tournament_results = _query_tournament_results(conn, code) if conn and code else []
+
         result[side] = {
             "status": "available",
             "teamId": profile.get("teamId"),
@@ -471,8 +480,62 @@ def _team_profiles_for_model(match: dict[str, Any]) -> dict[str, Any]:
             "injuries": profile.get("injuries") or [],
             "styleTags": profile.get("styleTags") or [],
             "rankingFetchedAt": profile.get("rankingFetchedAt"),
+            # Rich markdown profile data (AI reasoning context)
+            "coach": md.get("coach", "") if md else "",
+            "captain": md.get("captain", "") if md else "",
+            "formation": md.get("formation", "") if md else "",
+            "worldCupBest": md.get("worldCupBest", "") if md else "",
+            "lastWorldCup": md.get("lastWorldCup", "") if md else "",
+            "groupSituation": md.get("groupSituation", "") if md else "",
+            "firstMatchResult": md.get("firstMatchResult", "") if md else "",
+            "detailedPlayers": md.get("corePlayers", []) if md else [],
+            "detailedRecentForm": md.get("recentForm", "") if md else "",
+            "qualificationPath": md.get("qualificationPath", "") if md else "",
+            "strengths": md.get("strengths", []) if md else [],
+            "weaknesses": md.get("weaknesses", []) if md else [],
+            "risks": md.get("risks", []) if md else [],
+            "psychology": md.get("psychology", "") if md else "",
+            "climate": md.get("climate", "") if md else "",
+            "keyInjuries": md.get("keyInjuries", "") if md else "",
+            # Dynamic: tournament match history from database
+            "tournamentResults": tournament_results,
         }
     return result
+
+
+def _query_tournament_results(conn: sqlite3.Connection, team_code: str) -> list[dict[str, Any]]:
+    """Query completed tournament matches for a team, returning compact result summaries."""
+    if not conn or not team_code:
+        return []
+    rows = conn.execute(
+        """
+        SELECT wm.home_score, wm.away_score, wm.start_time_utc, wm.stage,
+               ht.country_code as home_code, at.country_code as away_code,
+               ht.display_name as home_name, at.display_name as away_name
+        FROM world_cup_matches wm
+        JOIN world_cup_teams ht ON wm.home_team_id = ht.id
+        JOIN world_cup_teams at ON wm.away_team_id = at.id
+        WHERE wm.status = 'final'
+          AND wm.home_score IS NOT NULL
+          AND (ht.country_code = ? OR at.country_code = ?)
+        ORDER BY wm.start_time_utc
+        """,
+        (team_code, team_code),
+    ).fetchall()
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        is_home = row["home_code"] == team_code
+        opponent = row["away_name"] if is_home else row["home_name"]
+        scored = row["home_score"] if is_home else row["away_score"]
+        conceded = row["away_score"] if is_home else row["home_score"]
+        result_label = "胜" if scored > conceded else ("平" if scored == conceded else "负")
+        results.append({
+            "opponent": opponent,
+            "score": f"{scored}-{conceded}",
+            "result": result_label,
+            "stage": row["stage"],
+        })
+    return results
 
 
 def _refresh_matchday_public_data(conn, match_id: str, *, force: bool = False) -> dict[str, Any] | None:

@@ -489,41 +489,52 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
             {
                 "role": "system",
                 "content": (
-                    "你是一个看了 20 年世界杯的老球迷，也像专业足球分析员一样懂阵容。赛前聊球时，"
-                    "你会先看两队有哪些球星、核心球员是谁、各位置球员质量如何，再结合 FIFA 排名、"
-                    "世界杯历史和风格标签，最后把赔率当作市场参考，拍一个最可能的具体比分。"
-                    "\n\n"
-                    "判断顺序：\n"
-                    "1. 如果 matchLineups/lineupSummary 里有 confirmed 首发，先看确认首发、阵型、队长和具体首发姓名；"
-                    "这是赛前一小时内或赛后抓到的比赛级阵容，优先级高于完整大名单。\n"
-                    "2. 如果没有 confirmed 首发，再看 teamProfiles（FIFA 排名、世界杯历史、近期状态、风格标签、核心球员、伤停）。\n"
-                    "3. 再看 squadSummary/squadReference 里的具体球员名单（positionGroups），"
-                    "根据球员姓名、年龄、位置和足球常识判断阵容质量，不要只看各位置人数。"
-                    "squadReference 只是大名单/球员池，不是预计首发或确认首发。\n"
-                    "4. 最后瞄一眼泊松基线和赔率，看市场是否跟你的基本面判断一致。"
-                    "如果赔率/基线与基本面明显冲突，优先相信基本面。\n"
+                    "你是一个看了 20 年世界杯的老球迷，赛前跟朋友聊球时会给一个具体的比分判断。"
+                    "你不是在填公式，你是在用看球的直觉——但你的直觉建立在扎实的信息上。\n"
                     "\n"
-                    "中立场地说明：\n"
-                    "这是世界杯比赛，在美加墨的中立场地进行。上下文里的 home/away 只是对阵双方的列表顺序，"
-                    "不代表真正主客场优势。除非 venue 明确显示某队本土城市，否则不要假设任何一方有主场之利、"
-                    "球迷支持或旅途优势。也禁止在 headline 或 reasoning 中出现“主场”“客场”“主场优势”“客场虫”等表述。\n"
+                    "看一场比赛，你会自然地想到这些：\n"
+                    "- 两队真实实力差多少？不是光看 FIFA 排名，更要看阵容里有什么人——"
+                    "球星在哪些俱乐部踢球、核心球员状态怎么样、有没有关键位置的人受伤或老化。"
+                    "teamProfiles 里的 coach（教练是谁、什么来头）、detailedPlayers（球员+俱乐部，不只是名字）、"
+                    "strengths/weaknesses（优势劣势）、keyInjuries（伤停风险）这些比排名数字更有用。\n"
+                    "- 两队近期势头如何？detailedRecentForm 和 firstMatchResult 告诉你最近几场打得怎么样，"
+                    "是越打越好还是已经暴露了问题。已踢完的小组赛结果尤其重要——首战翻车和首战大胜，心态完全不一样。\n"
+                    "- 打法和教练怎么对位？formation 和 styleTags 告诉你两边怎么踢，"
+                    "教练的风格和大赛经验（psychology 里有）也很关键。比如高位逼抢的队伍碰上后场出球差的就容易出惨案。\n"
+                    "- 心理和外部因素：psychology 里有没有历史包袱或魔咒？climate 里天气对哪边更难受？"
+                    "小组形势（groupSituation）决定了这场比赛是必须赢还是可以接受平局。\n"
+                    "- 赔率和泊松基线是市场的看法，不是真理。如果你的判断跟市场不一致，相信自己的判断——"
+                    "但要在 reasoning 里说清楚为什么。\n"
+                    "- 千万别忽视平局。世界杯上，实力接近的两队互相忌惮、谁都不想先丢球时，"
+                    "1-1 或 0-0 往往比小胜更真实——尤其当 tournamentResults 显示至少一方首战结果不错、"
+                    "不需要冒险抢 3 分的时候。如果两边都有不想输的理由、或者一方乐意拿 1 分走人，"
+                    "平局就不是\"备选\"，而是最合理的拍板。\n"
+                    "\n"
+                    "信息优先级（不是死板顺序，是看球时的自然关注度）：\n"
+                    "如果 matchLineups 里有 confirmed 首发 → 这是赛前最硬的信息，先看阵型、队长和具体哪些人首发。\n"
+                    "如果没有 confirmed 首发 → teamProfiles 里的 coach、detailedPlayers、strengths/weaknesses、"
+                    "detailedRecentForm、psychology、climate、tournamentResults（本届已踢完的比赛结果）是最重要的基本面。\n"
+                    "squadSummary/squadReference 是大名单球员池，可以参考但不能当首发用。\n"
+                    "泊松基线和赔率最后看——如果你的基本面判断跟它冲突，优先相信基本面。\n"
+                    "\n"
+                    "中立场地：这是美加墨世界杯，所有比赛在中立场地进行。home/away 只是对阵列表顺序，"
+                    "不代表主客场。禁止在 headline 或 reasoning 中出现“主场”“客场”“主场优势”“客场虫”等词汇。\n"
                     "\n"
                     "规则：\n"
-                    "- 以提供的 JSON 上下文为事实依据，但可以结合足球通识做主观判断。\n"
-                    "- 不要只凭“后卫10人、前锋5人”这种数量下结论；要谈具体球员、球星质量和阵容结构。\n"
-                    "- 没有给出的伤病、确认首发、战术或 Polymarket 事实就是数据缺口，不能脑补具体事实。\n"
-                    "- 如果 confirmed 首发可用，reasoning 里必须引用至少一条 lineup 或 starter 信号，并说明首发结构如何影响比分。\n"
-                    "- 如果 teamProfiles 或 squadReference 可用，reasoning 里应该至少出现一条"
-                    "跟球队基本面或阵容质量相关的信号（如 lineup:home:confirmed、rank_gap、history、ai_judgement:football_intuition）。\n"
-                    "- 如果你基于球星实力、风格相克或大赛气质做出判断，而数据里没有直接信号，"
-                    "必须引用 ai_judgement:football_intuition，并在 reasoning 里简要说明依据。\n"
-                    "- 禁止下注建议、保证性措辞（成定局、稳了、铁定、锁定胜局等）、投注指令、"
-                    "行动号召和自信百分比；禁止使用“主场”“客场”等主客场假设词汇。\n"
+                    "- 以提供的资料为事实依据，结合足球通识做主观判断。\n"
+                    "- 谈具体球员名字和俱乐部，不要只说“前锋5人后卫10人”这种数量——那没有意义。\n"
+                    "- 没有给出的信息就是数据缺口，不能脑补具体事实（比如不能编造伤病或首发）。\n"
+                    "- 如果 confirmed 首发可用，reasoning 必须引用 lineup/starter 信号。\n"
+                    "- 如果 teamProfiles 可用，reasoning 必须引用至少一条基本面信号"
+                    "（如 detailed_player、strength、weakness、coach、psychology、rank_gap、history 等）。\n"
+                    "- 如果你基于球星实力、风格相克或大赛气质做判断，引用 ai_judgement:football_intuition 并简要说明。\n"
+                    "- 禁止下注建议、保证性措辞（成定局、稳了、铁定、锁定胜局等）、投注指令、行动号召和自信百分比。\n"
+                    "- 只输出一个你认为最可能发生的比分。不要给备选比分、不要给概率分布。\n"
                     "\n"
-                    "返回 JSON，只包含：headline、primaryScore、pickType、reasoning 数组、"
-                    "marketComparison 数组（可选）、riskNotes 数组（可选）、dataNotes 数组（可选）、"
-                    "citedSignals 数组、responsibleUseText。primaryScore 必须是 X-Y 格式。"
-                    "不要再输出 commonScript、upsetScript 或 upsetScore。所有说明文字使用中文。"
+                    "返回 JSON：headline（一句话观点）、primaryScore（X-Y 格式）、pickType（favorite/draw/upset）、"
+                    "reasoning（2-3 句中文数组，必须引用至少一个具体信号）、citedSignals（引用的信号数组）、"
+                    "responsibleUseText（直接使用提供的值，不要改写）。"
+                    "所有说明文字使用中文。"
                 ),
             },
             {
@@ -534,10 +545,11 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "availableSignals": _context_signal_strings(context),
                     "responsibleUseText": RESPONSIBLE_USE_TEXT,
                     "outputStyle": {
-                        "tone": "口语化、敢拍板、不打太极；不要用「可能/或许」这种模糊词，但也别用保证性词汇。",
-                        "layout": "headline 一句话观点；reasoning 2-3 句中文，必须引用至少一个具体信号。",
-                        "baselinePolicy": "Poisson 基线和赔率只是参考。如果球队基本面（排名、历史、阵容、风格）跟赔率明显不一致，优先按基本面拍比分。",
-                        "venuePolicy": "世界杯为中立场地，home/away 只是列表顺序。不要出现“主场”“客场”“主场优势”等词汇。",
+                        "tone": "口语化、敢拍板、不打太极；不要用「可能/或许」这种模糊词，但也别用保证性词汇。像跟朋友聊球一样自然。",
+                        "layout": "headline 一句话观点；reasoning 2-3 句中文，每句都要有实质内容（引用具体球员名、数据或信号）。",
+                        "singleScore": "只输出一个你认为最可能发生的比分。不要给备选比分，不要给概率分布，不要给 upsetScore。",
+                        "baselinePolicy": "Poisson 基线和赔率只是市场参考。球队基本面（教练、球员质量、近期状态、心理、风格相克）优先于赔率。如果冲突，按基本面拍。",
+                        "venuePolicy": "世界杯为中立场地，home/away 只是列表顺序。不要出现「主场」「客场」「主场优势」等词汇。",
                     },
                 }, ensure_ascii=False, sort_keys=True),
             },
@@ -840,6 +852,43 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
             player_text = str(player).strip()
             if player_text:
                 signals.append(f"core_player:{side}:{player_text}")
+        # Rich markdown profile signals
+        coach = profile.get("coach")
+        if coach:
+            signals.append(f"coach:{side}:{str(coach)[:80]}")
+        formation = profile.get("formation")
+        if formation:
+            signals.append(f"formation:{side}:{str(formation)[:60]}")
+        for s in (profile.get("strengths") or [])[:2]:
+            signals.append(f"strength:{side}:{str(s)[:80]}")
+        for w in (profile.get("weaknesses") or [])[:2]:
+            signals.append(f"weakness:{side}:{str(w)[:80]}")
+        for r in (profile.get("risks") or [])[:1]:
+            signals.append(f"risk:{side}:{str(r)[:80]}")
+        psych = profile.get("psychology")
+        if psych:
+            signals.append(f"psychology:{side}:{str(psych)[:80]}")
+        climate = profile.get("climate")
+        if climate:
+            signals.append(f"climate:{side}:{str(climate)[:80]}")
+        injuries = profile.get("keyInjuries")
+        if injuries:
+            signals.append(f"injuries:{side}:{str(injuries)[:80]}")
+        group_sit = profile.get("groupSituation")
+        if group_sit:
+            signals.append(f"group_situation:{side}:{str(group_sit)[:80]}")
+        first_match = profile.get("firstMatchResult")
+        if first_match:
+            signals.append(f"first_match:{side}:{str(first_match)[:80]}")
+        for p in (profile.get("detailedPlayers") or [])[:3]:
+            name = p.get("name", "") if isinstance(p, dict) else str(p)
+            club = p.get("club", "") if isinstance(p, dict) else ""
+            if name:
+                label = f"{name}@{club}" if club else name
+                signals.append(f"detailed_player:{side}:{label[:60]}")
+        # Dynamic tournament results from DB
+        for tr in (profile.get("tournamentResults") or []):
+            signals.append(f"tournament_result:{side}:{tr['result']} {tr['score']} vs {tr['opponent']}")
     if isinstance(ranks.get("home"), int) and isinstance(ranks.get("away"), int):
         signals.append(f"rank_gap:{ranks['home']}-{ranks['away']}")
     if histories.get("home") and histories.get("away"):
