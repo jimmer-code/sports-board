@@ -576,8 +576,17 @@ def build_match_signal_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             "liquidity": _float_or_none(main.get("liquidityNum") or main.get("liquidity")),
         }
 
-    # Totals: prefer O/U 2.5, otherwise the most liquid total.
-    total_markets = [m for m in all_markets if (m.get("sportsMarketType") or classify_market_category(str(m.get("question") or ""))) == "total"]
+    # Totals: prefer O/U 2.5 goals, otherwise the most liquid goals total.
+    # Exclude non-goals markets (corners, cards, bookings, shots, tackles etc.)
+    _NON_GOALS_TOTAL_WORDS = {"corner", "corners", "card", "cards", "booking", "bookings", "shot", "shots", "tackle", "tackles", "foul", "fouls", "offsides", "throw", "goal kick", "save", "saves"}
+    def _is_goals_total(m: dict[str, Any]) -> bool:
+        title = _normalize_text(str(m.get("groupItemTitle") or m.get("question") or ""))
+        return not any(w in title for w in _NON_GOALS_TOTAL_WORDS)
+    total_markets = [
+        m for m in all_markets
+        if (m.get("sportsMarketType") or classify_market_category(str(m.get("question") or ""))) == "total"
+        and _is_goals_total(m)
+    ]
     total = None
     if total_markets:
         def total_key(m: dict[str, Any]) -> tuple[float, float]:
