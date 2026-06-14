@@ -1,9 +1,13 @@
 """Player name internationalization via Wikidata.
 
-Resolve API-Football player names (English/Latin) to a Simplified Chinese
-display name. Lookups are cached permanently in the player_name_i18n
-table — player names don't change over time, and even "not found" is
-worth caching to avoid retrying the same fruitless search.
+Resolve English/Latin player names to a Simplified Chinese display name.
+Lookups are cached permanently in the player_name_i18n table — player
+names don't change over time, and even "not found" is worth caching to
+avoid retrying the same fruitless search.
+
+The cache is provider-agnostic: the (provider, player_id) pair is the
+key. Today we resolve FotMob names ("987654" → "梅西") but the same
+mechanism will work for any future data source we bolt on.
 
 Strategy per player:
   1. Try the DB cache — if we have a row (even with NULL zh_name), return it.
@@ -12,6 +16,10 @@ Strategy per player:
   4. Fetch the Chinese label (zh / zh-cn / zh-hans) via wbgetentities.
   5. Run the result through zhconv to normalize traditional → simplified.
   6. Upsert the result (whether found or not) so we never repeat the work.
+
+Callers fall back to the original English name when zh_name is None —
+we do NOT run zhconv on the English side, since Chinese→English romanization
+is lossy and worse than just keeping the source name.
 
 Wikidata is rate-limit-light for unauthenticated requests; we still add a
 short sleep between calls to be polite.
@@ -47,19 +55,21 @@ PREFERRED_LANG_ORDER = ("zh-cn", "zh-hans", "zh", "zh-sg", "zh-my", "zh-hk", "zh
 
 def get_cached_names(
     conn: sqlite3.Connection,
-    player_ids: list[int],
-) -> dict[int, dict[str, Any]]:
-    """Return a {player_id: row_dict} map of cached i18n entries."""
+    provider: str,
+    player_ids: list[str],
+) -> dict[str, dict[str, Any]]:
+    """Return a {player_id: row_dict} map of cached i18n entries for one provider."""
     if not player_ids:
         return {}
     placeholders = ",".join("?" * len(player_ids))
     rows = conn.execute(
-        f"SELECT player_api_id, english_name, zh_name, wikidata_qid, fetched_at "
-        f"FROM player_name_i18n WHERE player_api_id IN ({placeholders})",
-        player_ids,
+        f"SELECT player_id, english_name, zh_name, wikidata_qid, fetched_at "
+        f"FROM player_name_i18n "
+        f"WHERE provider = ? AND player_id IN ({placeholders})",
+        [provider, *player_ids],
     ).fetchall()
     return {
-        row["player_api_id"]: {
+        row["player_id"]: {
             "englishName": row["english_name"],
             "zhName": row["zh_name"],
             "wikidataQid": row["wikidata_qid"],
@@ -71,7 +81,8 @@ def get_cached_names(
 
 def upsert_player_name(
     conn: sqlite3.Connection,
-    player_id: int,
+    provider: str,
+    player_id: str,
     english_name: str,
     zh_name: str | None,
     wikidata_qid: str | None,
@@ -84,15 +95,16 @@ def upsert_player_name(
     conn.execute(
         """
         INSERT INTO player_name_i18n(
-            player_api_id, english_name, zh_name, wikidata_qid, fetched_at
-        ) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(player_api_id) DO UPDATE SET
+            provider, player_id, english_name, zh_name, wikidata_qid, fetched_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(provider, player_id) DO UPDATE SET
             english_name = excluded.english_name,
             zh_name = excluded.zh_name,
             wikidata_qid = excluded.wikidata_qid,
             fetched_at = excluded.fetched_at
         """,
         (
+            provider,
             player_id,
             english_name,
             zh_name,
@@ -230,24 +242,26 @@ def resolve_via_wikidata(english_name: str) -> tuple[str | None, str | None]:
 
 def batch_resolve_zh(
     conn: sqlite3.Connection,
-    players: list[tuple[int, str]],
-) -> dict[int, str | None]:
+    provider: str,
+    players: list[tuple[str, str]],
+) -> dict[str, str | None]:
     """Resolve Chinese names for many players, persisting new lookups.
 
-    `players` is a list of (api_football_id, english_name) tuples.
+    `players` is a list of (provider_player_id, english_name) tuples.
     Returns {player_id: zh_name_or_None}. Cached entries are returned
     immediately; missing ones are fetched from Wikidata sequentially
     (with a small inter-request sleep). The DB is updated in-place so
     subsequent calls are fast.
     """
-    by_id: dict[int, str] = {}
+    by_id: dict[str, str] = {}
     for pid, name in players:
+        pid = str(pid) if pid is not None else ""
         if pid and name and pid not in by_id:
             by_id[pid] = name
 
-    cached = get_cached_names(conn, list(by_id.keys()))
-    results: dict[int, str | None] = {}
-    missing: list[tuple[int, str]] = []
+    cached = get_cached_names(conn, provider, list(by_id.keys()))
+    results: dict[str, str | None] = {}
+    missing: list[tuple[str, str]] = []
 
     for pid, name in by_id.items():
         if pid in cached:
@@ -258,11 +272,9 @@ def batch_resolve_zh(
     if not missing:
         return results
 
-    # Lazy fetch missing ones from Wikidata. We open one client to reuse
-    # the HTTP connection across all lookups in this batch. Commit per
-    # player so the write lock is held for milliseconds at a time — a
-    # concurrent /apifootball reader on another gunicorn worker stays
-    # responsive instead of timing out on "database is locked".
+    # Lazy fetch missing ones from Wikidata. Commit each resolved row right
+    # away so SQLite does not keep a write transaction open while the next
+    # network lookup is still running.
     with httpx.Client() as client:
         for pid, name in missing:
             zh_name: str | None = None
@@ -278,7 +290,7 @@ def batch_resolve_zh(
                 labels = labels_by_qid.get(qid) or {}
                 zh_name = _to_simplified(_pick_best_label(labels))
 
-            upsert_player_name(conn, pid, name, zh_name, qid)
+            upsert_player_name(conn, provider, pid, name, zh_name, qid)
             conn.commit()
             results[pid] = zh_name
     return results

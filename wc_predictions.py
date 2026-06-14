@@ -24,7 +24,7 @@ from wc_match_analysis import has_prohibited_wording
 from wc_profiles import find_team_profile
 
 
-MODEL_VERSION = "wc_poisson_baseline_v8"
+MODEL_VERSION = "wc_poisson_baseline_v9_match_lineups"
 MIN_PRIOR_KEYS = {"home", "draw", "away"}
 PREDICTION_IN_PROGRESS_TTL_SECONDS = 180
 PREDICTION_SHARED_WAIT_SECONDS = 2.0
@@ -38,6 +38,7 @@ VOLATILE_HASH_KEYS = {
     "lastReviewedAt",
     "lastUpdate",
     "marketId",
+    "publishedAt",
     "rankingFetchedAt",
     "rawPayloadHash",
     "slug",
@@ -53,6 +54,7 @@ VOLATILE_HASH_KEYS = {
 def prediction_for_match(match_id: str) -> dict[str, Any]:
     initialize_database()
     with get_connection() as conn:
+        _refresh_matchday_public_data(conn, match_id)
         match = get_match(conn, match_id)
         if not match:
             return _error(match_id, "not_found", "未找到该世界杯比赛。", status="not_found")
@@ -76,6 +78,7 @@ def prediction_for_match(match_id: str) -> dict[str, Any]:
 def stream_prediction_for_match(match_id: str, *, force: bool = False):
     initialize_database()
     with get_connection() as conn:
+        _refresh_matchday_public_data(conn, match_id, force=force)
         match = get_match(conn, match_id)
         if not match:
             yield {"type": "final", "prediction": _error(match_id, "not_found", "未找到该世界杯比赛。", status="not_found")}
@@ -176,6 +179,11 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
     if not prior:
         warnings.append("暂无完整的胜平负赔率数据。")
     squad_reference = _squad_reference_for_model(match.get("squadReference") or {})
+    match_lineups = _lineups_for_model(match.get("lineups") or [], match)
+    if _has_confirmed_lineups(match_lineups):
+        warnings.append("赛前首发阵容已公布，AI 应优先参考 matchLineups，而不是完整大名单。")
+    elif _has_projected_lineups(match_lineups):
+        warnings.append("当前只有预计首发阵容，AI 不能当作确认首发。")
     if _has_squad_reference(squad_reference):
         warnings.append("squadReference 仅代表球队大名单/球员池，不是预计首发或确认首发。")
     team_profiles = _team_profiles_for_model(match)
@@ -191,6 +199,7 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None) -> d
         "bookmakerMarketPrior": prior,
         "availability": match.get("availability") or {},
         "squadReference": squad_reference,
+        "matchLineups": match_lineups,
         "teamProfiles": team_profiles,
         "polymarketSignals": match.get("polymarketSignals") or {"status": "no_mapped_markets", "signals": [], "candidates": []},
         "warnings": warnings,
@@ -256,6 +265,7 @@ def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
     bookmaker_view = bookmaker_view_from_prior(prior, market_agreement)
     polymarket_view = polymarket_view_from_inputs(inputs)
     squad_reference = inputs.get("squadReference") or {}
+    match_lineups = inputs.get("matchLineups") or {}
     judgement_context = {
         "matchId": match_id,
         "homeTeam": inputs.get("homeTeam"),
@@ -274,6 +284,8 @@ def _prepare_prediction(inputs: dict[str, Any]) -> dict[str, Any]:
         "availability": inputs.get("availability") or {},
         "squadReference": squad_reference,
         "squadSummary": _squad_summary(squad_reference),
+        "matchLineups": match_lineups,
+        "lineupSummary": _lineup_summary(match_lineups),
         "teamProfiles": inputs.get("teamProfiles") or {},
         "dataWarnings": warnings,
         "upsetWatch": upset_watch,
@@ -313,12 +325,119 @@ def _squad_reference_for_model(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _lineups_for_model(raw_lineups: list[dict[str, Any]], match: dict[str, Any]) -> dict[str, Any]:
+    home_id = ((match.get("homeTeam") or {}).get("id") or (match.get("home") or {}).get("id"))
+    away_id = ((match.get("awayTeam") or {}).get("id") or (match.get("away") or {}).get("id"))
+    side_by_team_id = {home_id: "home", away_id: "away"}
+    result: dict[str, Any] = {
+        "status": "unavailable",
+        "home": {"status": "unavailable", "starters": [], "bench": []},
+        "away": {"status": "unavailable", "starters": [], "bench": []},
+        "usageNote": "matchLineups contains confirmed or projected match-specific XIs when a public page has published them.",
+    }
+    if not isinstance(raw_lineups, list):
+        return result
+    for item in raw_lineups:
+        if not isinstance(item, dict):
+            continue
+        side = side_by_team_id.get(item.get("teamId"))
+        if side not in {"home", "away"}:
+            continue
+        source = item.get("source") if isinstance(item.get("source"), dict) else {}
+        result[side] = {
+            "status": item.get("lineupType") or "unknown",
+            "provider": source.get("provider"),
+            "formation": item.get("formation"),
+            "starters": _compact_lineup_players(item.get("starters") or []),
+            "bench": _compact_lineup_players(item.get("bench") or []),
+            "captain": item.get("captain"),
+            "confidence": item.get("confidence"),
+            "publishedAt": item.get("publishedAt"),
+            "usageNote": _lineup_usage_note(item.get("lineupType")),
+        }
+    statuses = [
+        result[side].get("status")
+        for side in ("home", "away")
+        if result[side].get("status") not in {None, "unavailable"}
+    ]
+    if statuses and all(status == "confirmed" for status in statuses) and len(statuses) == 2:
+        result["status"] = "confirmed"
+    elif "confirmed" in statuses:
+        result["status"] = "partial_confirmed"
+    elif statuses:
+        result["status"] = "projected"
+    return result
+
+
+def _compact_lineup_players(players: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    compact: list[dict[str, Any]] = []
+    for player in players:
+        if not isinstance(player, dict):
+            continue
+        name = str(player.get("displayName") or "").strip()
+        if not name:
+            continue
+        compact.append({
+            "playerId": player.get("playerId"),
+            "displayName": name,
+            "jersey": player.get("jersey"),
+            "number": player.get("number"),
+            "position": player.get("position"),
+            "age": player.get("age"),
+            "club": player.get("club"),
+            "country": player.get("country"),
+            "isCaptain": bool(player.get("isCaptain")),
+        })
+    return compact[:26]
+
+
+def _lineup_usage_note(lineup_type: Any) -> str:
+    if lineup_type == "confirmed":
+        return "Confirmed match-specific starting XI from the public match page; use ahead of squadReference."
+    if lineup_type == "projected":
+        return "Projected lineup only; do not treat it as confirmed."
+    return "No usable match-specific lineup is available."
+
+
+def _has_confirmed_lineups(match_lineups: dict[str, Any]) -> bool:
+    return any(
+        isinstance(match_lineups.get(side), dict) and match_lineups[side].get("status") == "confirmed"
+        for side in ("home", "away")
+    )
+
+
+def _has_projected_lineups(match_lineups: dict[str, Any]) -> bool:
+    return any(
+        isinstance(match_lineups.get(side), dict) and match_lineups[side].get("status") == "projected"
+        for side in ("home", "away")
+    )
+
+
 def _has_squad_reference(squad_reference: dict[str, Any]) -> bool:
     for side in ("home", "away"):
         item = squad_reference.get(side)
         if isinstance(item, dict) and item.get("status") in {"fresh", "available"} and int(item.get("playerCount") or 0) > 0:
             return True
     return False
+
+
+def _lineup_summary(match_lineups: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {"status": match_lineups.get("status") if isinstance(match_lineups, dict) else "unavailable"}
+    for side in ("home", "away"):
+        item = match_lineups.get(side) if isinstance(match_lineups, dict) else None
+        if not isinstance(item, dict):
+            result[side] = {"status": "unavailable", "starters": []}
+            continue
+        starters = item.get("starters") or []
+        result[side] = {
+            "status": item.get("status"),
+            "formation": item.get("formation"),
+            "captain": item.get("captain"),
+            "starters": [player.get("displayName") for player in starters if player.get("displayName")][:11],
+            "benchCount": len(item.get("bench") or []),
+            "usageNote": item.get("usageNote"),
+        }
+    return result
 
 
 def _team_profiles_for_model(match: dict[str, Any]) -> dict[str, Any]:
@@ -354,6 +473,16 @@ def _team_profiles_for_model(match: dict[str, Any]) -> dict[str, Any]:
             "rankingFetchedAt": profile.get("rankingFetchedAt"),
         }
     return result
+
+
+def _refresh_matchday_public_data(conn, match_id: str, *, force: bool = False) -> dict[str, Any] | None:
+    try:
+        from wc_fotmob import maybe_sync_fotmob_matchday_cache
+
+        return maybe_sync_fotmob_matchday_cache(conn, match_id, force=force)
+    except Exception as exc:
+        # Prediction should still work from cached data if the public page refresh fails.
+        return {"status": "failed", "errorCode": "matchday_refresh_failed", "errorMessage": str(exc)}
 
 
 def _squad_summary(squad_reference: dict[str, Any]) -> dict[str, Any]:

@@ -31,8 +31,7 @@
   --warning: #F59E0B;
 
   /* Team comparison palette — used for prob bars / score bars on the WC
-     detail page. Mirrors the light blue / light pink in the API-Football
-     球队对比 block. Left = home, right = away. */
+     detail page. Left = home, right = away. */
   --bar-blue: rgba(99, 179, 237, 0.92);
   --bar-blue-soft: rgba(99, 179, 237, 0.45);
   --bar-pink: rgba(244, 114, 182, 0.92);
@@ -264,6 +263,39 @@ a { color: inherit; text-decoration: none; }
 .vd-live-num { font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .vd-live-text { letter-spacing: 0.16em; }
 
+.vd-prediction-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: default;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+.vd-prediction-stats:hover { background: var(--bg-card-hover); border-color: var(--border-strong); }
+.vd-prediction-stats-label {
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+.vd-prediction-stats-value {
+  font-weight: 900;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.vd-prediction-stats-value-loading,
+.vd-prediction-stats-value-error { color: var(--text-tertiary); }
+.vd-prediction-stats-total {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+}
 .vd-theme-toggle {
   width: 36px; height: 36px;
   border-radius: 8px;
@@ -2892,27 +2924,28 @@ a { color: inherit; text-decoration: none; }
 .vd-wc-prediction-final-stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .vd-wc-prediction-final-score {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px 6px;
+  gap: 10px 16px;
+  padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-card);
 }
-.vd-wc-prediction-final-score-strong {
+.vd-wc-prediction-final-score-highlight {
   background: var(--bg-base);
-  border-color: rgba(212, 175, 55, 0.35);
+  border-color: rgba(212, 175, 55, 0.45);
 }
-.vd-wc-prediction-final-score .vd-wc-prediction-team {
-  text-align: right;
-}
-.vd-wc-prediction-final-score .vd-wc-prediction-team:last-child {
-  text-align: left;
+.vd-wc-prediction-final-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .vd-wc-prediction-final-label {
   color: var(--text-tertiary);
@@ -2920,37 +2953,75 @@ a { color: inherit; text-decoration: none; }
   font-weight: 900;
   white-space: nowrap;
 }
-.vd-wc-prediction-compare {
+.vd-wc-prediction-final-score-highlight .vd-wc-prediction-final-label {
+  color: var(--text-secondary);
+}
+.vd-wc-prediction-final-result-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.vd-wc-prediction-final-result-tag-correct {
+  background: rgba(32, 176, 125, 0.12);
+  color: #15865f;
+}
+.vd-wc-prediction-final-result-tag-wrong {
+  background: rgba(255, 99, 99, 0.12);
+  color: #d93025;
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-team {
+  font-weight: 800;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-team-home {
+  text-align: right;
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-team-away {
+  text-align: left;
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-score {
+  justify-self: center;
+  gap: 8px;
+}
+.vd-wc-prediction-final-score .vd-wc-prediction-num {
+  font-size: 32px;
+}
+.vd-wc-prediction-verdict {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-card);
 }
-.vd-wc-prediction-compare strong {
-  display: block;
-  color: var(--text-primary);
-  font-size: 12.5px;
-}
-.vd-wc-prediction-compare p {
-  margin: 4px 0 0;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-.vd-wc-prediction-compare-hit {
+.vd-wc-prediction-verdict-correct {
   border-color: rgba(32, 176, 125, 0.35);
+  background: rgba(32, 176, 125, 0.06);
 }
-.vd-wc-prediction-compare-hit strong {
-  color: #15865f;
-}
-.vd-wc-prediction-compare-close {
-  border-color: rgba(212, 175, 55, 0.4);
-}
-.vd-wc-prediction-compare-close strong {
-  color: var(--warning);
-}
-.vd-wc-prediction-compare-miss {
+.vd-wc-prediction-verdict-wrong {
   border-color: rgba(255, 99, 99, 0.24);
+  background: rgba(255, 99, 99, 0.04);
+}
+.vd-wc-prediction-verdict-label {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+.vd-wc-prediction-verdict-correct .vd-wc-prediction-verdict-label { color: #15865f; }
+.vd-wc-prediction-verdict-wrong .vd-wc-prediction-verdict-label { color: #d93025; }
+.vd-wc-prediction-compare {
+  display: none;
 }
 .vd-wc-prediction-placeholder {
   padding: 14px;
@@ -4103,6 +4174,7 @@ a { color: inherit; text-decoration: none; }
     width: 40px;
     height: 40px;
   }
+  .vd-prediction-stats { display: none; }
 
   .vd-body {
     grid-template-columns: 1fr;
@@ -4348,11 +4420,14 @@ a { color: inherit; text-decoration: none; }
   }
   .vd-wc-prediction-sub { font-size: 11px; }
   .vd-wc-prediction-final-score {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     gap: 6px 10px;
+    padding: 10px;
   }
-  .vd-wc-prediction-final-label {
-    grid-column: 1 / -1;
+  .vd-wc-prediction-final-score .vd-wc-prediction-num {
+    font-size: 28px;
+  }
+  .vd-wc-prediction-final-score .vd-wc-prediction-team {
+    font-size: 13px;
   }
   .vd-wc-prediction-alt {
     gap: 8px;

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from wc_ai_analysis import (
     AIAnalysisError,
     _call_deepseek_for_score_judgement,
+    _context_signal_strings,
     _coerce_json_object,
     build_prompt_context,
     deepseek_config,
@@ -371,6 +372,109 @@ class WorldCupAISafetyTests(unittest.TestCase):
         }, context)
         self.assertEqual(judgement["headline"], "美国 1-0 已更像主线")
 
+    def test_score_judgement_removes_neutral_venue_home_away_terms(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+        }
+        judgement = validate_score_judgement_output({
+            "headline": "美国主场优势明显，1-0 更像主线",
+            "primaryScore": "1-0",
+            "pickType": "favorite",
+            "reasoning": ["baseline:1-0 结合主场优势，支持美国小胜。"],
+            "marketComparison": ["bookmaker:aligned"],
+            "riskNotes": [],
+            "citedSignals": ["baseline:1-0"],
+        }, context)
+        serialized = json.dumps(judgement, ensure_ascii=False)
+        self.assertNotIn("主场", serialized)
+        self.assertNotIn("客场", serialized)
+        self.assertIn("场地因素", serialized)
+
+    def test_score_judgement_accepts_profile_and_intuition_signals_after_many_markets(self) -> None:
+        context = {
+            "baselineModel": {
+                "primaryScoreline": {"label": "0-1"},
+                "expectedGoals": {"home": 0.689, "away": 1.772},
+            },
+            "bookmakerView": {"agreement": "model_disagreement"},
+            "polymarketView": {
+                "status": "separate_signal_available",
+                "mappedMarkets": 64,
+            },
+            "teamProfiles": {
+                "home": {
+                    "status": "available",
+                    "fifaRank": 56,
+                    "worldCupHistory": {"bestFinish": "Group stage"},
+                },
+                "away": {
+                    "status": "available",
+                    "fifaRank": 19,
+                    "worldCupHistory": {"bestFinish": "Quarter-finals"},
+                },
+            },
+        }
+        judgement = validate_score_judgement_output({
+            "headline": "瑞士实力更稳，0-2 可拍",
+            "primaryScore": "0-2",
+            "pickType": "score",
+            "reasoning": ["rank_gap:56-19 和 history:Group stage vs Quarter-finals 支持瑞士。"],
+            "marketComparison": ["bookmaker:model_disagreement"],
+            "riskNotes": [],
+            "dataNotes": [],
+            "citedSignals": [
+                "rank_gap:56-19",
+                "history:Group stage vs Quarter-finals",
+                "baseline:0-1",
+                "expected_goals:0.689-1.772",
+                "bookmaker:model_disagreement",
+                "ai_judgement:football_intuition",
+            ],
+        }, context)
+        self.assertEqual(judgement["aiStatus"], "ready")
+        self.assertEqual(judgement["primaryScore"]["label"], "0-2")
+
+    def test_score_judgement_accepts_confirmed_lineup_signals(self) -> None:
+        context = {
+            "baselineModel": {"primaryScoreline": {"label": "1-0"}},
+            "bookmakerView": {"agreement": "aligned"},
+            "matchLineups": {
+                "status": "confirmed",
+                "home": {
+                    "status": "confirmed",
+                    "formation": "4-3-3",
+                    "captain": "Akram Afif",
+                    "starters": [{"displayName": "Akram Afif"}, {"displayName": "Mahmud Abunada"}],
+                },
+                "away": {
+                    "status": "confirmed",
+                    "formation": "3-4-3",
+                    "starters": [{"displayName": "Granit Xhaka"}],
+                },
+            },
+            "lineupSummary": {
+                "status": "confirmed",
+                "home": {"formation": "4-3-3", "starters": ["Akram Afif"]},
+                "away": {"formation": "3-4-3", "starters": ["Granit Xhaka"]},
+            },
+        }
+
+        signals = _context_signal_strings(context)
+        self.assertIn("lineup:home:confirmed", signals)
+        self.assertIn("starter:home:Akram Afif", signals)
+        judgement = validate_score_judgement_output({
+            "headline": "首发更完整，1-0 可拍",
+            "primaryScore": "1-0",
+            "pickType": "favorite",
+            "reasoning": ["lineup:home:confirmed 和 starter:home:Akram Afif 支持这条比分。"],
+            "marketComparison": ["bookmaker:aligned"],
+            "riskNotes": [],
+            "dataNotes": [],
+            "citedSignals": ["lineup:home:confirmed", "starter:home:Akram Afif", "baseline:1-0"],
+        }, context)
+        self.assertEqual(judgement["aiStatus"], "ready")
+
     def test_deepseek_defaults_to_v4_pro_thinking(self) -> None:
         with patch.dict("os.environ", {}, clear=True):
             config = deepseek_config()
@@ -566,7 +670,8 @@ class WorldCupAISafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict("os.environ", {"SPORTSBOARD_DB_PATH": str(Path(tmp) / "sportsboard.sqlite3")}, clear=False):
                 with patch("schedule_response_cache.get_schedule_response", return_value=payload):
-                    response = app.test_client().get("/api/schedule?days=3&view=dashboard")
+                    with patch("wc_sync.maybe_refresh_polymarket_events_async", return_value={"status": "skipped"}):
+                        response = app.test_client().get("/api/schedule?days=3&view=dashboard")
 
         self.assertEqual(response.status_code, 200)
         body = response.get_json()

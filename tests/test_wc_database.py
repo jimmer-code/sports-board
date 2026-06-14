@@ -12,6 +12,7 @@ from wc_database import (
     initialize_database,
     latest_squad_reference,
     list_matches,
+    seed_expected_world_cup_teams,
     status_payload,
     transaction,
     upsert_schedule_events,
@@ -80,6 +81,25 @@ def test_initialize_database_seeds_expected_world_cup_teams(tmp_path):
         assert row["display_name"] == "Mexico"
         assert row["group_name"] == "A"
         assert row["qualification_status"] == "qualified"
+
+
+def test_seed_expected_world_cup_teams_skips_when_current(tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    initialize_database(db_path)
+    with get_connection(db_path) as conn:
+        before = conn.execute(
+            "SELECT COUNT(*) AS count FROM source_records WHERE provider = ?",
+            ("sportsboard_seed",),
+        ).fetchone()["count"]
+
+        result = seed_expected_world_cup_teams(conn)
+
+        after = conn.execute(
+            "SELECT COUNT(*) AS count FROM source_records WHERE provider = ?",
+            ("sportsboard_seed",),
+        ).fetchone()["count"]
+        assert result == {"seen": 48, "inserted": 0, "updated": 0, "unchanged": 48}
+        assert after == before
 
 
 def test_migration_checksum_mismatch_raises_error(monkeypatch, tmp_path):

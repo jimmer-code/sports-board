@@ -18,6 +18,10 @@ CLOB_HTTP_TIMEOUT = httpx.Timeout(4.0, connect=2.0)
 USER_AGENT = "SportsBoard/1.0 (+local read-only market data)"
 AUTO_MERGE_THRESHOLD = 0.86
 WORLD_CUP_TERMS = ("world cup", "fifa", "2026 world cup", "fifa world cup")
+TEAM_NAME_ALIASES = {
+    "cape verde": {"cabo verde", "cvi", "cpv"},
+    "cabo verde": {"cape verde", "cvi", "cpv"},
+}
 # Polymarket event slugs for FIFA World Cup match pages look like:
 #   fifwc-usa-par-2026-06-12
 #   fifwc-usa-par-2026-06-12-more-markets
@@ -55,6 +59,19 @@ def fetch_world_cup_events(*, limit: int = 200, max_pages: int = 40) -> list[dic
             for event in data:
                 if not isinstance(event, dict):
                     continue
+                if _looks_world_cup_related(event):
+                    events_by_id[str(event.get("id") or event.get("slug"))] = event
+        existing_slugs = {str(event.get("slug") or "") for event in events_by_id.values()}
+        base_slugs = {
+            base_slug
+            for event in events_by_id.values()
+            for base_slug in [_base_match_slug_from_event_slug(str(event.get("slug") or ""))]
+            if base_slug and base_slug not in existing_slugs
+        }
+        for slug in sorted(base_slugs):
+            data = _get_json(client, f"{GAMMA_BASE_URL}/events", params={"slug": slug})
+            if isinstance(data, list) and data and isinstance(data[0], dict):
+                event = data[0]
                 if _looks_world_cup_related(event):
                     events_by_id[str(event.get("id") or event.get("slug"))] = event
     return list(events_by_id.values())
@@ -329,6 +346,14 @@ def _looks_world_cup_related(event: dict[str, Any]) -> bool:
     return any(term in text for term in WORLD_CUP_TERMS)
 
 
+def _base_match_slug_from_event_slug(slug: str) -> str | None:
+    match = MATCH_EVENT_SLUG_RE.match(str(slug or ""))
+    if not match:
+        return None
+    base = f"fifwc-{match.group('home')}-{match.group('away')}-{match.group('date')}"
+    return base if base != slug else None
+
+
 def _parse_array(value: Any) -> list[Any]:
     if value is None:
         return []
@@ -397,7 +422,11 @@ def _team_match_score(text: str, team: dict[str, Any]) -> tuple[float, list[str]
     evidence = []
     names = [team.get("displayName"), team.get("shortName"), team.get("countryCode")]
     names.extend(team.get("aliases") or [])
+    expanded_names = list(names)
     for name in names:
+        normalized_name = _normalize_text(str(name or ""))
+        expanded_names.extend(TEAM_NAME_ALIASES.get(normalized_name, set()))
+    for name in expanded_names:
         normalized = _normalize_text(str(name or ""))
         if not normalized:
             continue

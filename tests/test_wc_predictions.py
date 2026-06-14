@@ -94,6 +94,83 @@ def test_model_inputs_include_squad_reference_without_promoting_it_to_lineup():
     assert inputs["teamProfiles"]["away"]["fifaRank"] == 60
 
 
+def test_model_inputs_promote_confirmed_match_lineups_over_squad_reference(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    match = {
+        "id": "wc-lineup-1",
+        "homeTeam": {"id": "team_mex", "displayName": "Mexico"},
+        "awayTeam": {"id": "team_rsa", "displayName": "South Africa"},
+        "lineups": [
+            {
+                "teamId": "team_mex",
+                "lineupType": "confirmed",
+                "formation": "4-3-3",
+                "starters": [
+                    {"playerId": "1", "displayName": "Starter A", "jersey": "9", "position": "CF", "isCaptain": True},
+                ],
+                "bench": [{"playerId": "2", "displayName": "Bench A"}],
+                "captain": "Starter A",
+                "confidence": "high",
+                "source": {"provider": "fotmob", "fetchedAt": "2026-06-13T18:15:00Z"},
+            },
+            {
+                "teamId": "team_rsa",
+                "lineupType": "confirmed",
+                "formation": "5-3-2",
+                "starters": [{"playerId": "3", "displayName": "Starter B"}],
+                "bench": [],
+                "confidence": "high",
+                "source": {"provider": "fotmob"},
+            },
+        ],
+        "squadReference": {
+            "home": {
+                "status": "fresh",
+                "playerCount": 1,
+                "corePlayerPool": [{"playerId": "99", "displayName": "Pool Player", "position": "Forward"}],
+            },
+            "away": {"status": "unavailable", "playerCount": 0},
+        },
+    }
+
+    inputs = build_model_inputs(match, {"probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25}})
+    result = calculate_prediction(inputs)
+
+    assert inputs["matchLineups"]["status"] == "confirmed"
+    assert inputs["matchLineups"]["home"]["formation"] == "4-3-3"
+    assert inputs["matchLineups"]["home"]["starters"][0]["displayName"] == "Starter A"
+    assert any("赛前首发阵容已公布" in warning for warning in inputs["warnings"])
+    assert result["baselineModel"]["primaryScoreline"]["label"]
+    assert result["modelInputs"]["matchLineups"]["home"]["starters"][0]["displayName"] == "Starter A"
+
+
+def test_input_hash_changes_when_confirmed_lineup_arrives():
+    base = {
+        "modelVersion": "test",
+        "matchId": "wc-lineup-hash",
+        "homeTeam": "Mexico",
+        "awayTeam": "South Africa",
+        "bookmakerMarketPrior": {
+            "probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25},
+        },
+        "matchLineups": {
+            "status": "unavailable",
+            "home": {"status": "unavailable", "starters": [], "bench": []},
+            "away": {"status": "unavailable", "starters": [], "bench": []},
+        },
+    }
+    with_lineup = {
+        **base,
+        "matchLineups": {
+            "status": "confirmed",
+            "home": {"status": "confirmed", "formation": "4-3-3", "starters": [{"displayName": "Starter A"}], "bench": []},
+            "away": {"status": "confirmed", "formation": "5-3-2", "starters": [{"displayName": "Starter B"}], "bench": []},
+        },
+    }
+
+    assert input_hash(base) != input_hash(with_lineup)
+
+
 def test_squad_summary_counts_positions_and_ages():
     from wc_predictions import _squad_summary
     summary = _squad_summary({

@@ -31,11 +31,9 @@ def database_path() -> Path:
 def get_connection(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     db_path = Path(path).expanduser().resolve() if path else database_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    # timeout: wait up to 10s for an in-flight writer before giving up. Without
-    # this, a concurrent sync (e.g. /apifootball Wikidata batch resolution)
-    # holding the write lock for tens of seconds will instantly fail any other
-    # request with "database is locked" — see the multi-gunicorn-worker
-    # incident on production where WAL alone wasn't enough.
+    # Wait up to 10s for an in-flight writer before giving up. Without this,
+    # a concurrent sync can make another worker fail instantly with
+    # "database is locked"; WAL alone was not enough in production.
     conn = sqlite3.connect(db_path, timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -113,7 +111,7 @@ def status_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "matchesPresent": _count(conn, "world_cup_matches"),
         "profilesComplete": _count_status(conn, "team_strength_profiles", "complete"),
         "profilesPartial": _count_status(conn, "team_strength_profiles", "partial"),
-        "squadsPresent": _count(conn, "team_squad_snapshots"),
+        "squadsPresent": _count_squad_teams(conn),
     }
     providers = []
     rows = conn.execute(
@@ -300,6 +298,8 @@ def seed_expected_world_cup_teams(conn: sqlite3.Connection) -> dict[str, int]:
             "profiles": profile_payload,
         }).encode("utf-8")
     ).hexdigest()
+    if _seed_payload_is_current(conn, payload_hash, expected_team_count=len(coverage_items)):
+        return {"seen": len(coverage_items), "inserted": 0, "updated": 0, "unchanged": len(coverage_items)}
     seen = inserted = updated = 0
     now = now_iso()
     with transaction(conn):
@@ -379,6 +379,29 @@ def seed_expected_world_cup_teams(conn: sqlite3.Connection) -> dict[str, int]:
             else:
                 inserted += 1
     return {"seen": seen, "inserted": inserted, "updated": updated}
+
+
+def _seed_payload_is_current(conn: sqlite3.Connection, payload_hash: str, *, expected_team_count: int) -> bool:
+    """Return true when the checked-in team seed already matches the DB.
+
+    `initialize_database()` runs on read endpoints for defensive cold-start
+    behavior. Without this guard, every request rewrites the same 48 team rows
+    and can collide with matchday FotMob/Wikidata writes under gunicorn.
+    """
+    if not _table_exists(conn, "world_cup_teams") or not _table_exists(conn, "source_records"):
+        return False
+    if _count(conn, "world_cup_teams") < expected_team_count:
+        return False
+    return conn.execute(
+        """
+        SELECT 1
+        FROM source_records
+        WHERE provider = ?
+          AND raw_payload_hash = ?
+        LIMIT 1
+        """,
+        ("sportsboard_seed", payload_hash),
+    ).fetchone() is not None
 
 
 def _upsert_seed_profile_rows(
@@ -1096,6 +1119,8 @@ def serialize_match(conn: sqlite3.Connection, row: sqlite3.Row, *, detail: bool)
             "home": latest_squad_reference(conn, row["home_team_id"]) if row["home_team_id"] else {"status": "unavailable"},
             "away": latest_squad_reference(conn, row["away_team_id"]) if row["away_team_id"] else {"status": "unavailable"},
         }
+        payload["lineups"] = get_match_lineups(conn, row["id"])
+        payload["matchRecap"] = latest_match_event_snapshot(conn, row["id"])
         payload["modelInputs"] = {"status": "available" if payload["marketPrior"] else "data_insufficient"}
         payload["polymarketSignals"] = list_polymarket_signals(conn, row["id"])
         archive = latest_score_prediction_archive(conn, row["id"])
@@ -1296,6 +1321,58 @@ def prediction_archive_for_match(conn: sqlite3.Connection, match_id: str) -> dic
     return payload
 
 
+def list_score_prediction_archives(
+    conn: sqlite3.Connection,
+    *,
+    limit: int = 20,
+    final_only: bool = False,
+) -> list[dict[str, Any]]:
+    limit = max(1, min(int(limit or 20), 100))
+    rows = conn.execute(
+        """
+        SELECT spa.*
+        FROM score_prediction_archives spa
+        LEFT JOIN world_cup_matches m ON m.id = spa.match_id
+        WHERE (
+            ? = 0
+            OR (m.home_score IS NOT NULL AND m.away_score IS NOT NULL)
+        )
+        ORDER BY COALESCE(m.start_time_utc, spa.generated_at) DESC, spa.generated_at DESC, spa.archived_at DESC
+        LIMIT ?
+        """,
+        (1 if final_only else 0, limit),
+    ).fetchall()
+    payload = []
+    for row in rows:
+        archive = _score_prediction_archive_from_row(row)
+        match = conn.execute("SELECT * FROM world_cup_matches WHERE id = ?", (row["match_id"],)).fetchone()
+        if not match:
+            payload.append({
+                "matchId": row["match_id"],
+                "match": None,
+                "archive": archive,
+                "actualScore": None,
+                "comparison": None,
+            })
+            continue
+        actual = _actual_score_from_match_row(match)
+        payload.append({
+            "matchId": row["match_id"],
+            "match": {
+                "id": match["id"],
+                "status": match["status"],
+                "stage": match["stage"],
+                "startTime": match["start_time_local"],
+                "homeTeam": get_team(conn, match["home_team_id"]) if match["home_team_id"] else None,
+                "awayTeam": get_team(conn, match["away_team_id"]) if match["away_team_id"] else None,
+            },
+            "archive": archive,
+            "actualScore": actual,
+            "comparison": _score_prediction_comparison(archive, actual) if actual else None,
+        })
+    return payload
+
+
 def list_polymarket_signals(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
     match = conn.execute(
         "SELECT id, home_team_id, away_team_id FROM world_cup_matches WHERE id = ?",
@@ -1419,56 +1496,33 @@ def _polymarket_match_summary_from_db(
     if not mapped_rows:
         return None
 
-    # Find the main match event if present (the one without a derivative suffix).
-    derivative_suffixes = (
-        "-more-markets", "-halftime-result", "-exact-score", "-player-props",
-        "-second-half-result", "-total-corners",
-    )
+    # Find or infer the main match event. Polymarket often exposes derivative
+    # pages (corners, second-half, player props) in event discovery before the
+    # base moneyline page appears in pagination, even though the base slug is
+    # fetchable directly.
     main_event_slug = None
     main_event_title = None
     main_event_updated = None
-    more_markets_slug = None
+    inferred_main_event_slug = None
     for row in mapped_rows:
         slug = row["event_slug"] or ""
-        if slug.startswith("fifwc-") and not any(suffix in slug for suffix in derivative_suffixes):
+        base_slug = _polymarket_base_match_slug(slug)
+        if not base_slug:
+            continue
+        if base_slug == slug:
             main_event_slug = slug
             main_event_title = row["event_title"]
             main_event_updated = row["updated_at_source"]
             break
-        if "-more-markets" in slug and not more_markets_slug:
-            more_markets_slug = slug
-    if not main_event_slug and more_markets_slug:
-        main_event_slug = more_markets_slug.replace("-more-markets", "")
+        if not inferred_main_event_slug:
+            inferred_main_event_slug = base_slug
+    if not main_event_slug and inferred_main_event_slug:
+        main_event_slug = inferred_main_event_slug
 
-    # 1X2 probabilities from moneyline markets. If the main event is missing from
-    # the DB (common because Polymarket pagination does not always surface it),
-    # fetch it directly by slug.
+    # 1X2 probabilities from moneyline markets. If the main event is missing
+    # from the DB, or only the draw market auto-mapped to the match, fetch the
+    # main event directly by slug.
     moneyline_rows = [r for r in mapped_rows if r["market_category"] == "match_winner"]
-    if not moneyline_rows and main_event_slug:
-        try:
-            from wc_polymarket import extract_match_probabilities, fetch_event_by_slug
-
-            raw_event = fetch_event_by_slug(main_event_slug)
-            if raw_event:
-                extracted = extract_match_probabilities(raw_event)
-                if extracted:
-                    main_event_title = raw_event.get("title") or main_event_title
-                    main_event_updated = raw_event.get("updatedAt") or main_event_updated
-                    return _build_polymarket_summary(
-                        probabilities={
-                            "home": extracted.get("home"),
-                            "draw": extracted.get("draw"),
-                            "away": extracted.get("away"),
-                        },
-                        spread_rows=[r for r in mapped_rows if r["market_category"] == "spread"],
-                        total_rows=[r for r in mapped_rows if r["market_category"] == "total"],
-                        main_event_slug=main_event_slug,
-                        main_event_title=main_event_title,
-                        main_event_updated=main_event_updated,
-                    )
-        except Exception:
-            pass
-
     home_prob = draw_prob = away_prob = None
     for row in moneyline_rows:
         question = (row["question"] or "").lower()
@@ -1495,6 +1549,23 @@ def _polymarket_match_summary_from_db(
             "draw": defined.get("draw"),
             "away": defined.get("away"),
         }
+    if _polymarket_probabilities_incomplete(probabilities) and main_event_slug:
+        try:
+            from wc_polymarket import extract_match_probabilities, fetch_event_by_slug
+
+            raw_event = fetch_event_by_slug(main_event_slug)
+            if raw_event:
+                extracted = extract_match_probabilities(raw_event)
+                if extracted:
+                    main_event_title = raw_event.get("title") or main_event_title
+                    main_event_updated = raw_event.get("updatedAt") or main_event_updated
+                    probabilities = {
+                        "home": extracted.get("home"),
+                        "draw": extracted.get("draw"),
+                        "away": extracted.get("away"),
+                    }
+        except Exception:
+            pass
 
     return _build_polymarket_summary(
         probabilities=probabilities,
@@ -1570,6 +1641,32 @@ def _build_polymarket_summary(
         "total": total,
         "sourceUrl": f"https://polymarket.com/event/{main_event_slug}" if main_event_slug else None,
     }
+
+
+def _polymarket_probabilities_incomplete(probabilities: dict[str, float | None] | None) -> bool:
+    if not probabilities:
+        return True
+    return any(probabilities.get(key) is None for key in ("home", "draw", "away"))
+
+
+POLYMARKET_MATCH_DERIVATIVE_SUFFIXES = (
+    "-more-markets",
+    "-halftime-result",
+    "-exact-score",
+    "-player-props",
+    "-second-half-result",
+    "-total-corners",
+)
+
+
+def _polymarket_base_match_slug(slug: str | None) -> str | None:
+    text = str(slug or "").strip()
+    if not text.startswith("fifwc-"):
+        return None
+    for suffix in POLYMARKET_MATCH_DERIVATIVE_SUFFIXES:
+        if text.endswith(suffix):
+            return text[: -len(suffix)]
+    return text
 
 
 def _latest_polymarket_snapshots(conn: sqlite3.Connection, market_id: str) -> list[dict[str, Any]]:
@@ -1770,12 +1867,18 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 
 def _count(conn: sqlite3.Connection, table: str) -> int:
-    allowed = {"world_cup_teams", "world_cup_matches", "team_strength_profiles", "team_squad_snapshots"}
+    allowed = {"world_cup_teams", "world_cup_matches", "team_strength_profiles"}
     if table not in allowed:
         raise WorldCupDatabaseError(f"Invalid count table: {table}")
     if not _table_exists(conn, table):
         return 0
     return int(conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"])
+
+
+def _count_squad_teams(conn: sqlite3.Connection) -> int:
+    if not _table_exists(conn, "team_squad_snapshots"):
+        return 0
+    return int(conn.execute("SELECT COUNT(DISTINCT team_id) AS c FROM team_squad_snapshots").fetchone()["c"])
 
 
 def _count_status(conn: sqlite3.Connection, table: str, status_value: str) -> int:
@@ -2171,9 +2274,16 @@ def upsert_availability_report(
 def get_match_lineups(conn: sqlite3.Connection, match_id: str) -> list[dict[str, Any]]:
     """Return lineup snapshots for a match with player details."""
     rows = conn.execute(
-        "SELECT * FROM team_lineup_snapshots WHERE match_id = ? ORDER BY team_id",
+        "SELECT * FROM team_lineup_snapshots WHERE match_id = ? ORDER BY team_id, fetched_at DESC",
         (match_id,),
     ).fetchall()
+    latest_rows: list[sqlite3.Row] = []
+    seen_teams: set[str] = set()
+    for row in rows:
+        if row["team_id"] in seen_teams:
+            continue
+        seen_teams.add(row["team_id"])
+        latest_rows.append(row)
     source_ids = {row["source_record_id"] for row in rows if row["source_record_id"]}
     sources_map = _source_records_map(conn, source_ids)
     return [
@@ -2189,7 +2299,7 @@ def get_match_lineups(conn: sqlite3.Connection, match_id: str) -> list[dict[str,
             "fetchedAt": row["fetched_at"],
             "source": _source_record_from_row(sources_map.get(row["source_record_id"])),
         }
-        for row in rows
+        for row in latest_rows
     ]
 
 
@@ -2246,6 +2356,35 @@ def upsert_team_provider_id(
     return True
 
 
+def upsert_match_provider_id(
+    conn: sqlite3.Connection,
+    match_id: str,
+    provider_key: str,
+    provider_value: Any,
+) -> bool:
+    """Attach a provider match ID to an existing World Cup match."""
+    if not match_id or provider_value is None:
+        return False
+    row = conn.execute(
+        "SELECT provider_ids FROM world_cup_matches WHERE id = ?",
+        (match_id,),
+    ).fetchone()
+    if not row:
+        return False
+    provider_ids = json_loads(row["provider_ids"], {})
+    if not isinstance(provider_ids, dict):
+        provider_ids = {}
+    value = str(provider_value)
+    if provider_ids.get(provider_key) == value:
+        return False
+    provider_ids[provider_key] = value
+    conn.execute(
+        "UPDATE world_cup_matches SET provider_ids = ?, updated_at = ? WHERE id = ?",
+        (json_dumps(provider_ids), now_iso(), match_id),
+    )
+    return True
+
+
 def upsert_squad_snapshot(
     conn: sqlite3.Connection,
     snapshot: dict[str, Any],
@@ -2274,7 +2413,7 @@ def upsert_squad_snapshot(
         (
             snapshot["id"],
             snapshot["team_id"],
-            snapshot.get("provider") or "apifootball",
+            snapshot.get("provider") or "cached_squad",
             _string_or_none(snapshot.get("provider_team_id")),
             _string_or_none(snapshot.get("provider_team_name")),
             json_dumps(players),
@@ -2321,6 +2460,7 @@ def latest_squad_reference(conn: sqlite3.Connection, team_id: str) -> dict[str, 
     if row["expires_at"] and row["expires_at"] < now_iso():
         status = "stale"
     players = _compact_squad_players(json_loads(row["players"], []))
+    visual_players = _visual_squad_players(json_loads(row["players"], []))
     return {
         "status": status,
         "provider": row["provider"],
@@ -2328,6 +2468,7 @@ def latest_squad_reference(conn: sqlite3.Connection, team_id: str) -> dict[str, 
         "providerTeamName": row["provider_team_name"],
         "playerCount": row["player_count"],
         "corePlayerPool": players,
+        "visualPlayerPool": visual_players,
         "positions": _squad_positions(players),
         "fetchedAt": row["fetched_at"],
         "expiresAt": row["expires_at"],
@@ -2357,6 +2498,29 @@ def _compact_squad_players(players: Any) -> list[dict[str, Any]]:
     return compact[:30]
 
 
+def _visual_squad_players(players: Any) -> list[dict[str, Any]]:
+    if not isinstance(players, list):
+        return []
+    visual: list[dict[str, Any]] = []
+    for player in players:
+        if not isinstance(player, dict):
+            continue
+        name = _string_or_none(player.get("displayName") or player.get("playerName") or player.get("name"))
+        if not name:
+            continue
+        visual.append({
+            "playerId": _string_or_none(player.get("playerId")),
+            "displayName": name,
+            "position": _string_or_none(player.get("position")),
+            "number": _int_or_none(player.get("number")),
+            "age": _int_or_none(player.get("age")),
+            "club": _string_or_none(player.get("club")),
+            "photo": sanitize_url(player.get("photo")),
+            "providerUrl": sanitize_url(player.get("providerUrl")),
+        })
+    return visual[:30]
+
+
 def _squad_positions(players: list[dict[str, Any]]) -> dict[str, list[str]]:
     grouped: dict[str, list[str]] = {}
     for player in players:
@@ -2365,95 +2529,142 @@ def _squad_positions(players: list[dict[str, Any]]) -> dict[str, list[str]]:
     return {key: values[:10] for key, values in sorted(grouped.items())}
 
 
-# ── API-Football player stats ────────────────────────────────────────────
+# ── Match event / recap cache helpers ─────────────────────────────────────
 
 
-def upsert_apifootball_player_stats(
+def upsert_match_event_snapshot(
     conn: sqlite3.Connection,
-    stats: list[dict[str, Any]],
-    fetched_at: str,
-) -> int:
-    """Insert or replace API-Football player stats for a fixture.
-
-    Clears existing stats for the same fixture before inserting.
-    Returns count of inserted rows.
-    """
-    if not stats:
-        return 0
-
-    fixture_api_id = stats[0].get("fixtureApiId")
-    if fixture_api_id is None:
-        return 0
-
+    snapshot: dict[str, Any],
+    source_id: str | None = None,
+) -> None:
+    """Insert or replace a match event timeline/top-player snapshot."""
     conn.execute(
-        "DELETE FROM apifootball_player_stats WHERE fixture_api_id = ?",
-        (fixture_api_id,),
+        """
+        INSERT INTO match_event_snapshots(
+            id, match_id, provider, provider_match_id, events, top_players,
+            player_stats, metadata, source_record_id, fetched_at, freshness,
+            confidence
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            provider_match_id = excluded.provider_match_id,
+            events = excluded.events,
+            top_players = excluded.top_players,
+            player_stats = excluded.player_stats,
+            metadata = excluded.metadata,
+            source_record_id = COALESCE(excluded.source_record_id, match_event_snapshots.source_record_id),
+            fetched_at = excluded.fetched_at,
+            freshness = excluded.freshness,
+            confidence = excluded.confidence
+        """,
+        (
+            snapshot["id"],
+            snapshot["match_id"],
+            snapshot.get("provider") or "public_html",
+            _string_or_none(snapshot.get("provider_match_id")),
+            json_dumps(snapshot.get("events", [])),
+            json_dumps(snapshot.get("top_players", {})),
+            json_dumps(snapshot.get("player_stats", {})),
+            json_dumps(snapshot.get("metadata", {})),
+            source_id,
+            snapshot.get("fetched_at") or now_iso(),
+            snapshot.get("freshness") or "fresh",
+            snapshot.get("confidence") or "medium",
+        ),
     )
 
-    inserted = 0
-    for s in stats:
-        stat_data = s.get("stats") or {}
-        conn.execute(
-            """
-            INSERT INTO apifootball_player_stats(
-                id, fixture_api_id, team_api_id, team_name,
-                player_api_id, player_name, position, jersey_number,
-                minutes_played, rating, captain, substitute,
-                stats_json, fetched_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                f"apifs_{fixture_api_id}_{s.get('playerId', '')}",
-                fixture_api_id,
-                int(s.get("teamId") or 0),
-                str(s.get("teamName") or ""),
-                int(s.get("playerId") or 0),
-                str(s.get("playerName") or ""),
-                str(s.get("position") or ""),
-                s.get("number"),
-                s.get("minutes"),
-                str(s.get("rating") or ""),
-                1 if s.get("captain") else 0,
-                1 if s.get("substitute") else 0,
-                json_dumps(stat_data),
-                fetched_at,
-            ),
-        )
-        inserted += 1
 
-    return inserted
-
-
-def get_apifootball_player_stats(
-    conn: sqlite3.Connection,
-    fixture_api_id: int,
-) -> list[dict[str, Any]]:
-    """Return player stats for an API-Football fixture."""
-    rows = conn.execute(
-        "SELECT * FROM apifootball_player_stats WHERE fixture_api_id = ? ORDER BY team_name, minutes_played DESC",
-        (fixture_api_id,),
-    ).fetchall()
-    return [
-        {
-            "teamId": row["team_api_id"],
-            "teamName": row["team_name"],
-            "playerId": row["player_api_id"],
-            "playerName": row["player_name"],
-            "position": row["position"],
-            "number": row["jersey_number"],
-            "minutes": row["minutes_played"],
-            "rating": row["rating"],
-            "captain": bool(row["captain"]),
-            "substitute": bool(row["substitute"]),
-            "stats": json_loads(row["stats_json"], {}),
-        }
-        for row in rows
-    ]
+def latest_match_event_snapshot(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
+    if not match_id:
+        return {"status": "unavailable", "reason": "missing_match"}
+    row = conn.execute(
+        """
+        SELECT *
+        FROM match_event_snapshots
+        WHERE match_id = ?
+        ORDER BY fetched_at DESC
+        LIMIT 1
+        """,
+        (match_id,),
+    ).fetchone()
+    if not row:
+        return {"status": "unavailable", "reason": "match_events_not_synced", "events": []}
+    source_row = conn.execute(
+        "SELECT * FROM source_records WHERE id = ?",
+        (row["source_record_id"],),
+    ).fetchone() if row["source_record_id"] else None
+    events = json_loads(row["events"], [])
+    top_players = json_loads(row["top_players"], {})
+    metadata = json_loads(row["metadata"], {})
+    return {
+        "status": row["freshness"] or "unknown",
+        "provider": row["provider"],
+        "providerMatchId": row["provider_match_id"],
+        "events": events,
+        "goals": _goal_events(events),
+        "topPlayers": top_players,
+        "topThreePlayers": _top_three_players(top_players),
+        "playerStats": json_loads(row["player_stats"], {}),
+        "metadata": metadata,
+        "score": _recap_score(metadata, events),
+        "fetchedAt": row["fetched_at"],
+        "confidence": row["confidence"],
+        "source": _source_record_from_row(source_row),
+    }
 
 
-def list_apifootball_fixture_ids(conn: sqlite3.Connection) -> list[int]:
-    """Return distinct API-Football fixture IDs with stored stats."""
-    rows = conn.execute(
-        "SELECT DISTINCT fixture_api_id FROM apifootball_player_stats ORDER BY fixture_api_id"
-    ).fetchall()
-    return [row["fixture_api_id"] for row in rows]
+def _goal_events(events: Any) -> list[dict[str, Any]]:
+    if not isinstance(events, list):
+        return []
+    goals = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        event_type = str(event.get("type") or "").casefold()
+        if "goal" not in event_type:
+            continue
+        goals.append({
+            "eventId": event.get("eventId"),
+            "type": event.get("type"),
+            "minute": event.get("minute"),
+            "addedTime": event.get("addedTime"),
+            "timeLabel": event.get("timeLabel"),
+            "side": event.get("side"),
+            "teamId": event.get("teamId"),
+            "player": event.get("player"),
+            "assist": event.get("assist"),
+            "scoreAfter": event.get("scoreAfter"),
+            "detail": event.get("detail"),
+        })
+    return goals
+
+
+def _top_three_players(top_players: Any) -> list[dict[str, Any]]:
+    if not isinstance(top_players, dict):
+        return []
+    combined: list[dict[str, Any]] = []
+    for side in ("home", "away"):
+        for player in top_players.get(side) or []:
+            if isinstance(player, dict):
+                combined.append({**player, "side": side})
+    combined.sort(key=lambda item: float(item.get("rating") or 0), reverse=True)
+    return combined[:3]
+
+
+def _recap_score(metadata: Any, events: Any) -> dict[str, Any] | None:
+    if isinstance(metadata, dict):
+        score = metadata.get("score")
+        if isinstance(score, list) and len(score) >= 2:
+            return {
+                "home": score[0].get("score") if isinstance(score[0], dict) else None,
+                "away": score[1].get("score") if isinstance(score[1], dict) else None,
+                "homeName": score[0].get("name") if isinstance(score[0], dict) else None,
+                "awayName": score[1].get("name") if isinstance(score[1], dict) else None,
+            }
+    if isinstance(events, list):
+        for event in reversed(events):
+            if not isinstance(event, dict):
+                continue
+            score_after = event.get("scoreAfter")
+            if isinstance(score_after, dict):
+                return {"home": score_after.get("home"), "away": score_after.get("away")}
+    return None

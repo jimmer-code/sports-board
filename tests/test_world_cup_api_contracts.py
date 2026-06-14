@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from server import app
-from wc_database import get_connection, transaction, upsert_schedule_events
+from wc_database import archive_score_prediction, get_connection, transaction, upsert_schedule_events
 
 
 def _wc_event():
@@ -111,6 +111,49 @@ def test_world_cup_prediction_archive_contract_exposes_final_comparison(monkeypa
     assert payload["comparison"]["exactScore"] is True
 
 
+def test_world_cup_prediction_archives_list_contract(monkeypatch, tmp_path):
+    db_path = tmp_path / "sportsboard.sqlite3"
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(db_path))
+    app.test_client().get("/api/world-cup/status")
+    final_event = {
+        **_wc_event(),
+        "status": "final",
+        "home": {**_wc_event()["home"], "score": 2},
+        "away": {**_wc_event()["away"], "score": 1},
+    }
+    result = {
+        "matchId": "wc-contract-1",
+        "status": "ok",
+        "aiStatus": "historical_user_reported",
+        "modelVersion": "historical_ai_user_reported_v1",
+        "generatedAt": "2026-06-12T00:00:00+00:00",
+        "inputHash": "history-contract-1",
+        "primaryScore": {
+            "label": "1-1",
+            "homeGoals": 1,
+            "awayGoals": 1,
+            "source": "historical_ai_prediction",
+        },
+        "pickType": "primary",
+    }
+    with get_connection(db_path) as conn:
+        with transaction(conn):
+            upsert_schedule_events(
+                conn,
+                [final_event],
+                source={"source": "contract-provider", "status": "ok", "fetchedAt": "2026-06-12T00:00:00Z"},
+            )
+            archive_score_prediction(conn, "wc-contract-1", None, result)
+
+    response = app.test_client().get("/api/world-cup/prediction-archives?limit=5&finalOnly=1")
+    assert response.status_code == 200
+    item = response.get_json()["data"]["predictionArchives"][0]
+    assert item["matchId"] == "wc-contract-1"
+    assert item["archive"]["predictedScore"]["label"] == "1-1"
+    assert item["actualScore"]["label"] == "2-1"
+    assert item["comparison"]["exactScore"] is False
+
+
 def test_world_cup_prediction_stream_does_not_forward_thinking_events(monkeypatch):
     """Thinking content is kept internal to avoid leaking draft phrasing."""
 
@@ -132,6 +175,7 @@ def test_world_cup_prediction_stream_does_not_forward_thinking_events(monkeypatc
     assert response.status_code == 200
     assert "event: content" in text
     assert "visible draft" in text
+    assert "event: provider_error" not in text
     assert "event: thinking" not in text
     assert "thinking about squad depth" not in text
 

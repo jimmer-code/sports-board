@@ -73,7 +73,7 @@ def build_analysis_summary(event: dict[str, Any]) -> dict[str, Any]:
     caution = build_caution_reasons(event)
     headline = odds.get("marketSummary") or "市场数据有限。"
     if not odds:
-        headline = "暂无赔率。"
+        headline = "无赔率"
 
     return {
         "headline": sanitize_text(headline),
@@ -447,7 +447,7 @@ def _market_probability_text(
     outcomes: list[dict[str, Any]],
 ) -> str:
     if not odds or not outcomes:
-        return "暂无赔率。"
+        return "无赔率"
     adjusted = [item for item in outcomes if item.get("marginAdjustedProbability") is not None]
     if not adjusted:
         return "数据不完整，仅可看原始隐含概率。"
@@ -500,7 +500,7 @@ def _signal_confidence(confidence: str | None) -> str:
 
 def _notice_label(code: str | None) -> str:
     return {
-        "odds_missing": "暂无赔率",
+        "odds_missing": "无赔率",
         "odds_stale": "赔率过期",
         "odds_partial": "赔率不完整",
         "odds_conflict": "赔率分歧",

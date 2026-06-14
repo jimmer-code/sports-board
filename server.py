@@ -92,8 +92,9 @@ def api_schedule():
     )
     if "wc" in sports and not result.get("error"):
         try:
-            from wc_sync import record_schedule_response
+            from wc_sync import maybe_refresh_polymarket_events_async, record_schedule_response
             record_schedule_response(result)
+            maybe_refresh_polymarket_events_async()
         except Exception:
             result.setdefault("warnings", []).append("World Cup database sync could not persist the current schedule response.")
 
@@ -200,124 +201,70 @@ def api_world_cup_matches():
 @app.route("/api/world-cup/matches/<match_id>")
 def api_world_cup_match(match_id):
     from wc_database import get_connection, get_match, initialize_database
-
-    initialize_database()
-    with get_connection() as conn:
-        match = get_match(conn, match_id)
-    if not match:
-        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
-    return jsonify(_wc_contract_response({"match": match}))
-
-
-@app.route("/api/world-cup/matches/<match_id>/apifootball")
-def api_world_cup_match_apifootball(match_id):
-    from wc_database import get_connection, get_match, initialize_database, get_apifootball_player_stats
-    from wc_sync import _find_apifootball_fixture_id
-    from wc_apifootball import (
-        fetch_fixture_detail,
-        normalize_team_statistics,
-        normalize_events,
-        normalize_starting_lineups,
-    )
+    from wc_fotmob import maybe_sync_fotmob_matchday_cache
     from wc_player_i18n import batch_resolve_zh
 
     initialize_database()
     with get_connection() as conn:
+        maybe_sync_fotmob_matchday_cache(conn, match_id)
         match = get_match(conn, match_id)
     if not match:
         return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
 
-    fixture_id = _find_apifootball_fixture_id(match)
-    if not fixture_id:
-        return jsonify(_wc_contract_response({
-            "matchId": match_id,
-            "status": "not_available",
-            "message": "No API-Football data found for this match.",
-            "playerStats": [],
-            "teamStats": [],
-            "events": [],
-            "lineups": [],
-        }))
+    # Resolve Chinese player names once per match so the lineup + goals
+    # section can read displayNameZh. Cached in player_name_i18n.
+    _attach_player_chinese_names(match, batch_resolve_zh=batch_resolve_zh)
+    return jsonify(_wc_contract_response({"match": match}))
 
+
+def _attach_player_chinese_names(match, *, batch_resolve_zh) -> None:
+    """Walk the match payload and stamp `displayNameZh` onto every player.
+
+    Operates in place on the dict returned by `get_match`. Players that
+    already have a Chinese name (e.g. the lineup was synced from a source
+    that provides native names) are left alone; the rest are resolved
+    against the i18n cache and Wikidata on a cache miss.
+    """
+    pairs: list[tuple[str, str]] = []
+    targets: list[tuple[dict, str]] = []
+
+    def _enqueue(player):
+        if not player or not player.get("displayName") or player.get("displayNameZh"):
+            return
+        pid = player.get("playerId")
+        if not pid:
+            return
+        pid_text = str(pid)
+        # De-dup: we still call batch_resolve_zh for missing, but the helper
+        # de-dupes internally on the (id, name) pair.
+        pairs.append((pid_text, str(player["displayName"])))
+        targets.append((player, pid_text))
+
+    for lineup in match.get("lineups") or []:
+        for player in (lineup.get("starters") or []) + (lineup.get("bench") or []):
+            _enqueue(player)
+
+    recap = match.get("matchRecap") or {}
+    for event in recap.get("events") or []:
+        _enqueue(event.get("player"))
+        _enqueue(event.get("assist"))
+        sub = event.get("substitution") or {}
+        _enqueue(sub.get("in"))
+        _enqueue(sub.get("out"))
+    for player in recap.get("topThreePlayers") or []:
+        _enqueue(player)
+
+    if not targets:
+        return
+
+    from wc_database import get_connection
     with get_connection() as conn:
-        stats = get_apifootball_player_stats(conn, fixture_id)
+        zh_by_id = batch_resolve_zh(conn, "fotmob", pairs)
 
-    # Pull richer fields out of the cached fixture detail (24h disk cache).
-    # fetch_fixture_detail returns instantly when the cache is fresh, so
-    # the only slow path is the very first call for a new fixture.
-    fixture_detail, _ = fetch_fixture_detail(fixture_id)
-    team_stats = normalize_team_statistics(fixture_detail) if fixture_detail else []
-    events = normalize_events(fixture_detail) if fixture_detail else []
-    lineups = normalize_starting_lineups(fixture_detail) if fixture_detail else []
-
-    # Resolve Chinese display names for every player surfaced on this page.
-    # We use playerStats as the authoritative full-name source — events
-    # carry abbreviated forms ("F. Balogun") that Wikidata can't search by.
-    full_names: dict[int, str] = {}
-    for s in stats:
-        pid = _safe_int(s.get("playerId"))
-        if pid and s.get("playerName"):
-            full_names.setdefault(pid, str(s["playerName"]))
-    for team in lineups:
-        for p in list(team.get("startXI") or []) + list(team.get("substitutes") or []):
-            pid = _safe_int(p.get("playerId"))
-            if pid and p.get("playerName"):
-                full_names.setdefault(pid, str(p["playerName"]))
-    for ev in events:
-        pid = _safe_int(ev.get("playerId"))
-        if pid and ev.get("playerName"):
-            # Don't overwrite if playerStats already gave us the full name.
-            full_names.setdefault(pid, str(ev["playerName"]))
-        # Assists carry their own player_id — gather that too so we can
-        # localize the "← assist" suffix in the timeline.
-        aid = _safe_int(ev.get("assistId"))
-        if aid and ev.get("assistName"):
-            full_names.setdefault(aid, str(ev["assistName"]))
-
-    with get_connection() as conn:
-        zh_by_id = batch_resolve_zh(conn, list(full_names.items()))
-
-    for s in stats:
-        pid = _safe_int(s.get("playerId"))
-        s["playerNameZh"] = zh_by_id.get(pid) if pid else None
-    for team in lineups:
-        for p in list(team.get("startXI") or []) + list(team.get("substitutes") or []):
-            pid = _safe_int(p.get("playerId"))
-            p["playerNameZh"] = zh_by_id.get(pid) if pid else None
-    for ev in events:
-        pid = _safe_int(ev.get("playerId"))
-        ev["playerNameZh"] = zh_by_id.get(pid) if pid else None
-        # Events carry abbreviated names ("D. Bobadilla"). Prefer the full
-        # name from playerStats when available — gives users a readable
-        # fallback when no Chinese translation exists.
-        if pid and pid in full_names and full_names[pid] != ev.get("playerName"):
-            ev["playerNameFull"] = full_names[pid]
-        else:
-            ev["playerNameFull"] = ev.get("playerName")
-        aid = _safe_int(ev.get("assistId"))
-        ev["assistNameZh"] = zh_by_id.get(aid) if aid else None
-        if aid and aid in full_names and full_names[aid] != ev.get("assistName"):
-            ev["assistNameFull"] = full_names[aid]
-        else:
-            ev["assistNameFull"] = ev.get("assistName")
-
-    return jsonify(_wc_contract_response({
-        "matchId": match_id,
-        "apifootballFixtureId": fixture_id,
-        "status": "available" if stats else "empty",
-        "playerStats": stats,
-        "teamStats": team_stats,
-        "events": events,
-        "lineups": lineups,
-    }))
-
-
-def _safe_int(value):
-    """Coerce a value to int when possible. Returns None on failure."""
-    try:
-        return int(value) if value not in (None, "", 0, "0") else None
-    except (TypeError, ValueError):
-        return None
+    for player, pid in targets:
+        zh = zh_by_id.get(pid)
+        if zh:
+            player["displayNameZh"] = zh
 
 
 @app.route("/api/world-cup/matches/<match_id>/prediction")
@@ -343,6 +290,21 @@ def api_world_cup_prediction_archive(match_id):
     return jsonify(_wc_contract_response({"predictionArchive": payload}))
 
 
+@app.route("/api/world-cup/prediction-archives")
+def api_world_cup_prediction_archives():
+    from wc_database import get_connection, initialize_database, list_score_prediction_archives
+
+    try:
+        limit = int(request.args.get("limit", 20))
+    except ValueError:
+        return jsonify(_wc_contract_error("invalid_request", "limit must be an integer.", retryable=False)), 400
+    final_only = str(request.args.get("finalOnly") or request.args.get("actualOnly") or "").strip().lower() in {"1", "true", "yes"}
+    initialize_database()
+    with get_connection() as conn:
+        payload = list_score_prediction_archives(conn, limit=limit, final_only=final_only)
+    return jsonify(_wc_contract_response({"predictionArchives": payload}))
+
+
 @app.route("/api/world-cup/matches/<match_id>/prediction/stream")
 def api_world_cup_prediction_stream(match_id):
     from wc_predictions import stream_prediction_for_match
@@ -363,9 +325,10 @@ def api_world_cup_prediction_stream(match_id):
                 continue
             if item_type == "content_delta":
                 yield emit("content", {"text": item.get("text", "")})
-                yield emit("provider_error", item.get("data") or {})
             elif item_type == "baseline":
                 yield emit("baseline", item)
+            elif item_type == "provider_error":
+                yield emit("provider_error", item.get("data") or {})
             elif item_type == "final":
                 yield emit("final", {"prediction": item.get("prediction"), "cacheStatus": item.get("cacheStatus")})
             else:

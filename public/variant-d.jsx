@@ -409,9 +409,55 @@ function TopBar({ onMenu, activeDay, liveCount, loading }) {
             <span className="vd-live-text">直播</span>
           </div>
         )}
+        <PredictionStats />
         <ThemeToggle />
       </div>
     </header>
+  );
+}
+
+// =============================================================
+// 世界杯 AI 预测命中统计（右上角主题切换按钮左侧）
+// =============================================================
+function PredictionStats() {
+  const [state, setState] = React.useState({ status: 'loading', total: 0, correct: 0, error: null });
+  React.useEffect(() => {
+    let cancelled = false;
+    setState((prev) => ({ ...prev, status: 'loading' }));
+    fetch('/api/world-cup/prediction-archives?limit=100&finalOnly=1')
+      .then(async (resp) => {
+        const body = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`);
+        return body.data?.predictionArchives || body.predictionArchives || [];
+      })
+      .then((items) => {
+        const total = items.length;
+        const correct = items.filter((item) => {
+          const c = item.comparison;
+          return c && (c.exactScore || c.outcomeMatched);
+        }).length;
+        if (!cancelled) setState({ status: 'success', total, correct, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) setState({ status: 'failed', total: 0, correct: 0, error: err.message });
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  const rate = state.total > 0 ? Math.round((state.correct / state.total) * 100) : 0;
+  const title = state.status === 'success' ? `AI 已预测 ${state.total} 场，命中 ${state.correct} 场` : 'AI 预测统计';
+  return (
+    <div className="vd-prediction-stats" title={title} aria-label={title}>
+      <span className="vd-prediction-stats-label">AI</span>
+      {state.status === 'loading' ? (
+        <span className="vd-prediction-stats-value vd-prediction-stats-value-loading">--</span>
+      ) : state.status === 'failed' ? (
+        <span className="vd-prediction-stats-value vd-prediction-stats-value-error">--</span>
+      ) : (
+        <span className="vd-prediction-stats-value">{rate}%</span>
+      )}
+      <span className="vd-prediction-stats-total">{state.total}场</span>
+    </div>
   );
 }
 
@@ -2341,12 +2387,14 @@ function WorldCupFinalScoreNotice({ event }) {
   const comparison = archiveState.data?.comparison;
   const actualScore = archiveState.data?.actualScore || worldCupActualScoreFromEvent(event);
   const hasScore = Boolean(actualScore);
+  const resultKey = comparison ? (comparison.outcomeMatched || comparison.exactScore ? 'correct' : 'wrong') : null;
+  const resultLabel = resultKey === 'correct' ? '正确' : resultKey === 'wrong' ? '错误' : null;
   return (
     <div className="vd-wc-prediction vd-wc-prediction-final">
       <div className="vd-wc-prediction-head">
         <div>
           <div className="vd-eyebrow">比分预测</div>
-          <div className="vd-wc-prediction-sub">比赛已经结束，展示真实比分和赛前归档预测的差距。</div>
+          <div className="vd-wc-prediction-sub">比赛已经结束，对比 AI 赛前预测与真实比分。</div>
         </div>
         <span className="vd-wc-prediction-final-badge">终场</span>
       </div>
@@ -2354,7 +2402,7 @@ function WorldCupFinalScoreNotice({ event }) {
         <div className="vd-wc-prediction-final-stack">
           {archive && (
             <WorldCupFinalScoreLine
-              label="AI 归档"
+              label="AI 预测"
               score={archive.predictedScore}
               homeLabel={homeLabel}
               awayLabel={awayLabel}
@@ -2366,7 +2414,8 @@ function WorldCupFinalScoreNotice({ event }) {
               score={actualScore}
               homeLabel={homeLabel}
               awayLabel={awayLabel}
-              strong
+              highlight
+              result={resultLabel}
             />
           )}
         </div>
@@ -2374,14 +2423,13 @@ function WorldCupFinalScoreNotice({ event }) {
         <div className="vd-wc-prediction-state">最终比分还没有同步完成。</div>
       )}
       {comparison ? (
-        <div className={'vd-wc-prediction-compare ' + (comparison.exactScore ? 'vd-wc-prediction-compare-hit' : comparison.outcomeMatched ? 'vd-wc-prediction-compare-close' : 'vd-wc-prediction-compare-miss')}>
-          <strong>{formatWorldCupPredictionComparison(comparison)}</strong>
-          <p>主队差 {comparison.homeGoalError} 球 · 客队差 {comparison.awayGoalError} 球 · 净胜球差 {comparison.goalDifferenceError}</p>
+        <div className={'vd-wc-prediction-verdict ' + (resultKey === 'correct' ? 'vd-wc-prediction-verdict-correct' : 'vd-wc-prediction-verdict-wrong')}>
+          <span className="vd-wc-prediction-verdict-label">{resultLabel}</span>
         </div>
       ) : archiveState.status === 'loading' ? (
         <div className="vd-wc-prediction-state">正在读取赛前预测归档...</div>
       ) : archive ? (
-        <div className="vd-wc-prediction-state">真实比分同步后会自动计算预测误差。</div>
+        <div className="vd-wc-prediction-state">真实比分同步后会自动计算预测结果。</div>
       ) : (
         <div className="vd-wc-prediction-state">{archiveState.error ? '暂时读不到预测归档。' : '这场比赛没有赛前预测归档。'}</div>
       )}
@@ -2389,17 +2437,24 @@ function WorldCupFinalScoreNotice({ event }) {
   );
 }
 
-function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, strong = false }) {
+function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight = false, result = null }) {
   return (
-    <div className={'vd-wc-prediction-final-score' + (strong ? ' vd-wc-prediction-final-score-strong' : '')}>
-      <span className="vd-wc-prediction-final-label">{label}</span>
-      <span className="vd-wc-prediction-team">{homeLabel}</span>
+    <div className={'vd-wc-prediction-final-score' + (highlight ? ' vd-wc-prediction-final-score-highlight' : '')}>
+      <div className="vd-wc-prediction-final-meta">
+        <span className="vd-wc-prediction-final-label">{label}</span>
+        {result && (
+          <span className={'vd-wc-prediction-final-result-tag ' + (result === '正确' ? 'vd-wc-prediction-final-result-tag-correct' : 'vd-wc-prediction-final-result-tag-wrong')}>
+            {result}
+          </span>
+        )}
+      </div>
+      <span className="vd-wc-prediction-team vd-wc-prediction-team-bold vd-wc-prediction-team-home">{homeLabel}</span>
       <span className="vd-wc-prediction-score">
         <span className="vd-wc-prediction-num vd-wc-prediction-num-home">{score?.homeGoals ?? '-'}</span>
         <span className="vd-wc-prediction-sep">:</span>
         <span className="vd-wc-prediction-num vd-wc-prediction-num-away">{score?.awayGoals ?? '-'}</span>
       </span>
-      <span className="vd-wc-prediction-team">{awayLabel}</span>
+      <span className="vd-wc-prediction-team vd-wc-prediction-team-bold vd-wc-prediction-team-away">{awayLabel}</span>
     </div>
   );
 }
@@ -2418,10 +2473,8 @@ function worldCupActualScoreFromEvent(event) {
 
 function formatWorldCupPredictionComparison(comparison) {
   if (!comparison) return '';
-  if (comparison.summary) return comparison.summary;
-  if (comparison.exactScore) return '比分完全命中。';
-  if (comparison.outcomeMatched) return `赛果方向命中，比分差 ${comparison.totalGoalError || 0} 球。`;
-  return `赛果方向未命中，比分差 ${comparison.totalGoalError || 0} 球。`;
+  if (comparison.outcomeMatched || comparison.exactScore) return '正确';
+  return '错误';
 }
 
 async function readWorldCupPredictionStream(response, onEvent) {

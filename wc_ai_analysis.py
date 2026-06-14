@@ -382,6 +382,7 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
         "responsibleUseText": RESPONSIBLE_USE_TEXT,
     }
     result = _soften_overcertainty(result)
+    result = _remove_neutral_venue_terms(result)
     if not result["reasoning"]:
         raise _invalid_provider_response("AI 比分判断的理由为空。")
     supplied_signals = set(_context_signal_strings(context))
@@ -400,15 +401,6 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
         raise AIAnalysisError(
             "unsafe_output",
             "AI 比分判断未通过 SportsBoard 安全规则校验，未予展示。",
-            http_status=502,
-            status="failed",
-            retryable=True,
-        )
-    combined_text = (headline or "") + "".join(result["reasoning"] or [])
-    if re.search(r"主场|客场", combined_text):
-        raise AIAnalysisError(
-            "unsafe_output",
-            "AI 输出包含主客场假设，世界杯比赛为中立场地，已拒绝该结果。",
             http_status=502,
             status="failed",
             retryable=True,
@@ -502,11 +494,13 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "世界杯历史和风格标签，最后把赔率当作市场参考，拍一个最可能的具体比分。"
                     "\n\n"
                     "判断顺序：\n"
-                    "1. 先看 teamProfiles（FIFA 排名、世界杯历史、近期状态、风格标签、核心球员、伤停）。\n"
-                    "2. 再看 squadSummary/squadReference 里的具体球员名单（positionGroups），"
+                    "1. 如果 matchLineups/lineupSummary 里有 confirmed 首发，先看确认首发、阵型、队长和具体首发姓名；"
+                    "这是赛前一小时内或赛后抓到的比赛级阵容，优先级高于完整大名单。\n"
+                    "2. 如果没有 confirmed 首发，再看 teamProfiles（FIFA 排名、世界杯历史、近期状态、风格标签、核心球员、伤停）。\n"
+                    "3. 再看 squadSummary/squadReference 里的具体球员名单（positionGroups），"
                     "根据球员姓名、年龄、位置和足球常识判断阵容质量，不要只看各位置人数。"
                     "squadReference 只是大名单/球员池，不是预计首发或确认首发。\n"
-                    "3. 最后瞄一眼泊松基线和赔率，看市场是否跟你的基本面判断一致。"
+                    "4. 最后瞄一眼泊松基线和赔率，看市场是否跟你的基本面判断一致。"
                     "如果赔率/基线与基本面明显冲突，优先相信基本面。\n"
                     "\n"
                     "中立场地说明：\n"
@@ -518,8 +512,9 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "- 以提供的 JSON 上下文为事实依据，但可以结合足球通识做主观判断。\n"
                     "- 不要只凭“后卫10人、前锋5人”这种数量下结论；要谈具体球员、球星质量和阵容结构。\n"
                     "- 没有给出的伤病、确认首发、战术或 Polymarket 事实就是数据缺口，不能脑补具体事实。\n"
+                    "- 如果 confirmed 首发可用，reasoning 里必须引用至少一条 lineup 或 starter 信号，并说明首发结构如何影响比分。\n"
                     "- 如果 teamProfiles 或 squadReference 可用，reasoning 里应该至少出现一条"
-                    "跟球队基本面或阵容质量相关的信号（如 rank_gap、history、ai_judgement:football_intuition）。\n"
+                    "跟球队基本面或阵容质量相关的信号（如 lineup:home:confirmed、rank_gap、history、ai_judgement:football_intuition）。\n"
                     "- 如果你基于球星实力、风格相克或大赛气质做出判断，而数据里没有直接信号，"
                     "必须引用 ai_judgement:football_intuition，并在 reasoning 里简要说明依据。\n"
                     "- 禁止下注建议、保证性措辞（成定局、稳了、铁定、锁定胜局等）、投注指令、"
@@ -712,6 +707,32 @@ def _soften_overcertainty(value: Any) -> Any:
     return value
 
 
+def _remove_neutral_venue_terms(value: Any) -> Any:
+    """Remove home/away venue wording from user-facing AI text.
+
+    SportsBoard stores teams as home/away for data-shape reasons, but World Cup
+    fixtures here are neutral-venue matches. A model occasionally writes
+    "主场/客场" despite the prompt; treat that as a wording fix, not a reason to
+    throw away an otherwise valid score judgement.
+    """
+    replacements = {
+        "主场优势": "场地因素",
+        "客场劣势": "场地因素",
+        "主场": "中立场",
+        "客场": "中立场",
+    }
+    if isinstance(value, str):
+        text = value
+        for source, replacement in replacements.items():
+            text = text.replace(source, replacement)
+        return text
+    if isinstance(value, list):
+        return [_remove_neutral_venue_terms(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _remove_neutral_venue_terms(item) for key, item in value.items()}
+    return value
+
+
 def _context_signal_strings(context: dict[str, Any]) -> list[str]:
     signals = []
     match_stage = context.get("matchStage")
@@ -747,6 +768,34 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
         status = side_value.get("status") if isinstance(side_value, dict) else None
         if status:
             signals.append(f"availability:{side}:{status}")
+    match_lineups = context.get("matchLineups") or {}
+    lineup_summary = context.get("lineupSummary") or {}
+    lineup_status = match_lineups.get("status") if isinstance(match_lineups, dict) else None
+    if lineup_status:
+        signals.append(f"match_lineups:{lineup_status}")
+    for side in ("home", "away"):
+        side_value = match_lineups.get(side) if isinstance(match_lineups, dict) else None
+        if not isinstance(side_value, dict):
+            continue
+        status = side_value.get("status")
+        if status:
+            signals.append(f"lineup:{side}:{status}")
+        formation = side_value.get("formation")
+        if formation:
+            signals.append(f"formation:{side}:{formation}")
+        captain = side_value.get("captain")
+        if captain:
+            signals.append(f"captain:{side}:{captain}")
+        for player in side_value.get("starters") or []:
+            player_name = str(player.get("displayName") or "").strip() if isinstance(player, dict) else ""
+            if player_name:
+                signals.append(f"starter:{side}:{player_name}")
+    for side in ("home", "away"):
+        summary = lineup_summary.get(side) if isinstance(lineup_summary, dict) else None
+        if not isinstance(summary, dict):
+            continue
+        if summary.get("formation"):
+            signals.append(f"lineup_summary:{side}:formation:{summary.get('formation')}")
     squad_reference = context.get("squadReference") or {}
     squad_summary = context.get("squadSummary") or {}
     for side in ("home", "away"):
@@ -765,6 +814,7 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
                 signals.append(f"squad_depth:{side}:{pos}:{count}")
     team_profiles = context.get("teamProfiles") or {}
     ranks: dict[str, int | None] = {}
+    histories: dict[str, str] = {}
     for side in ("home", "away"):
         profile = team_profiles.get(side)
         if not isinstance(profile, dict) or profile.get("status") != "available":
@@ -775,7 +825,9 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
             signals.append(f"rank:{side}:{rank}")
         history = profile.get("worldCupHistory") or {}
         if history.get("bestFinish"):
-            signals.append(f"history:{side}:{history['bestFinish']}")
+            best_finish = str(history["bestFinish"])
+            histories[side] = best_finish
+            signals.append(f"history:{side}:{best_finish}")
         for note in profile.get("recentForm") or []:
             note_text = str(note).strip()
             if note_text:
@@ -790,11 +842,13 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
                 signals.append(f"core_player:{side}:{player_text}")
     if isinstance(ranks.get("home"), int) and isinstance(ranks.get("away"), int):
         signals.append(f"rank_gap:{ranks['home']}-{ranks['away']}")
+    if histories.get("home") and histories.get("away"):
+        signals.append(f"history:{histories['home']} vs {histories['away']}")
     # Always allow AI to explicitly cite its own football judgement.
     signals.append("ai_judgement:football_intuition")
     for warning in context.get("dataWarnings") or []:
         signals.append(f"warning:{warning}")
-    return signals[:48]
+    return signals
 
 
 def error_response(match_id: str, exc: AIAnalysisError) -> tuple[dict[str, Any], int]:

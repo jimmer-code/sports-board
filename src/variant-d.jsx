@@ -409,9 +409,55 @@ function TopBar({ onMenu, activeDay, liveCount, loading }) {
             <span className="vd-live-text">直播</span>
           </div>
         )}
+        <PredictionStats />
         <ThemeToggle />
       </div>
     </header>
+  );
+}
+
+// =============================================================
+// 世界杯 AI 预测命中统计（右上角主题切换按钮左侧）
+// =============================================================
+function PredictionStats() {
+  const [state, setState] = React.useState({ status: 'loading', total: 0, correct: 0, error: null });
+  React.useEffect(() => {
+    let cancelled = false;
+    setState((prev) => ({ ...prev, status: 'loading' }));
+    fetch('/api/world-cup/prediction-archives?limit=100&finalOnly=1')
+      .then(async (resp) => {
+        const body = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`);
+        return body.data?.predictionArchives || body.predictionArchives || [];
+      })
+      .then((items) => {
+        const total = items.length;
+        const correct = items.filter((item) => {
+          const c = item.comparison;
+          return c && (c.exactScore || c.outcomeMatched);
+        }).length;
+        if (!cancelled) setState({ status: 'success', total, correct, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) setState({ status: 'failed', total: 0, correct: 0, error: err.message });
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  const rate = state.total > 0 ? Math.round((state.correct / state.total) * 100) : 0;
+  const title = state.status === 'success' ? `AI 已预测 ${state.total} 场，命中 ${state.correct} 场` : 'AI 预测统计';
+  return (
+    <div className="vd-prediction-stats" title={title} aria-label={title}>
+      <span className="vd-prediction-stats-label">AI</span>
+      {state.status === 'loading' ? (
+        <span className="vd-prediction-stats-value vd-prediction-stats-value-loading">--</span>
+      ) : state.status === 'failed' ? (
+        <span className="vd-prediction-stats-value vd-prediction-stats-value-error">--</span>
+      ) : (
+        <span className="vd-prediction-stats-value">{rate}%</span>
+      )}
+      <span className="vd-prediction-stats-total">{state.total}场</span>
+    </div>
   );
 }
 
@@ -1244,8 +1290,8 @@ function DetailPanel({ event, onClose, scheduleContext }) {
                 <div className="vd-dp-block vd-dp-block-prediction">
                   <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
                 </div>
-                <div className="vd-dp-block vd-dp-block-apifootball">
-                  <WorldCupApiFootballPanel event={event} />
+                <div className="vd-dp-block vd-dp-block-match-intel">
+                  <WorldCupMatchIntel event={event} />
                 </div>
               </>
             )}
@@ -1296,42 +1342,70 @@ function WorldCupAnalysisPanel({ event, color }) {
   const sourceCount = sourceSummary.bookmakerCount || primary.bookmakerCount;
   const disagreement = primary.disagreement;
   const sourceMeta = formatWorldCupOddsSourceMeta(sourceCount, disagreement);
+  const noOdds = !odds;
+  // When the panel has no usable odds we collapse the verbose five-line
+  // "暂无赔率 / 数据源返回了… / 部分盘口未覆盖…" stack into a single
+  // "无赔率" headline plus one short subline. The subline is the most
+  // informative reason from the data-quality notices; if none is useful
+  // we fall back to a generic "临近开赛再刷新" so the line still has
+  // shape without inventing a new state.
+  const noOddsReason = noOdds ? _pickPrimaryNoOddsReason(event.dataQuality) : null;
   return (
     <section className="vd-wc-poly vd-wc-odds" aria-label="世界杯赔率">
       <div className="vd-wc-poly-head">
         <div className="vd-eyebrow">赔率</div>
-        {confidence !== 'data_limited' && confidence !== 'stale' && (
+        {!noOdds && confidence !== 'data_limited' && confidence !== 'stale' && (
           <span className={'vd-wc-confidence vd-wc-confidence-' + confidence}>
             {formatWorldCupConfidence(confidence)}
           </span>
         )}
       </div>
 
-      {analysis.headline && (
-        <div className="vd-wc-odds-summary">
-          {localizeWorldCupText(analysis.headline)}
-        </div>
-      )}
-
-      {odds ? (
-        <WorldCupCompactOdds event={event} odds={odds} />
-      ) : (
+      {noOdds ? (
         <div className="vd-wc-poly-empty">
-          <div className="vd-wc-poly-empty-text">暂无赔率。先看 FIFA / 世界杯履历，临近开赛再刷新。</div>
+          <div className="vd-wc-poly-empty-text vd-wc-poly-empty-text-strong">无赔率</div>
+          {noOddsReason && (
+            <div className="vd-wc-poly-empty-sub">{noOddsReason}</div>
+          )}
         </div>
-      )}
-
-      <WorldCupDataQualityNotices notices={event.dataQuality || []} />
-
-      {odds && sourceMeta && (
-        <div className="vd-wc-odds-footer">
-          <div className="vd-wc-odds-source-meta">
-            {sourceMeta}
-          </div>
-        </div>
+      ) : (
+        <>
+          {analysis.headline && (
+            <div className="vd-wc-odds-summary">
+              {localizeWorldCupText(analysis.headline)}
+            </div>
+          )}
+          <WorldCupCompactOdds event={event} odds={odds} />
+          {sourceMeta && (
+            <div className="vd-wc-odds-footer">
+              <div className="vd-wc-odds-source-meta">{sourceMeta}</div>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
+}
+
+// Pick the single most useful subline to show under "无赔率". We surface
+// the first qualifying notice; the rest are intentionally hidden — the
+// page shouldn't lay out five stacked explanations for one absent thing.
+function _pickPrimaryNoOddsReason(notices) {
+  if (!Array.isArray(notices) || notices.length === 0) {
+    return '临近开赛再刷新。';
+  }
+  for (const notice of notices) {
+    if (!notice) continue;
+    const label = formatWorldCupNoticeLabel(notice.code);
+    const message = localizeWorldCupText(notice.message || '').trim();
+    if (label && label !== '数据提示') {
+      // The label is the same as the headline when it's just "无赔率"
+      // with no extra detail — skip it so the subline carries new info.
+      if (label === '无赔率' && !message) continue;
+      return message ? `${label} · ${message}` : label;
+    }
+  }
+  return '临近开赛再刷新。';
 }
 
 function WorldCupCompactOdds({ event, odds }) {
@@ -1628,303 +1702,146 @@ function WorldCupDatabaseHealth({ event }) {
   );
 }
 
-// ── API-Football data panel ──────────────────────────────────────────────
-//
-// Sits below the AI score prediction. Data is 24h cached by the backend,
-// so re-renders for the same match are instant — only the very first
-// load of a never-fetched fixture pays the slow API round-trip.
-
-const APIFOOTBALL_CDN_PLAYER = (id) => `https://media.api-sports.io/football/players/${id}.png`;
-
-function WorldCupPlayerPhoto({ playerId, playerName, size = 36 }) {
-  const [errored, setErrored] = React.useState(false);
-  if (!playerId || errored) {
-    const initials = (playerName || '?')
-      .split(/\s+/)
-      .map((s) => s[0])
-      .filter(Boolean)
-      .slice(0, 2)
-      .join('')
-      .toUpperCase();
-    return (
-      <div className="vd-wc-apifb-photo vd-wc-apifb-photo-fallback" style={{ width: size, height: size }}>
-        {initials || '?'}
-      </div>
-    );
-  }
-  return (
-    <img
-      className="vd-wc-apifb-photo"
-      src={APIFOOTBALL_CDN_PLAYER(playerId)}
-      alt={playerName || ''}
-      width={size}
-      height={size}
-      onError={() => setErrored(true)}
-      loading="lazy"
-    />
-  );
-}
-
-function WorldCupApiFootballPanel({ event }) {
-  const [state, setState] = React.useState({ status: 'loading', data: null, error: null });
+function WorldCupMatchIntel({ event }) {
+  const [state, setState] = React.useState({ status: 'loading', detail: null, error: null });
   React.useEffect(() => {
     let cancelled = false;
-    setState({ status: 'loading', data: null, error: null });
-    fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}/apifootball`)
+    setState({ status: 'loading', detail: null, error: null });
+    fetch(`/api/world-cup/matches/${encodeURIComponent(event.id)}`)
       .then(async (resp) => {
         const body = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`);
-        return body.data || body;
+        return body.data?.match || body.match;
       })
-      .then((payload) => {
-        if (!cancelled) setState({ status: 'success', data: payload, error: null });
+      .then((detail) => {
+        if (!cancelled) setState({ status: 'success', detail, error: null });
       })
       .catch((err) => {
-        if (!cancelled) setState({ status: 'failed', data: null, error: err.message || '数据暂不可用' });
+        if (!cancelled) setState({ status: 'failed', detail: null, error: err.message || '数据暂不可用' });
       });
     return () => { cancelled = true; };
   }, [event.id]);
 
-  const data = state.data;
-  const status = data?.status;
-  const hasMatchData = status === 'available'
-    && (data?.teamStats?.length > 0 || data?.playerStats?.length > 0 || data?.events?.length > 0);
-  const hasLineups = Array.isArray(data?.lineups) && data.lineups.length > 0;
+  const detail = state.detail;
+  const lineups = sortWorldCupLineups(detail?.lineups || [], detail);
+  const recap = detail?.matchRecap || {};
+  const goals = recap.goals || [];
+  const topPlayers = recap.topThreePlayers || [];
+  const hasLineups = lineups.some((item) => (item.starters || []).length > 0);
+  const hasRecap = goals.length > 0 || topPlayers.length > 0 || recap.score;
+  const source = recap.source || lineups.find((item) => item.source)?.source;
+  const score = recap.score || worldCupScoreFromDetail(detail);
 
   return (
-    <section className="vd-wc-apifb" aria-label="API-Football 比赛数据">
+    <div className="vd-wc-apifb">
       <div className="vd-wc-apifb-head">
-        <div className="vd-eyebrow">比赛数据</div>
-        <span className="vd-wc-apifb-source">数据来源 API-Football · 缓存 24 小时</span>
-      </div>
-
-      {state.status === 'loading' && (
-        <div className="vd-wc-apifb-state">加载中…</div>
-      )}
-      {state.status === 'failed' && (
-        <div className="vd-wc-apifb-state vd-wc-apifb-state-error">{state.error}</div>
-      )}
-      {state.status === 'success' && status === 'not_available' && (
-        <div className="vd-wc-apifb-state">还没找到这场比赛的 API-Football 数据。</div>
-      )}
-      {state.status === 'success' && status !== 'not_available' && hasMatchData && (
-        <>
-          {data.teamStats?.length > 0 && <WorldCupApiFootballTeamStats teamStats={data.teamStats} />}
-          {data.playerStats?.length > 0 && <WorldCupApiFootballTopPlayers playerStats={data.playerStats} />}
-          {data.events?.length > 0 && <WorldCupApiFootballTimeline events={data.events} />}
-        </>
-      )}
-      {state.status === 'success' && !hasMatchData && hasLineups && (
-        <WorldCupApiFootballLineups lineups={data.lineups} />
-      )}
-      {state.status === 'success' && !hasMatchData && !hasLineups && status !== 'not_available' && (
-        <div className="vd-wc-apifb-state">比赛还没开始，首发阵容预计赛前 1 小时公布。</div>
-      )}
-    </section>
-  );
-}
-
-// ── Team comparison bars (post-match) ────────────────────────────────────
-
-const APIFOOTBALL_TEAM_STAT_FIELDS = [
-  { key: 'possession', label: '控球率' },
-  { key: 'passAccuracy', label: '传球准确率' },
-  { key: 'totalShots', label: '总射门' },
-  { key: 'shotsOnGoal', label: '射正' },
-  { key: 'expectedGoals', label: 'xG (预期进球)' },
-];
-
-function parseStatValue(raw) {
-  // API returns "65%" / "85" / "1.27" / number / null. We need a number for
-  // the bar width, but keep the original string for display.
-  if (raw === null || raw === undefined || raw === '') return null;
-  if (typeof raw === 'number') return raw;
-  const str = String(raw);
-  const num = Number.parseFloat(str.replace('%', ''));
-  return Number.isFinite(num) ? num : null;
-}
-
-function WorldCupApiFootballTeamStats({ teamStats }) {
-  if (teamStats.length < 2) return null;
-  const [home, away] = teamStats;
-  // API-Football returns English team names (e.g. "USA", "Paraguay");
-  // route them through displayTeamName so the 球队对比 row reads in Chinese.
-  const homeLabel = displayTeamName({ name: home.teamName });
-  const awayLabel = displayTeamName({ name: away.teamName });
-  return (
-    <div className="vd-wc-apifb-section">
-      <div className="vd-wc-apifb-section-title">球队对比</div>
-      <div className="vd-wc-apifb-team-row vd-wc-apifb-team-header">
-        <div className="vd-wc-apifb-team-label">
-          {home.teamLogo && <img src={home.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
-          <span>{homeLabel}</span>
+        <div>
+          <div className="vd-eyebrow">首发与赛后回顾</div>
+          <div className="vd-wc-apifb-title">{formatWorldCupMatchIntelTitle(event, lineups, recap)}</div>
         </div>
-        <div className="vd-wc-apifb-team-label vd-wc-apifb-team-label-right">
-          <span>{awayLabel}</span>
-          {away.teamLogo && <img src={away.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
-        </div>
-      </div>
-      {APIFOOTBALL_TEAM_STAT_FIELDS.map(({ key, label }) => {
-        const hRaw = home[key];
-        const aRaw = away[key];
-        const hNum = parseStatValue(hRaw);
-        const aNum = parseStatValue(aRaw);
-        const sum = (hNum || 0) + (aNum || 0);
-        const hPct = sum > 0 ? Math.round((hNum / sum) * 100) : 50;
-        const aPct = sum > 0 ? 100 - hPct : 50;
-        return (
-          <div className="vd-wc-apifb-stat-row" key={key}>
-            <div className="vd-wc-apifb-stat-val vd-wc-apifb-stat-val-left">
-              {hRaw === null || hRaw === undefined ? '—' : String(hRaw)}
-            </div>
-            <div className="vd-wc-apifb-stat-label">{label}</div>
-            <div className="vd-wc-apifb-stat-val vd-wc-apifb-stat-val-right">
-              {aRaw === null || aRaw === undefined ? '—' : String(aRaw)}
-            </div>
-            <div className="vd-wc-apifb-stat-bar">
-              <div className="vd-wc-apifb-stat-bar-left" style={{ width: `${hPct}%` }} />
-              <div className="vd-wc-apifb-stat-bar-right" style={{ width: `${aPct}%` }} />
-            </div>
+        {source && (
+          <div className="vd-wc-apifb-source">
+            {source.provider || source.source} · {formatShortTime(source.fetchedAt)}
           </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ── Top players (post-match) ─────────────────────────────────────────────
-
-function WorldCupApiFootballTopPlayers({ playerStats }) {
-  // Mix both teams' rated players, sort by rating desc, take top 3.
-  const ranked = playerStats
-    .filter((p) => Number.parseFloat(p.rating || '') > 0)
-    .sort((a, b) => Number.parseFloat(b.rating || 0) - Number.parseFloat(a.rating || 0))
-    .slice(0, 3);
-  if (ranked.length === 0) return null;
-  return (
-    <div className="vd-wc-apifb-section">
-      <div className="vd-wc-apifb-section-title">最佳球员</div>
-      <div className="vd-wc-apifb-players">
-        {ranked.map((p, idx) => {
-          const goals = p.stats?.goals?.total || 0;
-          const assists = p.stats?.goals?.assists || 0;
-          const keyPasses = p.stats?.passes?.key || 0;
-          const tags = [];
-          if (goals > 0) tags.push(`${goals} 球`);
-          if (assists > 0) tags.push(`${assists} 助攻`);
-          if (keyPasses > 0 && tags.length < 2) tags.push(`${keyPasses} 关键传球`);
-          return (
-            <div className="vd-wc-apifb-player-card" key={`${p.playerId}-${idx}`}>
-              <div className="vd-wc-apifb-player-rank">{idx + 1}</div>
-              <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={44} />
-              <div className="vd-wc-apifb-player-meta">
-                <div className="vd-wc-apifb-player-name">{p.playerNameZh || p.playerName}</div>
-                <div className="vd-wc-apifb-player-team">{displayTeamName({ name: p.teamName })} · {formatApifootballPosition(p.position)}</div>
-                {tags.length > 0 && (
-                  <div className="vd-wc-apifb-player-tags">{tags.join(' · ')}</div>
-                )}
-              </div>
-              <div className="vd-wc-apifb-player-rating">{p.rating}</div>
-            </div>
-          );
-        })}
+        )}
       </div>
-    </div>
-  );
-}
 
-function formatApifootballPosition(code) {
-  const map = { G: '门将', D: '后卫', M: '中场', F: '前锋' };
-  return map[code] || code || '';
-}
+      {state.status === 'loading' && <div className="vd-wc-apifb-state">加载中…</div>}
+      {state.status === 'failed' && <div className="vd-wc-apifb-state vd-wc-apifb-state-error">{state.error}</div>}
+      {state.status === 'success' && !hasLineups && !hasRecap && (
+        <div className="vd-wc-apifb-state">暂无首发或赛后回顾数据。</div>
+      )}
 
-// ── Goal / card timeline (post-match) ────────────────────────────────────
+      {score && (
+        <div className="vd-wc-apifb-score">
+          <span>{localizeWorldCupText(score.homeName || worldCupDetailTeamLabel(detail?.homeTeam, event.home))}</span>
+          <strong>{score.home ?? '-'}</strong>
+          <span className="vd-wc-apifb-score-sep">:</span>
+          <strong>{score.away ?? '-'}</strong>
+          <span>{localizeWorldCupText(score.awayName || worldCupDetailTeamLabel(detail?.awayTeam, event.away))}</span>
+        </div>
+      )}
 
-function WorldCupApiFootballTimeline({ events }) {
-  // Find half-time slot (events with minute > 45 fall in 2nd half).
-  let halfTimeInserted = false;
-  return (
-    <div className="vd-wc-apifb-section">
-      <div className="vd-wc-apifb-section-title">关键事件</div>
-      <ol className="vd-wc-apifb-timeline">
-        {events.map((ev, idx) => {
-          const minute = ev.minute || 0;
-          const elements = [];
-          if (!halfTimeInserted && minute > 45) {
-            halfTimeInserted = true;
-            elements.push(
-              <li className="vd-wc-apifb-timeline-half" key="ht">
-                <span>半场</span>
-              </li>
-            );
-          }
-          const minuteText = ev.extra ? `${minute}+${ev.extra}'` : `${minute}'`;
-          const icon = ev.type === 'Goal' ? (ev.detail === 'Own Goal' ? '⚽️' : '⚽') :
-            (ev.detail || '').toLowerCase().includes('red') ? '🟥' : '🟨';
-          elements.push(
-            <li className={`vd-wc-apifb-timeline-item vd-wc-apifb-timeline-${ev.type.toLowerCase()}`} key={`ev-${idx}`}>
-              <span className="vd-wc-apifb-timeline-min">{minuteText}</span>
-              <span className="vd-wc-apifb-timeline-icon" aria-hidden>{icon}</span>
-              <span className="vd-wc-apifb-timeline-body">
-                <span className="vd-wc-apifb-timeline-player">{ev.playerNameZh || ev.playerNameFull || ev.playerName}</span>
-                {ev.assistName && <span className="vd-wc-apifb-timeline-assist"> ← {ev.assistNameZh || ev.assistNameFull || ev.assistName}</span>}
-                {ev.detail && ev.detail !== 'Normal Goal' && (
-                  <span className="vd-wc-apifb-timeline-detail"> ({formatApifootballEventDetail(ev.detail)})</span>
-                )}
-              </span>
-              <span className="vd-wc-apifb-timeline-team">{displayTeamName({ name: ev.teamName })}</span>
-            </li>
-          );
-          return elements;
-        })}
-      </ol>
-    </div>
-  );
-}
-
-function formatApifootballEventDetail(detail) {
-  const map = {
-    'Own Goal': '乌龙球',
-    'Penalty': '点球',
-    'Missed Penalty': '罚丢点球',
-    'Yellow Card': '黄牌',
-    'Red Card': '红牌',
-    'Second Yellow card': '两黄变红',
-  };
-  return map[detail] || detail;
-}
-
-// ── Pre-match starting lineups ───────────────────────────────────────────
-
-function WorldCupApiFootballLineups({ lineups }) {
-  return (
-    <div className="vd-wc-apifb-section">
-      <div className="vd-wc-apifb-section-title">首发阵容</div>
-      <div className="vd-wc-apifb-lineups">
-        {lineups.map((team) => (
-          <div className="vd-wc-apifb-lineup-team" key={team.teamId}>
-            <div className="vd-wc-apifb-lineup-head">
-              {team.teamLogo && <img src={team.teamLogo} alt="" className="vd-wc-apifb-team-logo" />}
-              <div className="vd-wc-apifb-lineup-head-text">
-                <div className="vd-wc-apifb-lineup-name">{displayTeamName({ name: team.teamName })}</div>
-                <div className="vd-wc-apifb-lineup-form">
-                  {team.formation ? `阵型 ${team.formation}` : '阵型待定'}
-                  {team.coach && ` · 主帅 ${team.coach}`}
+      {topPlayers.length > 0 && (
+        <section className="vd-wc-apifb-section">
+          <div className="vd-wc-apifb-section-title">最佳前三球员</div>
+          <div className="vd-wc-apifb-players">
+            {topPlayers.map((player, index) => (
+              <div className="vd-wc-apifb-player-card" key={`${player.playerId || player.displayName}-${index}`}>
+                <span className="vd-wc-apifb-player-rank">{index + 1}</span>
+                <WorldCupPlayerPhoto player={player} size={40} />
+                <div className="vd-wc-apifb-player-meta">
+                  <div className="vd-wc-apifb-player-name">{player.displayNameZh || localizeWorldCupText(player.displayName)}</div>
+                  <div className="vd-wc-apifb-player-team">{formatWorldCupPlayerSide(player.side, detail, event)}</div>
+                  {player.position && <div className="vd-wc-apifb-player-tags">{player.position}</div>}
                 </div>
+                <div className="vd-wc-apifb-player-rating">{formatRating(player.rating)}</div>
               </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {goals.length > 0 && (
+        <section className="vd-wc-apifb-section">
+          <div className="vd-wc-apifb-section-title">进球记录</div>
+          <ol className="vd-wc-apifb-timeline">
+            {goals.map((goal, index) => (
+              <li className="vd-wc-apifb-timeline-item vd-wc-apifb-timeline-goal" key={goal.eventId || index}>
+                <span className="vd-wc-apifb-timeline-min">{formatWorldCupMinute(goal)}</span>
+                <span className="vd-wc-apifb-timeline-icon">球</span>
+                <span className="vd-wc-apifb-timeline-body">
+                  <span className="vd-wc-apifb-timeline-player">{goal.player?.displayNameZh || localizeWorldCupText(goal.player?.displayName || '未知球员')}</span>
+                  {goal.assist?.displayName && (
+                    <span className="vd-wc-apifb-timeline-assist"> · 助攻 {goal.assist.displayNameZh || localizeWorldCupText(goal.assist.displayName)}</span>
+                  )}
+                  {goal.detail?.ownGoal && <span className="vd-wc-apifb-timeline-detail"> · 乌龙</span>}
+                </span>
+                <span className="vd-wc-apifb-timeline-team">
+                  {formatWorldCupGoalScore(goal.scoreAfter)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {hasLineups && (
+        <section className="vd-wc-apifb-section">
+          <div className="vd-wc-apifb-section-title">首发阵容</div>
+          <div className="vd-wc-apifb-lineups">
+            {lineups.map((lineup) => (
+              <WorldCupLineupCard key={lineup.teamId} lineup={lineup} detail={detail} event={event} />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function WorldCupLineupCard({ lineup, detail, event }) {
+  const team = lineup.teamId === detail?.homeTeam?.id ? detail?.homeTeam : detail?.awayTeam;
+  const eventTeam = lineup.teamId === detail?.homeTeam?.id ? event.home : event.away;
+  const starters = lineup.starters || [];
+  // We deliberately don't render the formation / "替补 N" / lineup-status
+  // prefix here — the lineup card is a list of people, not a match brief.
+  return (
+    <div className="vd-wc-apifb-lineup-team">
+      <div className="vd-wc-apifb-lineup-head">
+        <div className="vd-wc-apifb-lineup-head-text">
+          <div className="vd-wc-apifb-lineup-name">{worldCupDetailTeamLabel(team, eventTeam)}</div>
+        </div>
+      </div>
+      <div className="vd-wc-apifb-lineup-grid">
+        {starters.slice(0, 11).map((player, index) => (
+          <div className="vd-wc-apifb-lineup-player" key={`${player.playerId || player.displayName}-${index}`}>
+            <WorldCupPlayerPhoto player={player} size={32} />
+            <div className="vd-wc-apifb-lineup-player-meta">
+              <span className="vd-wc-apifb-lineup-num">{player.jersey || player.number || '-'}</span>
+              <span className="vd-wc-apifb-lineup-pname">{player.displayNameZh || localizeWorldCupText(player.displayName)}</span>
             </div>
-            <div className="vd-wc-apifb-lineup-grid">
-              {team.startXI.map((p) => (
-                <div className="vd-wc-apifb-lineup-player" key={p.playerId}>
-                  <WorldCupPlayerPhoto playerId={p.playerId} playerName={p.playerName} size={40} />
-                  <div className="vd-wc-apifb-lineup-player-meta">
-                    <span className="vd-wc-apifb-lineup-num">#{p.number ?? '?'}</span>
-                    <span className="vd-wc-apifb-lineup-pname">{p.playerNameZh || p.playerName}</span>
-                  </div>
-                  <div className="vd-wc-apifb-lineup-pos">{formatApifootballPosition(p.position)}</div>
-                </div>
-              ))}
-            </div>
+            <span className="vd-wc-apifb-lineup-pos">{player.position || (player.isCaptain ? 'C' : '')}</span>
           </div>
         ))}
       </div>
@@ -1932,47 +1849,39 @@ function WorldCupApiFootballLineups({ lineups }) {
   );
 }
 
-
-const WORLD_CUP_ODDS_NOTICE_CODES = new Set([
-  'odds_missing',
-  'odds_stale',
-  'odds_partial',
-  'odds_conflict',
-  'market_ambiguous',
-  'market_limited',
-  'source_limited',
-  'provider_quota_limited',
-  'provider_auth_error',
-  'provider_error',
-  'provider_empty',
-  'provider_not_configured',
-  'multi_market_unmatched',
-]);
-
-function WorldCupDataQualityNotices({ notices }) {
-  const visible = [];
-  const seen = new Set();
-  (notices || []).forEach((notice) => {
-    if (!notice || !WORLD_CUP_ODDS_NOTICE_CODES.has(notice.code)) return;
-    const key = `${notice.code}:${notice.message || ''}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    visible.push(notice);
-  });
-  if (!visible.length) return null;
+function WorldCupPlayerPhoto({ player, size = 36 }) {
+  const [failed, setFailed] = React.useState(false);
+  const src = player?.photo;
+  const label = localizeWorldCupText(player?.displayName || '');
+  if (src && !failed) {
+    return (
+      <img
+        className="vd-wc-apifb-photo"
+        src={src}
+        alt={label}
+        width={size}
+        height={size}
+        onError={() => setFailed(true)}
+      />
+    );
+  }
   return (
-    <div className="vd-wc-quality" aria-label="数据提示">
-      {visible.slice(0, 4).map((notice) => (
-        <span
-          key={`${notice.code}:${notice.message || ''}`}
-          className={'vd-wc-quality-pill vd-wc-quality-' + (notice.severity || 'info')}
-        >
-          {formatWorldCupNoticeLabel(notice.code)}：{localizeWorldCupText(notice.message || '数据有限。')}
-        </span>
-      ))}
+    <div
+      className="vd-wc-apifb-photo vd-wc-apifb-photo-fallback"
+      style={{ width: size, height: size }}
+      aria-label={label}
+    >
+      {playerInitials(label)}
     </div>
   );
 }
+
+// (Removed: WorldCupDataQualityNotices and the WORLD_CUP_ODDS_NOTICE_CODES
+// allowlist. The odds panel used to render up to four stacked pills
+// ("暂无赔率：数据源返回了…", "部分盘口未覆盖", etc.) for the same
+// no-odds state. The new `WorldCupAnalysisPanel` collapses those into
+// a single "无赔率" headline + one short subline; raw notices are still
+// received from the backend but only the most useful one is surfaced.)
 
 function WorldCupProbabilityRows({ event, odds }) {
   const primary = odds.primaryMarket || {};
@@ -2336,7 +2245,7 @@ function WorldCupPolymarketPanel({ event }) {
         if (!cancelled) setState({ status: 'success', data, error: null });
       })
       .catch((err) => {
-        if (!cancelled) setState({ status: 'failed', data: null, error: err.message || 'Polymarket 数据暂不可用' });
+        if (!cancelled) setState({ status: 'failed', data: null, error: err.message || '数据暂不可用' });
       });
     return () => { cancelled = true; };
   }, [event.id]);
@@ -2364,7 +2273,7 @@ function WorldCupPolymarketPanel({ event }) {
       <div className="vd-wc-poly vd-wc-poly-empty">
         <div className="vd-eyebrow">Polymarket 预测市场</div>
         <div className="vd-wc-poly-empty-text">
-          {state.error || '暂无这场比赛的 Polymarket 数据。'}
+          {state.error || '暂无预测市场数据。'}
         </div>
       </div>
     );
@@ -2649,12 +2558,14 @@ function WorldCupFinalScoreNotice({ event }) {
   const comparison = archiveState.data?.comparison;
   const actualScore = archiveState.data?.actualScore || worldCupActualScoreFromEvent(event);
   const hasScore = Boolean(actualScore);
+  const resultKey = comparison ? (comparison.outcomeMatched || comparison.exactScore ? 'correct' : 'wrong') : null;
+  const resultLabel = resultKey === 'correct' ? '正确' : resultKey === 'wrong' ? '错误' : null;
   return (
     <div className="vd-wc-prediction vd-wc-prediction-final">
       <div className="vd-wc-prediction-head">
         <div>
           <div className="vd-eyebrow">比分预测</div>
-          <div className="vd-wc-prediction-sub">比赛已经结束，展示真实比分和赛前归档预测的差距。</div>
+          <div className="vd-wc-prediction-sub">比赛已经结束，对比 AI 赛前预测与真实比分。</div>
         </div>
         <span className="vd-wc-prediction-final-badge">终场</span>
       </div>
@@ -2662,7 +2573,7 @@ function WorldCupFinalScoreNotice({ event }) {
         <div className="vd-wc-prediction-final-stack">
           {archive && (
             <WorldCupFinalScoreLine
-              label="AI 归档"
+              label="AI 预测"
               score={archive.predictedScore}
               homeLabel={homeLabel}
               awayLabel={awayLabel}
@@ -2674,7 +2585,8 @@ function WorldCupFinalScoreNotice({ event }) {
               score={actualScore}
               homeLabel={homeLabel}
               awayLabel={awayLabel}
-              strong
+              highlight
+              result={resultLabel}
             />
           )}
         </div>
@@ -2682,14 +2594,13 @@ function WorldCupFinalScoreNotice({ event }) {
         <div className="vd-wc-prediction-state">最终比分还没有同步完成。</div>
       )}
       {comparison ? (
-        <div className={'vd-wc-prediction-compare ' + (comparison.exactScore ? 'vd-wc-prediction-compare-hit' : comparison.outcomeMatched ? 'vd-wc-prediction-compare-close' : 'vd-wc-prediction-compare-miss')}>
-          <strong>{formatWorldCupPredictionComparison(comparison)}</strong>
-          <p>主队差 {comparison.homeGoalError} 球 · 客队差 {comparison.awayGoalError} 球 · 净胜球差 {comparison.goalDifferenceError}</p>
+        <div className={'vd-wc-prediction-verdict ' + (resultKey === 'correct' ? 'vd-wc-prediction-verdict-correct' : 'vd-wc-prediction-verdict-wrong')}>
+          <span className="vd-wc-prediction-verdict-label">{resultLabel}</span>
         </div>
       ) : archiveState.status === 'loading' ? (
         <div className="vd-wc-prediction-state">正在读取赛前预测归档...</div>
       ) : archive ? (
-        <div className="vd-wc-prediction-state">真实比分同步后会自动计算预测误差。</div>
+        <div className="vd-wc-prediction-state">真实比分同步后会自动计算预测结果。</div>
       ) : (
         <div className="vd-wc-prediction-state">{archiveState.error ? '暂时读不到预测归档。' : '这场比赛没有赛前预测归档。'}</div>
       )}
@@ -2697,19 +2608,103 @@ function WorldCupFinalScoreNotice({ event }) {
   );
 }
 
-function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, strong = false }) {
+function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight = false, result = null }) {
   return (
-    <div className={'vd-wc-prediction-final-score' + (strong ? ' vd-wc-prediction-final-score-strong' : '')}>
-      <span className="vd-wc-prediction-final-label">{label}</span>
-      <span className="vd-wc-prediction-team">{homeLabel}</span>
+    <div className={'vd-wc-prediction-final-score' + (highlight ? ' vd-wc-prediction-final-score-highlight' : '')}>
+      <div className="vd-wc-prediction-final-meta">
+        <span className="vd-wc-prediction-final-label">{label}</span>
+        {result && (
+          <span className={'vd-wc-prediction-final-result-tag ' + (result === '正确' ? 'vd-wc-prediction-final-result-tag-correct' : 'vd-wc-prediction-final-result-tag-wrong')}>
+            {result}
+          </span>
+        )}
+      </div>
+      <span className="vd-wc-prediction-team vd-wc-prediction-team-bold vd-wc-prediction-team-home">{homeLabel}</span>
       <span className="vd-wc-prediction-score">
         <span className="vd-wc-prediction-num vd-wc-prediction-num-home">{score?.homeGoals ?? '-'}</span>
         <span className="vd-wc-prediction-sep">:</span>
         <span className="vd-wc-prediction-num vd-wc-prediction-num-away">{score?.awayGoals ?? '-'}</span>
       </span>
-      <span className="vd-wc-prediction-team">{awayLabel}</span>
+      <span className="vd-wc-prediction-team vd-wc-prediction-team-bold vd-wc-prediction-team-away">{awayLabel}</span>
     </div>
   );
+}
+
+function sortWorldCupLineups(lineups, detail) {
+  const order = new Map([
+    [detail?.homeTeam?.id, 0],
+    [detail?.awayTeam?.id, 1],
+  ]);
+  return [...(lineups || [])]
+    .filter((item) => item && Array.isArray(item.starters) && item.starters.length > 0)
+    .sort((a, b) => (order.get(a.teamId) ?? 9) - (order.get(b.teamId) ?? 9));
+}
+
+function formatWorldCupMatchIntelTitle(event, lineups, recap) {
+  const confirmed = (lineups || []).filter((item) => item.lineupType === 'confirmed').length;
+  const projected = (lineups || []).filter((item) => item.lineupType === 'projected').length;
+  const goals = recap?.goals?.length || 0;
+  const topPlayers = recap?.topThreePlayers?.length || 0;
+  if (event.status === 'final' && goals > 0) return `已同步 ${goals} 个进球和赛后球员表现`;
+  if (event.status === 'final' && topPlayers > 0) return '已同步赛后球员表现，进球回顾同步中';
+  if (event.status === 'final' && confirmed + projected > 0) return '已同步首发，赛后回顾同步中';
+  if (event.status === 'final') return '赛后回顾同步中';
+  if (confirmed >= 2) return '两队首发已经确认';
+  if (confirmed === 1) return '一队首发已经确认';
+  if (projected >= 2) return '已同步预计首发，等待公开首发';
+  if (projected === 1) return '已同步一队预计首发，等待公开首发';
+  return '等待公开首发';
+}
+
+function worldCupScoreFromDetail(detail) {
+  const score = detail?.score;
+  if (score?.home == null && score?.away == null) return null;
+  return {
+    home: score.home,
+    away: score.away,
+    homeName: worldCupDetailTeamLabel(detail?.homeTeam),
+    awayName: worldCupDetailTeamLabel(detail?.awayTeam),
+  };
+}
+
+function worldCupDetailTeamLabel(team, fallback = null) {
+  return localizeWorldCupText(team?.displayName || team?.name || displayTeamName(fallback) || '球队');
+}
+
+function formatWorldCupPlayerSide(side, detail, event) {
+  if (side === 'home') return worldCupDetailTeamLabel(detail?.homeTeam, event.home);
+  if (side === 'away') return worldCupDetailTeamLabel(detail?.awayTeam, event.away);
+  return '比赛球员';
+}
+
+function formatRating(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return '-';
+  return num.toFixed(1);
+}
+
+function formatWorldCupMinute(event) {
+  if (event?.minute == null) return '-';
+  return event.addedTime ? `${event.minute}+${event.addedTime}'` : `${event.minute}'`;
+}
+
+function formatWorldCupGoalScore(score) {
+  if (!score || (score.home == null && score.away == null)) return '';
+  return `${score.home ?? '-'}:${score.away ?? '-'}`;
+}
+
+function formatWorldCupLineupStatus(value) {
+  if (value === 'confirmed') return '确认首发';
+  if (value === 'projected') return '预计首发';
+  return '阵容';
+}
+
+function playerInitials(name) {
+  const text = String(name || '').trim();
+  if (!text) return '?';
+  const parts = text.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return text.slice(0, 2).toUpperCase();
 }
 
 function worldCupActualScoreFromEvent(event) {
@@ -2726,10 +2721,8 @@ function worldCupActualScoreFromEvent(event) {
 
 function formatWorldCupPredictionComparison(comparison) {
   if (!comparison) return '';
-  if (comparison.summary) return comparison.summary;
-  if (comparison.exactScore) return '比分完全命中。';
-  if (comparison.outcomeMatched) return `赛果方向命中，比分差 ${comparison.totalGoalError || 0} 球。`;
-  return `赛果方向未命中，比分差 ${comparison.totalGoalError || 0} 球。`;
+  if (comparison.outcomeMatched || comparison.exactScore) return '正确';
+  return '错误';
 }
 
 async function readWorldCupPredictionStream(response, onEvent) {
@@ -3172,12 +3165,12 @@ function WorldCupModelPredictionResult({ prediction, event }) {
         <div className="vd-wc-prediction-signal">
           <span>赔率观点</span>
           <strong>{formatMarketAgreement(bookmaker.agreement)}</strong>
-          <p>{localizeWorldCupText(bookmaker.summary || '暂无赔率数据。')}</p>
+          <p>{localizeWorldCupText(bookmaker.summary || '无赔率')}</p>
         </div>
         <div className="vd-wc-prediction-signal">
           <span>预测市场热度</span>
           <strong>{formatPolymarketStatus(polymarket.status)}</strong>
-          <p>{localizeWorldCupText(polymarket.summary || '暂无相关预测市场。')}</p>
+          <p>{localizeWorldCupText(polymarket.summary || '暂无预测市场')}</p>
         </div>
       </div>
       {alternatives.length > 0 && (
@@ -3595,6 +3588,7 @@ function ThemeToggle() {
 // =============================================================
 const COUNTRY_CODE_ZH = {
   MEX: '墨西哥', RSA: '南非', BRA: '巴西', ARG: '阿根廷', FRA: '法国',
+  CPV: '佛得角', CUW: '库拉索',
   GER: '德国', ESP: '西班牙', ENG: '英格兰', POR: '葡萄牙', NED: '荷兰',
   BEL: '比利时', CRO: '克罗地亚', JPN: '日本', KOR: '韩国', AUS: '澳大利亚',
   USA: '美国', CAN: '加拿大', MRC: '摩洛哥', MAR: '摩洛哥', SEN: '塞内加尔',
@@ -3636,6 +3630,8 @@ const COUNTRY_NAME_ZH = {
   'Honduras': '洪都拉斯', 'Ukraine': '乌克兰',
   'New Zealand': '新西兰', 'China': '中国', 'China PR': '中国',
   'Ivory Coast': '科特迪瓦', "Côte d'Ivoire": '科特迪瓦',
+  'Cape Verde': '佛得角', 'Cabo Verde': '佛得角',
+  Curaçao: '库拉索', Curacao: '库拉索',
 };
 
 function TeamLogo({ team, className, color }) {
@@ -4271,7 +4267,7 @@ function formatWorldCupHandicapNote() {
 }
 function formatWorldCupNoticeLabel(code) {
   return {
-    odds_missing: '暂无赔率',
+    odds_missing: '无赔率',
     odds_stale: '赔率过期',
     odds_partial: '赔率不完整',
     odds_conflict: '赔率分歧',
