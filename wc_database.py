@@ -749,8 +749,6 @@ def upsert_polymarket_events(
 ) -> dict[str, int]:
     from wc_polymarket import build_mapping_candidates
 
-    from wc_polymarket import _base_match_slug_from_event_slug
-
     teams = teams or []
     matches = matches or []
     seen = inserted = updated = unchanged = 0
@@ -761,7 +759,7 @@ def upsert_polymarket_events(
     _base_slug_matches: dict[str, set[str]] = {}
     for event in events:
         slug = str(event.get("slug") or "")
-        base = _base_match_slug_from_event_slug(slug)
+        base = _polymarket_base_match_slug(slug)
         if not base:
             continue
         if base != slug:
@@ -832,7 +830,7 @@ def upsert_polymarket_events(
                 upsert_market_mapping_candidate(conn, candidate)
             # Derivative events: inherit match mappings from the base event.
             slug = str(event.get("slug") or "")
-            base = _base_match_slug_from_event_slug(slug)
+            base = _polymarket_base_match_slug(slug)
             if base and base != slug:
                 for match_id in _base_slug_matches.get(base, set()):
                     upsert_market_mapping_candidate(conn, _derivative_mapping_candidate(market, match_id))
