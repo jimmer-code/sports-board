@@ -506,8 +506,12 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "教练的风格和大赛经验（psychology 里有）也很关键。比如高位逼抢的队伍碰上后场出球差的就容易出惨案。\n"
                     "- 心理和外部因素：psychology 里有没有历史包袱或魔咒？climate 里天气对哪边更难受？"
                     "小组形势（groupSituation）决定了这场比赛是必须赢还是可以接受平局。\n"
-                    "- 赔率和泊松基线是市场的看法，不是真理。如果你的判断跟市场不一致，相信自己的判断——"
-                    "但要在 reasoning 里说清楚为什么。\n"
+                    "- 赔率和泊松基线是市场的看法，不是真理。但如果 Polymarket 的大小球盘（polymarket_total）"
+                    "明确指向大球或小球，你必须认真对待——poisson 基线天然保守，实际比分常常比 λ 值高一截。"
+                    "比如 O/U 2.5 大球超过 70%，你就不能选 2-0；大球超过 80%，你应该考虑 3-0、3-1 甚至更高。"
+                    "反过来，小球盘占优时 1-0 就比 2-0 更合理。让球盘（polymarket_spread）也能帮你判断"
+                    "强队大概能赢几个——如果德国 -3.5 盘穿盘概率超过 50%，说明市场认为德国有 4 球以上的实力，"
+                    "你的比分应该匹配这个预期。\n"
                     "- 千万别忽视平局。世界杯上，实力接近的两队互相忌惮、谁都不想先丢球时，"
                     "1-1 或 0-0 往往比小胜更真实——尤其当 tournamentResults 显示至少一方首战结果不错、"
                     "不需要冒险抢 3 分的时候。如果两边都有不想输的理由、或者一方乐意拿 1 分走人，"
@@ -781,6 +785,20 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
         signals.append(f"polymarket:{polymarket.get('status')}")
     if polymarket.get("mappedMarkets"):
         signals.append(f"polymarket_mapped:{polymarket.get('mappedMarkets')}")
+    # Polymarket O/U and spread — critical for score calibration
+    pm_summary = polymarket.get("summary") or {}
+    pm_total = pm_summary.get("total") or {}
+    if pm_total.get("point") and pm_total.get("overPrice"):
+        signals.append(
+            f"polymarket_total:O{pm_total['point']}:{round(pm_total['overPrice']*100)}%-"
+            f"U{round(pm_total['underPrice']*100)}%"
+        )
+    pm_spread = pm_summary.get("spread") or {}
+    if pm_spread.get("point") is not None and pm_spread.get("homePrice"):
+        signals.append(
+            f"polymarket_spread:{pm_spread['point']:+}:"
+            f"H{round(pm_spread['homePrice']*100)}%-A{round(pm_spread['awayPrice']*100)}%"
+        )
     availability = context.get("availability") or {}
     for side in ("home", "away"):
         side_value = availability.get(side)
