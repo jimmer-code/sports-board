@@ -627,6 +627,7 @@ def _prediction_result_from_judgement(
         "primaryScore": ai_judgement["primaryScore"],
         "pickType": ai_judgement.get("pickType"),
         "reasoning": ai_judgement.get("reasoning") or [],
+        "hook": ai_judgement.get("hook") or "",
         "commonScript": common_script,
         "upsetScript": upset_script,
         "riskNotes": ai_judgement.get("riskNotes") or [],

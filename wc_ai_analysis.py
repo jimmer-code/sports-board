@@ -373,6 +373,7 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
         "upsetScore": upset,
         "pickType": pick_type,
         "reasoning": _clean_list(data.get("reasoning")),
+        "hook": _clean_text(data.get("hook")),
         "commonScript": common,
         "upsetScript": upset_script,
         "marketComparison": _clean_list(data.get("marketComparison")),
@@ -429,6 +430,7 @@ def _baseline_judgement(context: dict[str, Any], *, ai_status: str) -> dict[str,
             "AI 判断暂不可用，采用按赔率推算的基线比分。",
             f"基线从比分矩阵中选择了 {primary['label']}。",
         ],
+        "hook": "",
         "commonScript": _script_from_scoreline(baseline.get("primaryScoreline")),
         "upsetScript": _script_from_scoreline((upset_watch or {}).get("scoreline")) or _script_from_scoreline((baseline.get("alternativeScorelines") or [None])[0]),
         "marketComparison": [
@@ -530,9 +532,13 @@ def _score_judgement_payload(config: dict[str, Any], context: dict[str, Any], *,
                     "- 如果你基于球星实力、风格相克或大赛气质做判断，引用 ai_judgement:football_intuition 并简要说明。\n"
                     "- 禁止下注建议、保证性措辞（成定局、稳了、铁定、锁定胜局等）、投注指令、行动号召和自信百分比。\n"
                     "- 只输出一个你认为最可能发生的比分。不要给备选比分、不要给概率分布。\n"
+                    "- hook 是一句话看点，要说出这场比赛最值得关注的地方——可能是一个关键对位、"
+                    "一个冷门可能性、或一个数据上有趣的点。让中立球迷看了也想点进去看这场球。"
+                    "不要泛泛说「值得关注」，要具体到人或者战术细节。\n"
                     "\n"
                     "返回 JSON：headline（一句话观点）、primaryScore（X-Y 格式）、pickType（favorite/draw/upset）、"
                     "reasoning（2-3 句中文数组，必须引用至少一个具体信号）、citedSignals（引用的信号数组）、"
+                    "hook（一句话看点，让中立球迷也想看这场球）、"
                     "responsibleUseText（直接使用提供的值，不要改写）。"
                     "所有说明文字使用中文。"
                 ),
