@@ -390,7 +390,14 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
     cited = set(result["citedSignals"])
     if supplied_signals and not cited:
         raise _invalid_provider_response("AI 比分判断必须引用至少一个 SportsBoard 提供的信号。")
-    if cited and not cited.issubset(supplied_signals):
+    # Allow prefix matching: AI may cite "detailed_player:home" which matches
+    # "detailed_player:home:Rodri@ManCity".  Full-exact is too brittle since the
+    # model sees human-readable signal keys, not raw signal strings.
+    _unmatched = [
+        c for c in cited
+        if not any(s == c or s.startswith(c + ":") or s.startswith(c + "：") for s in supplied_signals)
+    ]
+    if _unmatched:
         raise AIAnalysisError(
             "unsafe_output",
             "AI 引用了一个 SportsBoard 未提供的信号。",

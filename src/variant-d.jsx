@@ -1815,7 +1815,7 @@ function WorldCupMatchIntel({ event }) {
         <div className="vd-wc-apifb-state">暂无首发或赛后回顾数据。</div>
       )}
 
-      {score && (
+      {score && event.status !== 'upcoming' && event.status !== 'scheduled' && (
         <div className="vd-wc-apifb-score">
           <span>{localizeWorldCupText(score.homeName || worldCupDetailTeamLabel(detail?.homeTeam, event.home))}</span>
           <strong>{score.home ?? '-'}</strong>
@@ -2320,26 +2320,11 @@ function WorldCupPolymarketPanel({ event }) {
   const hasData = probabilities || spread || total;
 
   if (state.status === 'loading') {
-    return (
-      <div className="vd-wc-poly vd-wc-poly-loading">
-        <div className="vd-eyebrow">Polymarket 预测市场</div>
-        <div className="vd-wc-poly-skeleton">
-          <div className="vd-wc-poly-skel-line" />
-          <div className="vd-wc-poly-skel-line vd-wc-poly-skel-short" />
-        </div>
-      </div>
-    );
+    return null;
   }
 
   if (state.status === 'failed' || !hasData) {
-    return (
-      <div className="vd-wc-poly vd-wc-poly-empty">
-        <div className="vd-eyebrow">Polymarket 预测市场</div>
-        <div className="vd-wc-poly-empty-text">
-          {state.error || '暂无预测市场数据。'}
-        </div>
-      </div>
-    );
+    return null;
   }
 
   const homeLabel = displayTeamName(event.home);
@@ -3144,7 +3129,6 @@ function WorldCupPredictionTeamFundamentals({ modelInputs, homeLabel, awayLabel 
             ? `世界杯 ${history.bestFinish}${history.appearances ? `（${history.appearances} 次参赛）` : ''}`
             : '暂无世界杯历史';
           const positionLines = _formatPositionGroups(squad.positionGroups, squad.positionCounts);
-          const recent = (profile.recentForm || []).slice(0, 2).join('；') || null;
           const styles = (profile.styleTags || []).slice(0, 3).join('、') || null;
           const injuries = (profile.injuries || []).slice(0, 2).join('、') || null;
           return (
@@ -3160,7 +3144,6 @@ function WorldCupPredictionTeamFundamentals({ modelInputs, homeLabel, awayLabel 
                   </li>
                 )}
                 {positionLines?.map((line) => <li key={line}>{line}</li>)}
-                {recent && <li>近期状态：{localizeWorldCupText(recent)}</li>}
                 {styles && <li>风格：{styles}</li>}
                 {injuries && <li>伤停：{injuries}</li>}
               </ul>
@@ -3176,9 +3159,6 @@ function WorldCupModelPredictionResult({ prediction, event }) {
   const primary = prediction.primaryScore || prediction.primaryScoreline;
   const baseline = prediction.baselineModel || {};
   const baselinePrimary = baseline.primaryScoreline || prediction.primaryScoreline;
-  const alternatives = baseline.alternativeScorelines || prediction.alternativeScorelines || [];
-  const bookmaker = prediction.bookmakerView || {};
-  const polymarket = prediction.polymarketView || {};
   const pickType = prediction.pickType || 'favorite';
   const awayLabel = displayTeamName(event.away);
   const homeLabel = displayTeamName(event.home);
@@ -3224,30 +3204,6 @@ function WorldCupModelPredictionResult({ prediction, event }) {
           <li>大小球：{prediction.totalGoalsLean?.lean === 'over_2_5' ? '倾向大球' : '倾向小球'} · 和赔率方向一致性 {formatMarketAgreement(prediction.marketAgreement?.level)}</li>
         </ul>
       </div>
-      <div className="vd-wc-prediction-signal-grid">
-        <div className="vd-wc-prediction-signal">
-          <span>赔率观点</span>
-          <strong>{formatMarketAgreement(bookmaker.agreement)}</strong>
-          <p>{localizeWorldCupText(bookmaker.summary || '无赔率')}</p>
-        </div>
-        <div className="vd-wc-prediction-signal">
-          <span>预测市场热度</span>
-          <strong>{formatPolymarketStatus(polymarket.status)}</strong>
-          <p>{localizeWorldCupText(polymarket.summary || '暂无预测市场')}</p>
-        </div>
-      </div>
-      {alternatives.length > 0 && (
-        <div className="vd-wc-prediction-alts">
-          <div className="vd-eyebrow">其他可能比分</div>
-          {alternatives.slice(0, 3).map((item) => (
-            <div key={item.label} className="vd-wc-prediction-alt">
-              <span className="vd-wc-prediction-alt-label">比分</span>
-              <span className="vd-wc-prediction-alt-score">{item.label}</span>
-              <span className="vd-wc-prediction-alt-prob">{formatPercent(item.probability)}</span>
-            </div>
-          ))}
-        </div>
-      )}
       {prediction.upsetWatch && (
         <div className="vd-wc-prediction-divergence">
           <strong>冷门关注</strong>
