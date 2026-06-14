@@ -376,9 +376,30 @@ def _sync_espn_lineups_and_tactics(conn, run_id: str) -> dict[str, Any]:
     }
 
 def _sync_polymarket_events(conn, run_id: str) -> dict[str, Any]:
-    from wc_polymarket import fetch_world_cup_events, normalize_gamma_events
+    from wc_polymarket import fetch_world_cup_events, normalize_gamma_events, fetch_event_by_slug
 
     raw_events = fetch_world_cup_events()
+    # Also fetch -more-markets derivative events for every discovered base event.
+    # Pagination may drop them, but they contain spread/total goals markets.
+    from wc_polymarket import _base_match_slug_from_event_slug
+    fetched_slugs = {str(e.get("slug") or "") for e in raw_events}
+    extra_events: list[dict[str, Any]] = []
+    for event in list(raw_events):
+        slug = str(event.get("slug") or "")
+        base = _base_match_slug_from_event_slug(slug)
+        if not base:
+            continue
+        for suffix in ("-more-markets",):
+            deriv_slug = base + suffix
+            if deriv_slug not in fetched_slugs:
+                try:
+                    deriv = fetch_event_by_slug(deriv_slug)
+                    if deriv:
+                        extra_events.append(deriv)
+                        fetched_slugs.add(deriv_slug)
+                except Exception:
+                    pass
+    raw_events.extend(extra_events)
     normalized_events = normalize_gamma_events(raw_events)
     payload_hash = None
     if raw_events:
