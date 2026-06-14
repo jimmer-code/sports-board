@@ -754,18 +754,23 @@ def upsert_polymarket_events(
     teams = teams or []
     matches = matches or []
     seen = inserted = updated = unchanged = 0
-    # Collect base-slug → match mappings from non-derivative events so
+    # Collect base-slug → match mappings from base events first, then
     # derivative events (-more-markets, -total-corners etc.) inherit them.
+    # Derivative markets don't mention team names, so we can't use
+    # build_mapping_candidates on them — we need the base-event mapping.
     _base_slug_matches: dict[str, set[str]] = {}
     for event in events:
         slug = str(event.get("slug") or "")
         base = _base_match_slug_from_event_slug(slug)
-        if not base or base == slug:
-            continue  # base event or unparseable
-        # Pre-compute: check which matches this derivative event could map to
+        if not base:
+            continue
+        if base != slug:
+            continue  # skip derivatives on first pass
+        # Base event: collect match mappings from its moneyline markets.
         for market in event.get("markets") or []:
             for candidate in build_mapping_candidates(market, teams=teams, matches=matches):
-                _base_slug_matches.setdefault(base, set()).add(candidate["targetId"])
+                if candidate["targetType"] == "match":
+                    _base_slug_matches.setdefault(base, set()).add(candidate["targetId"])
     for event in events:
         seen += 1
         existing = conn.execute("SELECT id FROM polymarket_events WHERE id = ?", (event["id"],)).fetchone()
