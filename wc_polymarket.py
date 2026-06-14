@@ -13,6 +13,8 @@ from wc_database import json_dumps, now_iso
 
 GAMMA_BASE_URL = "https://gamma-api.polymarket.com"
 CLOB_BASE_URL = "https://clob.polymarket.com"
+POLYMARKET_SPORTS_URL = "https://polymarket.com"
+POLYMARKET_GAMES_PATH = "/zh/sports/world-cup/games"
 HTTP_TIMEOUT = httpx.Timeout(12.0, connect=5.0)
 CLOB_HTTP_TIMEOUT = httpx.Timeout(4.0, connect=2.0)
 USER_AGENT = "SportsBoard/1.0 (+local read-only market data)"
@@ -29,6 +31,9 @@ TEAM_NAME_ALIASES = {
 MATCH_EVENT_SLUG_RE = re.compile(
     r"^fifwc-(?P<home>[a-z]+)-(?P<away>[a-z]+)-(?P<date>\d{4}-\d{2}-\d{2})(?P<suffix>-[a-z0-9-]+)?$"
 )
+BUILD_ID_RE = re.compile(r'"buildId"\s*:\s*"(build-[^"]+)"')
+BUILD_ID_CACHE: dict[str, Any] = {"value": None, "fetchedAt": 0.0}
+BUILD_ID_CACHE_TTL = 3600  # 1 hour
 
 
 class PolymarketProviderError(RuntimeError):
@@ -44,42 +49,200 @@ def polymarket_status() -> dict[str, Any]:
 
 
 def fetch_world_cup_events(*, limit: int = 200, max_pages: int = 40) -> list[dict[str, Any]]:
-    events_by_id: dict[str, dict[str, Any]] = {}
+    """Fetch World Cup match events from the Polymarket sports page Next.js API.
+
+    The legacy Gamma API (gamma-api.polymarket.com) only exposes a single
+    ``world-cup-winner`` event.  Individual match markets live on the
+    Polymarket sports page at ``/zh/sports/world-cup/games`` and are served
+    via the Next.js ``_next/data`` endpoint.  This function replaces the old
+    Gamma pagination loop with a two-step fetch:
+
+    1. Discover events via the list page (``games.json``).
+    2. Fetch each eventʼs detail JSON to get the full market list.
+
+    Results are returned in the same dict shape that the Gamma API used so
+    downstream normalization (``normalize_gamma_events``) works unchanged.
+    """
     with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
-        for page in range(max(1, max_pages)):
-            params = {
-                "limit": str(max(1, min(limit, 200))),
-                "offset": str(page * limit),
+        build_id = _get_build_id(client)
+        list_data = _fetch_sports_page_games(client, build_id)
+        schema_events = (
+            list_data.get("pageProps", {})
+            .get("collectionPageSchemaData", {})
+            .get("events", [])
+        )
+        if not isinstance(schema_events, list) or not schema_events:
+            return []
+
+        events: list[dict[str, Any]] = []
+        # Also fetch the tournament winner event from Gamma API (the only
+        # World Cup event it reliably returns).
+        gamma_events = _fetch_gamma_world_cup_events(client)
+        events.extend(gamma_events)
+
+        for schema_event in schema_events:
+            if not isinstance(schema_event, dict):
+                continue
+            slug = str(schema_event.get("slug") or "").strip()
+            if not slug:
+                continue
+            try:
+                detail = _fetch_sports_page_event_detail(client, build_id, slug)
+            except Exception:
+                detail = None
+            if detail and isinstance(detail, dict) and detail.get("markets"):
+                events.append(detail)
+            else:
+                # Fall back to the schema-level event (has 1 market only).
+                events.append(_schema_event_to_gamma_shape(schema_event))
+
+    return events
+
+
+def _get_build_id(client: httpx.Client) -> str:
+    """Extract the current Next.js build ID from the games page HTML.
+
+    The build ID is cached for *BUILD_ID_CACHE_TTL* seconds so repeated
+    calls inside a single sync window do not re-fetch the page.
+    """
+    now_sec = datetime.now(timezone.utc).timestamp()
+    cached = BUILD_ID_CACHE["value"]
+    if cached and (now_sec - BUILD_ID_CACHE["fetchedAt"]) < BUILD_ID_CACHE_TTL:
+        return cached
+    response = client.get(f"{POLYMARKET_SPORTS_URL}{POLYMARKET_GAMES_PATH}")
+    response.raise_for_status()
+    match = BUILD_ID_RE.search(response.text)
+    if not match:
+        raise PolymarketProviderError(
+            "Could not extract Next.js build ID from Polymarket sports page"
+        )
+    build_id = match.group(1)
+    BUILD_ID_CACHE["value"] = build_id
+    BUILD_ID_CACHE["fetchedAt"] = now_sec
+    return build_id
+
+
+def _fetch_sports_page_games(
+    client: httpx.Client,
+    build_id: str,
+) -> dict[str, Any]:
+    """Fetch the games list JSON from the Polymarket Next.js data endpoint."""
+    url = f"{POLYMARKET_SPORTS_URL}/_next/data/{build_id}/zh/sports/world-cup/games.json"
+    return _get_json(client, url, params={"locale": "zh", "league": "world-cup"})
+
+
+def _fetch_sports_page_event_detail(
+    client: httpx.Client,
+    build_id: str,
+    slug: str,
+) -> dict[str, Any] | None:
+    """Fetch a single eventʼs full market list from its Next.js detail JSON."""
+    url = f"{POLYMARKET_SPORTS_URL}/_next/data/{build_id}/zh/sports/world-cup/{slug}.json"
+    data = _get_json(client, url, params={
+        "locale": "zh",
+        "league": "world-cup",
+        "event": slug,
+    })
+    sports_event = data.get("pageProps", {}).get("sportsEvent")
+    return sports_event if isinstance(sports_event, dict) else None
+
+
+def _fetch_gamma_world_cup_events(
+    client: httpx.Client,
+) -> list[dict[str, Any]]:
+    """Fall back to the Gamma API for non-match events (e.g. tournament winner)."""
+    try:
+        data = _get_json(
+            client,
+            f"{GAMMA_BASE_URL}/events",
+            params={
+                "limit": "50",
                 "active": "true",
                 "closed": "false",
+                "tag": "worldcup",
+            },
+        )
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        event for event in data
+        if isinstance(event, dict) and _looks_world_cup_related(event)
+    ]
+
+
+def _schema_event_to_gamma_shape(schema_event: dict[str, Any]) -> dict[str, Any]:
+    """Convert a ``collectionPageSchemaData`` event stub into the shape that
+    ``normalize_gamma_events`` expects."""
+    markets = schema_event.get("markets") or []
+    return {
+        "id": str(schema_event.get("slug") or ""),
+        "slug": str(schema_event.get("slug") or ""),
+        "title": str(schema_event.get("title") or ""),
+        "description": "",
+        "category": "sports",
+        "startDate": str(schema_event.get("startDate") or ""),
+        "endDate": str(schema_event.get("startDate") or ""),
+        "active": True,
+        "closed": False,
+        "archived": False,
+        "liquidity": 0,
+        "volume": 0,
+        "openInterest": 0,
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+        "image": str(schema_event.get("image") or ""),
+        "markets": [
+            {
+                "id": str(m.get("question") or ""),
+                "question": str(m.get("question") or ""),
+                "slug": str(schema_event.get("slug") or ""),
+                "conditionId": "",
+                "endDate": str(schema_event.get("startDate") or ""),
+                "outcomes": list(m.get("outcomes") or []),
+                "outcomePrices": [str(p) for p in (m.get("outcomePrices") or [])],
+                "clobTokenIds": list(m.get("clobTokenIds") or []),
+                "active": True,
+                "closed": False,
+                "liquidity": 0,
+                "volume": 0,
             }
-            data = _get_json(client, f"{GAMMA_BASE_URL}/events", params=params)
-            if not isinstance(data, list) or not data:
-                break
-            for event in data:
-                if not isinstance(event, dict):
-                    continue
-                if _looks_world_cup_related(event):
-                    events_by_id[str(event.get("id") or event.get("slug"))] = event
-        existing_slugs = {str(event.get("slug") or "") for event in events_by_id.values()}
-        base_slugs = {
-            base_slug
-            for event in events_by_id.values()
-            for base_slug in [_base_match_slug_from_event_slug(str(event.get("slug") or ""))]
-            if base_slug and base_slug not in existing_slugs
-        }
-        for slug in sorted(base_slugs):
-            data = _get_json(client, f"{GAMMA_BASE_URL}/events", params={"slug": slug})
-            if isinstance(data, list) and data and isinstance(data[0], dict):
-                event = data[0]
-                if _looks_world_cup_related(event):
-                    events_by_id[str(event.get("id") or event.get("slug"))] = event
-    return list(events_by_id.values())
+            for m in (markets if isinstance(markets, list) else [])
+            if isinstance(m, dict)
+        ],
+    }
 
 
 def fetch_event_by_slug(slug: str) -> dict[str, Any] | None:
+    """Fetch a single Polymarket event by slug.
+
+    Tries the sports-page Next.js API first (which carries the full market
+    list for World Cup matches), then falls back to the legacy Gamma API.
+    """
+    # Derivative slugs (-more-markets, -halftime-result, etc.) are not
+    # separate pages on the sports site — the base event already bundles
+    # all markets.  Skip them early.
+    base = _base_match_slug_from_event_slug(str(slug or ""))
+    lookup_slug = base if base else str(slug or "").strip()
+    if not lookup_slug:
+        return None
+
     with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
-        data = _get_json(client, f"{GAMMA_BASE_URL}/events", params={"slug": slug})
+        # 1) Try the sports-page detail endpoint
+        try:
+            build_id = _get_build_id(client)
+            detail = _fetch_sports_page_event_detail(client, build_id, lookup_slug)
+            if detail:
+                return detail
+        except Exception:
+            pass
+
+        # 2) Fall back to Gamma API
+        try:
+            data = _get_json(client, f"{GAMMA_BASE_URL}/events", params={"slug": lookup_slug})
+        except Exception:
+            data = _get_json(client, f"{GAMMA_BASE_URL}/events", params={"slug": str(slug or "")})
+
     if isinstance(data, list) and data:
         event = data[0]
         return event if isinstance(event, dict) else None
@@ -198,7 +361,7 @@ def classify_market_category(text: str) -> str:
         return "other"
     if re.search(r"\b(exact|correct)\s+score\b|\bscoreline\b", value):
         return "exact_score"
-    if re.search(r"\bo/u\b|\bover/under\b|\btotal\b|\btotal corners\b", value):
+    if re.search(r"\bo[ /]*u\b|\bover[ /]*under\b|\btotal\b|\btotal corners\b", value):
         return "total"
     if re.search(r"\bspread\s*:?\b|\(\s*[+-]?\d+(?:\.5)?\s*\)", value):
         return "spread"
@@ -211,6 +374,8 @@ def classify_market_category(text: str) -> str:
     if re.search(r"\b(round of 16|last 16|knockout|advance|qualify|reach)\b", value):
         return "advance_round_of_16"
     if re.search(r"\b(beat|defeat|match winner|moneyline|win against|will\s+\w+\s+win)\b", value):
+        return "match_winner"
+    if re.search(r"\bdraw\b|\btie\b", value):
         return "match_winner"
     return "other"
 
@@ -447,6 +612,28 @@ def _normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", value.lower())).strip()
 
 
+def _team_names_from_title(title: str) -> tuple[str, str] | None:
+    """Extract (home, away) normalized team names from a match title.
+
+    Supports both English ("Germany vs. Curaçao") and Chinese ("瑞典vs突尼斯")
+    formats.
+    """
+    text = str(title or "").strip()
+    if not text:
+        return None
+    # Try " vs. " / " vs " / "vs." / "vs" split first (English).
+    for sep in (" vs. ", " vs ", " vs.", "vs."):
+        parts = text.split(sep, 1)
+        if len(parts) == 2:
+            return _normalize_text(parts[0]), _normalize_text(parts[1])
+    # Try Chinese "vs" (no spaces, with or without dot).
+    # "瑞典vs突尼斯" → split on "vs" that is surrounded by non-space chars.
+    match = re.match(r"(.+?)vs\.?(.+)", text)
+    if match:
+        return _normalize_text(match.group(1)), _normalize_text(match.group(2))
+    return None
+
+
 def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
     """Derive 1X2 (home / draw / away) probabilities from the three moneyline markets.
 
@@ -460,41 +647,75 @@ def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
 
     home_win = draw = away_win = None
     home_market = draw_market = away_market = None
+
+    # Try to get team names from the eventʼs ``teams`` field (Gamma API) or
+    # from the event title (sports page API: "Germany vs. Curaçao").
     teams = event.get("teams") or []
     home_team = next((t for t in teams if t.get("ordering") == "home"), None)
     away_team = next((t for t in teams if t.get("ordering") == "away"), None)
     home_name = _normalize_text(str(home_team.get("name") or home_team.get("abbreviation") or "")) if home_team else ""
     away_name = _normalize_text(str(away_team.get("name") or away_team.get("abbreviation") or "")) if away_team else ""
 
+    if not home_name or not away_name:
+        # Fall back to the event title / slug
+        title_names = _team_names_from_title(
+            str(event.get("title") or event.get("slug") or "")
+        )
+        if title_names:
+            home_name = home_name or title_names[0]
+            away_name = away_name or title_names[1]
+
+    # Collect ALL match-winner candidates; prefer the ones that carry a
+    # date (the real moneyline) over derived / exotic winners.
+    candidates: list[dict[str, Any]] = []
     for market in markets:
         question = _normalize_text(str(market.get("question") or ""))
         sports_market_type = _string_or_none(market.get("sportsMarketType"))
         category = _category_from_sports_market_type(sports_market_type) or classify_market_category(question)
-        if category != "match_winner":
+        if category not in {"match_winner", "draw_no_bet"}:
             continue
         outcomes = _parse_array(market.get("outcomes"))
         prices = [_float_or_none(p) for p in _parse_array(market.get("outcomePrices"))]
         yes_price = prices[0] if prices else _float_or_none(market.get("lastTradePrice"))
         if yes_price is None:
             continue
+        # Is this a "true" moneyline (contains a date)?
+        has_date = bool(re.search(r"\d{4}-\d{2}-\d{2}", str(market.get("question") or "")))
+        candidates.append({
+            "question": question,
+            "raw_question": str(market.get("question") or ""),
+            "yes_price": yes_price,
+            "has_date": has_date,
+            "market": market,
+        })
+
+    # Sort: prefer date-carrying (real moneyline) markets first.
+    candidates.sort(key=lambda c: (not c["has_date"], c["yes_price"]))
+
+    for c in candidates:
+        question = c["question"]
+        yes_price = c["yes_price"]
         # Heuristic: the draw market explicitly mentions "draw".
-        if "draw" in question:
-            draw = yes_price
-            draw_market = market
+        if "draw" in question or "tie" in question:
+            if draw is None:
+                draw = yes_price
+                draw_market = c["market"]
             continue
         # Assign to home/away by team name presence.
         if home_name and home_name in question:
-            home_win = yes_price
-            home_market = market
+            if home_win is None:
+                home_win = yes_price
+                home_market = c["market"]
         elif away_name and away_name in question:
-            away_win = yes_price
-            away_market = market
+            if away_win is None:
+                away_win = yes_price
+                away_market = c["market"]
         elif home_win is None:
             home_win = yes_price
-            home_market = market
+            home_market = c["market"]
         elif away_win is None:
             away_win = yes_price
-            away_market = market
+            away_market = c["market"]
 
     if home_win is None and draw is None and away_win is None:
         return None
@@ -554,60 +775,119 @@ def build_match_signal_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     for event in events:
         all_markets.extend(event.get("markets") or [])
 
-    # Spreads: pick the main line with the highest combined liquidity.
-    spread_markets = [m for m in all_markets if (m.get("sportsMarketType") or classify_market_category(str(m.get("question") or ""))) == "spread"]
-    spread = None
+    # Spreads: collect all lines, pair home/away at the same absolute point,
+    # rank by combined volume, and expose the top 3.
+    spread_markets = [
+        m for m in all_markets
+        if (_category_from_sports_market_type(m.get("sportsMarketType"))
+            or classify_market_category(str(m.get("question") or ""))) == "spread"
+    ]
+    top_spreads: list[dict[str, Any]] = []
     if spread_markets:
-        def spread_liquidity(m: dict[str, Any]) -> float:
-            return _float_or_none(m.get("liquidityNum") or m.get("liquidity")) or 0.0
-        main = max(spread_markets, key=spread_liquidity)
-        title = str(main.get("groupItemTitle") or main.get("question") or "")
-        point_match = re.search(r"\(\s*([+-]?\d+(?:\.5)?)\s*\)", title)
-        point = _float_or_none(point_match.group(1)) if point_match else None
-        outcomes = _parse_array(main.get("outcomes"))
-        prices = [_float_or_none(p) for p in _parse_array(main.get("outcomePrices"))]
-        spread = {
-            "point": point,
-            "label": title,
-            "homePrice": prices[0] if len(prices) > 0 else None,
-            "awayPrice": prices[1] if len(prices) > 1 else None,
-            "homeOutcome": str(outcomes[0]) if len(outcomes) > 0 else None,
-            "awayOutcome": str(outcomes[1]) if len(outcomes) > 1 else None,
-            "liquidity": _float_or_none(main.get("liquidityNum") or main.get("liquidity")),
-        }
+        # Group by absolute point value (e.g. 1.5, 2.5, 3.5).
+        by_point: dict[float, list[dict[str, Any]]] = {}
+        for m in spread_markets:
+            title = str(m.get("groupItemTitle") or m.get("question") or "")
+            pm = re.search(r"\(\s*([+-]?\d+(?:\.5)?)\s*\)", title)
+            point = abs(_float_or_none(pm.group(1)) or 0) if pm else None
+            if point is None:
+                continue
+            by_point.setdefault(point, []).append(m)
 
-    # Totals: prefer O/U 2.5 goals, otherwise the most liquid goals total.
-    # Exclude non-goals markets (corners, cards, bookings, shots, tackles etc.)
+        def _market_volume(m: dict[str, Any]) -> float:
+            return _float_or_none(m.get("volume")) or _float_or_none(m.get("liquidityNum") or m.get("liquidity")) or 0.0
+
+        ranked_lines: list[tuple[float, float, list[dict[str, Any]]]] = []
+        for point, markets in by_point.items():
+            combined_vol = sum(_market_volume(m) for m in markets)
+            ranked_lines.append((combined_vol, point, markets))
+        ranked_lines.sort(reverse=True)
+
+        for combined_vol, point, markets in ranked_lines[:3]:
+            # Find the market where the named team gives the goals (negative point).
+            # This is the "favorite" side for this line.
+            fav_market = None
+            for m in markets:
+                title = str(m.get("groupItemTitle") or m.get("question") or "")
+                pm = re.search(r"\(\s*([+-]?\d+(?:\.5)?)\s*\)", title)
+                m_point = _float_or_none(pm.group(1)) if pm else None
+                if m_point is not None and m_point < 0:
+                    fav_market = m
+                    break
+            if fav_market is None:
+                fav_market = markets[0]
+
+            fav_title = str(fav_market.get("groupItemTitle") or fav_market.get("question") or "")
+            fav_outcomes = _parse_array(fav_market.get("outcomes"))
+            fav_prices = [_float_or_none(p) for p in _parse_array(fav_market.get("outcomePrices"))]
+
+            favorite_team = str(fav_outcomes[0]) if fav_outcomes else "Favorite"
+            underdog_team = str(fav_outcomes[1]) if len(fav_outcomes) > 1 else "Underdog"
+            favorite_price = fav_prices[0] if fav_prices else None
+            # The underdog covering +X ≈ 1 − favorite covering −X (the "No" side).
+            underdog_price = fav_prices[1] if len(fav_prices) > 1 else (
+                round(1 - favorite_price, 4) if favorite_price is not None else None
+            )
+
+            top_spreads.append({
+                "point": -point,
+                "pointDisplay": f"±{point:g}",
+                "favoriteOutcome": favorite_team,
+                "favoritePrice": favorite_price,
+                "underdogOutcome": underdog_team,
+                "underdogPrice": underdog_price,
+                "combinedVolume": combined_vol,
+                "label": f"Spread ±{point:g}",
+            })
+
+    # Primary spread = the highest-volume line.
+    spread = top_spreads[0] if top_spreads else None
+    # Remove primary from the list (secondary spreads).
+    secondary_spreads = top_spreads[1:] if len(top_spreads) > 1 else []
+
+    # Totals: rank by volume (no 2.5 preference), expose top 3.
     _NON_GOALS_TOTAL_WORDS = {"corner", "corners", "card", "cards", "booking", "bookings", "shot", "shots", "tackle", "tackles", "foul", "fouls", "offsides", "throw", "goal kick", "save", "saves"}
     def _is_goals_total(m: dict[str, Any]) -> bool:
         title = _normalize_text(str(m.get("groupItemTitle") or m.get("question") or ""))
         return not any(w in title for w in _NON_GOALS_TOTAL_WORDS)
+
     total_markets = [
         m for m in all_markets
-        if (m.get("sportsMarketType") or classify_market_category(str(m.get("question") or ""))) == "total"
+        if (_category_from_sports_market_type(m.get("sportsMarketType"))
+            or classify_market_category(str(m.get("question") or ""))) == "total"
         and _is_goals_total(m)
     ]
-    total = None
+    top_totals: list[dict[str, Any]] = []
     if total_markets:
-        def total_key(m: dict[str, Any]) -> tuple[float, float]:
+        def _market_volume_total(m: dict[str, Any]) -> float:
+            return _float_or_none(m.get("volume")) or _float_or_none(m.get("liquidityNum") or m.get("liquidity")) or 0.0
+
+        # Deduplicate by point line — keep the highest-volume market per line.
+        by_total_point: dict[float, dict[str, Any]] = {}
+        for m in total_markets:
             title = str(m.get("groupItemTitle") or m.get("question") or "")
-            point_match = re.search(r"o/u\s*(\d+(?:\.5)?)", _normalize_text(title))
-            point = _float_or_none(point_match.group(1)) if point_match else 99.0
-            # Prefer 2.5, then by liquidity.
-            return (abs(point - 2.5), -(_float_or_none(m.get("liquidityNum") or m.get("liquidity")) or 0.0))
-        main = min(total_markets, key=total_key)
-        title = str(main.get("groupItemTitle") or main.get("question") or "")
-        point_match = re.search(r"o/u\s*(\d+(?:\.5)?)", _normalize_text(title))
-        point = _float_or_none(point_match.group(1)) if point_match else None
-        outcomes = _parse_array(main.get("outcomes"))
-        prices = [_float_or_none(p) for p in _parse_array(main.get("outcomePrices"))]
-        total = {
-            "point": point,
-            "label": title,
-            "overPrice": prices[0] if len(prices) > 0 else None,
-            "underPrice": prices[1] if len(prices) > 1 else None,
-            "liquidity": _float_or_none(main.get("liquidityNum") or main.get("liquidity")),
-        }
+            pm = re.search(r"o\s*/\s*u\s*(\d+(?:\.\d+)?)", title, re.IGNORECASE)
+            point = _float_or_none(pm.group(1)) if pm else None
+            if point is None:
+                continue
+            if point not in by_total_point or _market_volume_total(m) > _market_volume_total(by_total_point[point]):
+                by_total_point[point] = m
+
+        ranked_totals = sorted(by_total_point.items(), key=lambda kv: _market_volume_total(kv[1]), reverse=True)
+
+        for point, m in ranked_totals[:3]:
+            outcomes = _parse_array(m.get("outcomes"))
+            prices = [_float_or_none(p) for p in _parse_array(m.get("outcomePrices"))]
+            top_totals.append({
+                "point": point,
+                "overPrice": prices[0] if len(prices) > 0 else None,
+                "underPrice": prices[1] if len(prices) > 1 else None,
+                "volume": _market_volume_total(m),
+                "label": str(m.get("groupItemTitle") or m.get("question") or ""),
+            })
+
+    total = top_totals[0] if top_totals else None
+    secondary_totals = top_totals[1:] if len(top_totals) > 1 else []
 
     return {
         "status": "available" if probabilities else "no_moneyline",
@@ -621,6 +901,8 @@ def build_match_signal_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         } if probabilities else None,
         "spread": spread,
         "total": total,
+        "secondarySpreads": secondary_spreads,
+        "secondaryTotals": secondary_totals,
         "sourceUrl": f"https://polymarket.com/event/{base_event.get('slug')}",
     }
 

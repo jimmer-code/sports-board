@@ -1,5 +1,9 @@
+import hashlib
 import json
 import os
+import re
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -345,13 +349,107 @@ def api_world_cup_prediction_stream(match_id):
 @app.route("/api/world-cup/matches/<match_id>/polymarket")
 def api_world_cup_polymarket(match_id):
     from wc_database import get_connection, initialize_database, list_polymarket_signals
+    from wc_polymarket import (
+        build_match_signal_summary,
+        fetch_world_cup_events,
+        group_events_by_match,
+    )
+    from sports_sources import find_world_cup_event_by_id
 
     initialize_database()
-    with get_connection() as conn:
-        payload = list_polymarket_signals(conn, match_id)
-    if payload.get("status") == "match_not_found":
-        return jsonify(_wc_contract_error("not_found", "World Cup match was not found.", retryable=False)), 404
+
+    # ── 2-hour file cache ──
+    cache_key = f"polymarket_summary_{match_id}"
+    POLY_CACHE_TTL = 2 * 3600
+    cached = _read_poly_cache(cache_key)
+    if cached and _cache_age_seconds(cached) <= POLY_CACHE_TTL:
+        payload = cached["data"]
+        payload.setdefault("_cache", {})["age"] = int(_cache_age_seconds(cached))
+        return jsonify(_wc_contract_response({"polymarket": payload}))
+
+    payload: dict[str, Any] = {"status": "no_mapped_markets", "signals": [], "candidates": [], "summary": None}
+
+    # 1) Try live Polymarket sports-page data first.
+    try:
+        raw_events = fetch_world_cup_events()
+        groups = group_events_by_match(raw_events)
+        espn_event = find_world_cup_event_by_id(match_id)
+        match_slug = None
+        if espn_event:
+            home_code = (espn_event.get("homeTeam") or {}).get("code", "").lower()
+            away_code = (espn_event.get("awayTeam") or {}).get("code", "").lower()
+            for key in groups:
+                if home_code and home_code in key and away_code and away_code in key:
+                    match_slug = key
+                    break
+            if not match_slug:
+                home_name = _norm((espn_event.get("homeTeam") or {}).get("name", ""))
+                away_name = _norm((espn_event.get("awayTeam") or {}).get("name", ""))
+                for key, evts in groups.items():
+                    title = _norm(evts[0].get("title", "")) if evts else ""
+                    if home_name and home_name in title and away_name and away_name in title:
+                        match_slug = key
+                        break
+
+        if match_slug and match_slug in groups:
+            summary = build_match_signal_summary(groups[match_slug])
+            payload["summary"] = summary
+            payload["status"] = "live_sports_page"
+    except Exception:
+        pass  # fall back to DB
+
+    # 2) Fall back to DB-synced data if live fetch failed.
+    if payload["summary"] is None:
+        with get_connection() as conn:
+            db_payload = list_polymarket_signals(conn, match_id)
+        payload.update(db_payload)
+
+    # ── Write cache before returning ──
+    if payload.get("summary") is not None:
+        _write_poly_cache(cache_key, payload, POLY_CACHE_TTL)
+
+    if payload.get("status") in ("match_not_found", "no_mapped_markets") and payload["summary"] is None:
+        return jsonify(_wc_contract_error("not_found", "World Cup match has no Polymarket data.", retryable=True)), 404
     return jsonify(_wc_contract_response({"polymarket": payload}))
+
+
+POLY_CACHE_DIR = Path(__file__).resolve().parent / "cache"
+
+
+def _poly_cache_path(key: str) -> Path:
+    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+    safe = re.sub(r"[^a-zA-Z0-9_.-]+", "_", key)
+    return POLY_CACHE_DIR / f"poly_{safe}_{digest}.json"
+
+
+def _read_poly_cache(key: str) -> dict[str, Any] | None:
+    path = _poly_cache_path(key)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _write_poly_cache(key: str, data: Any, ttl: int) -> None:
+    POLY_CACHE_DIR.mkdir(exist_ok=True)
+    path = _poly_cache_path(key)
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(
+        json.dumps({"createdAt": time.time(), "ttl": ttl, "data": data}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
+def _cache_age_seconds(payload: dict[str, Any]) -> float:
+    return time.time() - float(payload.get("createdAt", 0))
+
+
+def _norm(value: str) -> str:
+    import re
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (value or "").lower())).strip()
 
 
 @app.route("/api/world-cup/matches/<match_id>/prediction/explanation")

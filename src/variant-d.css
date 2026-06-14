@@ -2690,33 +2690,108 @@ a { color: inherit; text-decoration: none; }
   background: linear-gradient(90deg, var(--bar-pink), var(--bar-pink-soft));
 }
 .vd-wc-2way-seg-under { background: var(--border-strong, var(--border-default)); opacity: 0.55; }
-.vd-wc-poly-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
+/* ── Polymarket compact line rows (spreads & totals) ── */
+.vd-poly-line {
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle, rgba(128,128,128,0.15));
 }
-.vd-wc-poly-line-val {
-  color: var(--text-primary);
-  font-weight: 800;
+.vd-poly-line[data-primary] {
+  border-top: none;
+  padding-top: 2px;
+}
+.vd-poly-line-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.vd-poly-line-side {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.vd-wc-poly-line-odds {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--accent);
-  font-weight: 900;
-  flex: 0 0 auto;
+.vd-poly-line-left { text-align: left; flex: 1; }
+.vd-poly-line-right { text-align: right; flex: 1; }
+
+/* Team names */
+.vd-poly-line-team {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.01em;
 }
-.vd-wc-poly-line-sep { color: var(--text-tertiary); font-weight: 500; }
-.vd-wc-poly-line-sub {
-  color: var(--text-tertiary);
+.vd-poly-line[data-primary] .vd-poly-line-team {
   font-size: 11px;
+  font-weight: 700;
+}
+
+/* The big line number */
+.vd-poly-line-hcap {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex: 0 0 auto;
+  padding: 0 8px;
+}
+.vd-poly-line-hcap-num {
+  font-size: 15px;
+  font-weight: 900;
+  color: var(--text-primary);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.vd-poly-line[data-primary] .vd-poly-line-hcap-num {
+  font-size: 18px;
+}
+.vd-poly-line-hcap-plus {
+  color: var(--text-tertiary);
+  font-weight: 700;
+}
+.vd-poly-line-hcap-total {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--text-primary);
+}
+.vd-poly-line[data-primary] .vd-poly-line-hcap-total {
+  font-size: 15px;
+}
+
+/* Percentage row */
+.vd-poly-line-pcts {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+.vd-poly-line[data-primary] .vd-poly-line-pcts {
+  font-size: 12.5px;
+}
+
+/* Bar — reuse the app's blue/pink scheme: left=blue, right=pink */
+.vd-poly-line-bar {
+  display: flex;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 3px;
+  gap: 2px;
+  background: var(--border-subtle, rgba(128,128,128,0.12));
+}
+.vd-poly-line-bar-fill {
+  display: block;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+.vd-poly-line-bar-fill:first-child {
+  border-radius: 2px 0 0 2px;
+  background: linear-gradient(90deg, var(--bar-blue), var(--bar-blue-soft));
+}
+.vd-poly-line-bar-fill:last-child {
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(90deg, var(--bar-pink), var(--bar-pink-soft));
+}
+.vd-poly-line[data-primary] .vd-poly-line-bar {
+  height: 5px;
 }
 .vd-wc-poly-link {
   display: inline-flex;

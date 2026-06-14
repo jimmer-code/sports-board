@@ -1358,10 +1358,6 @@ function DetailPanel({ event, onClose, scheduleContext }) {
                 <div className="vd-dp-block vd-dp-block-odds">
                   <WorldCupAnalysisPanel event={event} color={color} />
                 </div>
-                {/* "赔率仅供参考，不构成操作建议。" disclaimer footnote removed — UI cleanup per user. */}
-                <div className="vd-dp-block vd-dp-block-prediction">
-                  <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
-                </div>
                 <div className="vd-dp-block vd-dp-block-match-intel">
                   <WorldCupMatchIntel event={event} />
                 </div>
@@ -1822,16 +1818,6 @@ function WorldCupMatchIntel({ event }) {
       {state.status === 'failed' && <div className="vd-wc-apifb-state vd-wc-apifb-state-error">{state.error}</div>}
       {state.status === 'success' && !hasLineups && !hasRecap && (
         <div className="vd-wc-apifb-state">暂无首发或赛后回顾数据。</div>
-      )}
-
-      {score && event.status !== 'upcoming' && event.status !== 'scheduled' && (
-        <div className="vd-wc-apifb-score">
-          <span>{localizeWorldCupText(score.homeName || worldCupDetailTeamLabel(detail?.homeTeam, event.home))}</span>
-          <strong>{score.home ?? '-'}</strong>
-          <span className="vd-wc-apifb-score-sep">:</span>
-          <strong>{score.away ?? '-'}</strong>
-          <span>{localizeWorldCupText(score.awayName || worldCupDetailTeamLabel(detail?.awayTeam, event.away))}</span>
-        </div>
       )}
 
       {topPlayers.length > 0 && (
@@ -2326,7 +2312,24 @@ function WorldCupPolymarketPanel({ event }) {
   const probabilities = summary?.probabilities;
   const spread = summary?.spread;
   const total = summary?.total;
+  const secondarySpreads = summary?.secondarySpreads;
+  const secondaryTotals = summary?.secondaryTotals;
   const hasData = probabilities || spread || total;
+
+  const homeLabel = displayTeamName(event.home);
+  const awayLabel = displayTeamName(event.away);
+
+  // Map a Polymarket English outcome name to the Chinese display name.
+  const localName = (raw) => {
+    const r = (raw || '').toLowerCase();
+    const hName = (event.home?.name || '').toLowerCase();
+    const hCode = (event.home?.code || '').toLowerCase();
+    const aName = (event.away?.name || '').toLowerCase();
+    const aCode = (event.away?.code || '').toLowerCase();
+    if (r && (r === hName || r === hCode || hName.includes(r) || r.includes(hName))) return homeLabel;
+    if (r && (r === aName || r === aCode || aName.includes(r) || r.includes(aName))) return awayLabel;
+    return raw;
+  };
 
   if (state.status === 'loading') {
     return null;
@@ -2335,9 +2338,6 @@ function WorldCupPolymarketPanel({ event }) {
   if (state.status === 'failed' || !hasData) {
     return null;
   }
-
-  const homeLabel = displayTeamName(event.home);
-  const awayLabel = displayTeamName(event.away);
 
   return (
     <div className="vd-wc-poly">
@@ -2367,43 +2367,49 @@ function WorldCupPolymarketPanel({ event }) {
         </div>
       )}
 
+      {/* ── 让球盘 (all lines) ── */}
       {spread && spread.point != null && (
         <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">
-            让球盘
-            <span className="vd-wc-odds-section-meta">
-              {homeLabel} {formatSignedNumber(spread.point)} / {awayLabel} {formatSignedNumber(-spread.point)}
-            </span>
-          </div>
-          <WorldCupCompactOutcomeRows
-            event={event}
-            market={{
-              marketType: 'handicap',
-              outcomes: [
-                { outcomeKey: 'home', label: homeLabel, medianNoVigProbability: spread.homePrice },
-                { outcomeKey: 'away', label: awayLabel, medianNoVigProbability: spread.awayPrice },
-              ],
-            }}
+          <div className="vd-wc-poly-section-title">让球盘</div>
+          <PolymarketSpreadLine
+            fav={localName(spread.favoriteOutcome) || homeLabel}
+            dog={localName(spread.underdogOutcome) || awayLabel}
+            point={spread.point}
+            favPct={spread.favoritePrice ?? spread.homePrice}
+            dogPct={spread.underdogPrice ?? spread.awayPrice}
+            primary
           />
+          {secondarySpreads && secondarySpreads.map((ss, i) => (
+            <PolymarketSpreadLine
+              key={i}
+              fav={localName(ss.favoriteOutcome)}
+              dog={localName(ss.underdogOutcome)}
+              point={ss.point}
+              favPct={ss.favoritePrice}
+              dogPct={ss.underdogPrice}
+            />
+          ))}
         </div>
       )}
 
+      {/* ── 大小球 (all lines) ── */}
       {total && total.point != null && (
         <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">
-            大小球
-            <span className="vd-wc-odds-section-meta">O/U {total.point}</span>
-          </div>
-          <WorldCupCompactOutcomeRows
-            event={event}
-            market={{
-              marketType: 'total_goals',
-              outcomes: [
-                { outcomeKey: 'over', label: `大 ${total.point}球`, medianNoVigProbability: total.overPrice },
-                { outcomeKey: 'under', label: `小 ${total.point}球`, medianNoVigProbability: total.underPrice },
-              ],
-            }}
+          <div className="vd-wc-poly-section-title">大小球</div>
+          <PolymarketTotalLine
+            point={total.point}
+            overPct={total.overPrice}
+            underPct={total.underPrice}
+            primary
           />
+          {secondaryTotals && secondaryTotals.map((st, i) => (
+            <PolymarketTotalLine
+              key={i}
+              point={st.point}
+              overPct={st.overPrice}
+              underPct={st.underPrice}
+            />
+          ))}
         </div>
       )}
 
@@ -2413,6 +2419,68 @@ function WorldCupPolymarketPanel({ event }) {
           <ArrowIcon />
         </a>
       )}
+    </div>
+  );
+}
+
+/* ── Compact Polymarket line components ── */
+
+function PolymarketSpreadLine({ fav, dog, point, favPct, dogPct, primary }) {
+  const abs = Math.abs(point);
+  const favW = `${Math.round((favPct || 0) * 100)}%`;
+  const dogW = `${Math.round((dogPct || 0) * 100)}%`;
+  const favIsBigger = (favPct || 0) >= (dogPct || 0);
+  return (
+    <div className="vd-poly-line" data-primary={primary ? '' : undefined}>
+      <div className="vd-poly-line-row">
+        <span className="vd-poly-line-side vd-poly-line-left">
+          <span className="vd-poly-line-team">{fav}</span>
+        </span>
+        <span className="vd-poly-line-hcap">
+          <span className="vd-poly-line-hcap-num">−{abs}</span>
+          <span className="vd-poly-line-hcap-num vd-poly-line-hcap-plus">+{abs}</span>
+        </span>
+        <span className="vd-poly-line-side vd-poly-line-right">
+          <span className="vd-poly-line-team">{dog}</span>
+        </span>
+      </div>
+      <div className="vd-poly-line-row vd-poly-line-pcts">
+        <span className="vd-poly-line-side vd-poly-line-left">{formatPercent(favPct)}</span>
+        <span className="vd-poly-line-side vd-poly-line-right">{formatPercent(dogPct)}</span>
+      </div>
+      <div className="vd-poly-line-bar">
+        <span className={`vd-poly-line-bar-fill${favIsBigger ? ' vd-poly-line-bar-strong' : ''}`} style={{ width: favW }} />
+        <span className={`vd-poly-line-bar-fill${!favIsBigger ? ' vd-poly-line-bar-strong' : ''}`} style={{ width: dogW }} />
+      </div>
+    </div>
+  );
+}
+
+function PolymarketTotalLine({ point, overPct, underPct, primary }) {
+  const overW = `${Math.round((overPct || 0) * 100)}%`;
+  const underW = `${Math.round((underPct || 0) * 100)}%`;
+  const overIsBigger = (overPct || 0) >= (underPct || 0);
+  return (
+    <div className="vd-poly-line" data-primary={primary ? '' : undefined}>
+      <div className="vd-poly-line-row">
+        <span className="vd-poly-line-side vd-poly-line-left">
+          <span className="vd-poly-line-team">大 {point} 球</span>
+        </span>
+        <span className="vd-poly-line-hcap">
+          <span className="vd-poly-line-hcap-num vd-poly-line-hcap-total">{point}球</span>
+        </span>
+        <span className="vd-poly-line-side vd-poly-line-right">
+          <span className="vd-poly-line-team">小 {point} 球</span>
+        </span>
+      </div>
+      <div className="vd-poly-line-row vd-poly-line-pcts">
+        <span className="vd-poly-line-side vd-poly-line-left">{formatPercent(overPct)}</span>
+        <span className="vd-poly-line-side vd-poly-line-right">{formatPercent(underPct)}</span>
+      </div>
+      <div className="vd-poly-line-bar">
+        <span className={`vd-poly-line-bar-fill${overIsBigger ? ' vd-poly-line-bar-strong' : ''}`} style={{ width: overW }} />
+        <span className={`vd-poly-line-bar-fill${!overIsBigger ? ' vd-poly-line-bar-strong' : ''}`} style={{ width: underW }} />
+      </div>
     </div>
   );
 }
