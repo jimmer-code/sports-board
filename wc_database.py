@@ -1606,10 +1606,14 @@ def _build_polymarket_summary(
             "liquidity": _float_or_none(main["liquidity"]),
         }
 
-    # Total: prefer a full-time O/U 2.5 line, otherwise the closest full-time
-    # total, otherwise the most liquid total derivative.
+    # Total: prefer a full-time O/U 2.5 goals line. Exclude corner/card totals.
+    _NON_GOALS_TOTAL = {"corner", "corners", "card", "cards", "booking", "bookings", "shot", "shots", "tackle", "tackles", "foul", "fouls", "offsides", "throw", "goal kick", "save", "saves"}
+    _goals_total_rows = [
+        r for r in total_rows
+        if not any(w in (r["question"] or "").lower() for w in _NON_GOALS_TOTAL)
+    ]
     total = None
-    if total_rows:
+    if _goals_total_rows:
         def total_key(r: sqlite3.Row) -> tuple[float, float, float]:
             title = r["question"] or ""
             sports_type = (r["sports_market_type"] or "").lower()
@@ -1618,7 +1622,7 @@ def _build_polymarket_summary(
             # 0 = full-time totals, 1 = team totals, 2 = half/derivative totals.
             tier = 0 if sports_type == "totals" else 1 if "team_totals" in sports_type else 2
             return (tier, abs(point - 2.5), -(_float_or_none(r["liquidity"]) or 0.0))
-        main = min(total_rows, key=total_key)
+        main = min(_goals_total_rows, key=total_key)
         title = main["question"] or ""
         point_match = re.search(r"O/U\s*(\d+(?:\.5)?)", title)
         point = _float_or_none(point_match.group(1)) if point_match else None
