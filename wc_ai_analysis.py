@@ -786,7 +786,9 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
     if polymarket.get("mappedMarkets"):
         signals.append(f"polymarket_mapped:{polymarket.get('mappedMarkets')}")
     # Polymarket O/U and spread — critical for score calibration
-    pm_summary = polymarket.get("summary") or {}
+    pm_summary = polymarket.get("summary")
+    if not isinstance(pm_summary, dict):
+        pm_summary = {}
     pm_total = pm_summary.get("total") or {}
     if pm_total.get("point") and pm_total.get("overPrice"):
         signals.append(
