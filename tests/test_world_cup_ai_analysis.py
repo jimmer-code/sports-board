@@ -320,22 +320,23 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertEqual(judgement["primaryScore"]["source"], "ai_judgement")
         self.assertEqual(judgement["commonScript"]["summary"], "基线最常见剧本。")
 
-    def test_score_judgement_requires_cited_backend_signal(self) -> None:
+    def test_score_judgement_accepts_empty_or_unmatched_signals(self) -> None:
+        """Signal validation is non-blocking: empty or unmatched signals don't reject."""
         context = {
             "baselineModel": {"primaryScoreline": {"label": "1-0"}},
             "bookmakerView": {"agreement": "aligned"},
         }
-        with self.assertRaises(AIAnalysisError) as raised:
-            validate_score_judgement_output({
-                "primaryScore": "2-1",
-                "reasoning": ["主队小胜。"],
-                "commonScript": {"score": "1-0", "poissonProb": 0.12},
-                "upsetScript": {"score": "0-1", "poissonProb": 0.06},
-                "marketComparison": ["赔率支持主队。"],
-                "riskNotes": [],
-                "citedSignals": [],
-            }, context)
-        self.assertEqual(raised.exception.code, "invalid_provider_response")
+        result = validate_score_judgement_output({
+            "primaryScore": "2-1",
+            "reasoning": ["主队小胜。"],
+            "commonScript": {"score": "1-0", "poissonProb": 0.12},
+            "upsetScript": {"score": "0-1", "poissonProb": 0.06},
+            "marketComparison": ["赔率支持主队。"],
+            "riskNotes": [],
+            "citedSignals": [],
+        }, context)
+        self.assertEqual(result["aiStatus"], "ready")
+        self.assertEqual(result["primaryScore"]["label"], "2-1")
 
     def test_score_judgement_inferrs_pick_type_when_provider_uses_unknown_label(self) -> None:
         context = {

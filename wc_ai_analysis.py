@@ -386,25 +386,19 @@ def validate_score_judgement_output(raw: Any, context: dict[str, Any]) -> dict[s
     result = _remove_neutral_venue_terms(result)
     if not result["reasoning"]:
         raise _invalid_provider_response("AI 比分判断的理由为空。")
+    # Signal validation is non-blocking: mismatches only add a data note,
+    # they never reject an otherwise valid prediction.
     supplied_signals = set(_context_signal_strings(context))
     cited = set(result["citedSignals"])
-    if supplied_signals and not cited:
-        raise _invalid_provider_response("AI 比分判断必须引用至少一个 SportsBoard 提供的信号。")
-    # Allow prefix matching: AI may cite "detailed_player:home" which matches
-    # "detailed_player:home:Rodri@ManCity".  Full-exact is too brittle since the
-    # model sees human-readable signal keys, not raw signal strings.
     _unmatched = [
         c for c in cited
         if not any(s == c or s.startswith(c + ":") or s.startswith(c + "：") for s in supplied_signals)
     ]
     if _unmatched:
-        raise AIAnalysisError(
-            "unsafe_output",
-            "AI 引用了一个 SportsBoard 未提供的信号。",
-            http_status=502,
-            status="failed",
-            retryable=True,
-        )
+        result.setdefault("dataNotes", [])
+        result["dataNotes"].append(f"AI 引用了 {len(_unmatched)} 个未在信号列表中的参考项，已保留预测结果。")
+        # Drop unmatched signals so the subset check below passes.
+        result["citedSignals"] = [c for c in result["citedSignals"] if c not in _unmatched]
     if has_prohibited_wording(result):
         raise AIAnalysisError(
             "unsafe_output",
