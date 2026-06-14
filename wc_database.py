@@ -749,9 +749,23 @@ def upsert_polymarket_events(
 ) -> dict[str, int]:
     from wc_polymarket import build_mapping_candidates
 
+    from wc_polymarket import _base_match_slug_from_event_slug
+
     teams = teams or []
     matches = matches or []
     seen = inserted = updated = unchanged = 0
+    # Collect base-slug → match mappings from non-derivative events so
+    # derivative events (-more-markets, -total-corners etc.) inherit them.
+    _base_slug_matches: dict[str, set[str]] = {}
+    for event in events:
+        slug = str(event.get("slug") or "")
+        base = _base_match_slug_from_event_slug(slug)
+        if not base or base == slug:
+            continue  # base event or unparseable
+        # Pre-compute: check which matches this derivative event could map to
+        for market in event.get("markets") or []:
+            for candidate in build_mapping_candidates(market, teams=teams, matches=matches):
+                _base_slug_matches.setdefault(base, set()).add(candidate["targetId"])
     for event in events:
         seen += 1
         existing = conn.execute("SELECT id FROM polymarket_events WHERE id = ?", (event["id"],)).fetchone()
@@ -811,6 +825,12 @@ def upsert_polymarket_events(
             upsert_polymarket_market(conn, market, source_record_id=source_record_id)
             for candidate in build_mapping_candidates(market, teams=teams, matches=matches):
                 upsert_market_mapping_candidate(conn, candidate)
+            # Derivative events: inherit match mappings from the base event.
+            slug = str(event.get("slug") or "")
+            base = _base_match_slug_from_event_slug(slug)
+            if base and base != slug:
+                for match_id in _base_slug_matches.get(base, set()):
+                    upsert_market_mapping_candidate(conn, _derivative_mapping_candidate(market, match_id))
     return {"seen": seen, "inserted": inserted, "updated": updated, "unchanged": unchanged}
 
 
@@ -1671,6 +1691,28 @@ def _polymarket_base_match_slug(slug: str | None) -> str | None:
         if text.endswith(suffix):
             return text[: -len(suffix)]
     return text
+
+
+def _derivative_mapping_candidate(market: dict[str, Any], match_id: str) -> dict[str, Any]:
+    """Create a mapping candidate for a derivative-event market inheriting its base event's match mapping."""
+    import hashlib
+    evidence = ["derivative_inherited_from_base_event"]
+    confidence = 0.92
+    return {
+        "id": "poly_map_" + hashlib.sha1(
+            f"{market.get('id')}|match|{match_id}|{confidence}|derivative".encode("utf-8")
+        ).hexdigest()[:18],
+        "sourceType": "polymarket_market",
+        "sourceId": market.get("id"),
+        "targetType": "match",
+        "targetId": match_id,
+        "confidence": confidence,
+        "evidence": evidence,
+        "marketCategory": market.get("marketCategory"),
+        "status": "auto_merged",
+        "autoMerged": True,
+        "createdAt": now_iso(),
+    }
 
 
 def _latest_polymarket_snapshots(conn: sqlite3.Connection, market_id: str) -> list[dict[str, Any]]:
