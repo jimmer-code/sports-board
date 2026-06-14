@@ -469,7 +469,7 @@ function WorldCupTrophyIcon() {
 }
 
 function PredictionStats() {
-  const [state, setState] = React.useState({ status: 'loading', total: 0, correct: 0, error: null });
+  const [state, setState] = React.useState({ status: 'loading', total: 0, exactCount: 0, outcomeCount: 0, error: null });
   React.useEffect(() => {
     let cancelled = false;
     setState((prev) => ({ ...prev, status: 'loading' }));
@@ -481,23 +481,28 @@ function PredictionStats() {
       })
       .then((items) => {
         const total = items.length;
-        const correct = items.filter((item) => {
+        const exactCount = items.filter((item) => {
+          const c = item.comparison;
+          return c && c.exactScore;
+        }).length;
+        const outcomeCount = items.filter((item) => {
           const c = item.comparison;
           return c && (c.exactScore || c.outcomeMatched);
         }).length;
-        if (!cancelled) setState({ status: 'success', total, correct, error: null });
+        if (!cancelled) setState({ status: 'success', total, exactCount, outcomeCount, error: null });
       })
       .catch((err) => {
-        if (!cancelled) setState({ status: 'failed', total: 0, correct: 0, error: err.message });
+        if (!cancelled) setState({ status: 'failed', total: 0, exactCount: 0, outcomeCount: 0, error: err.message });
       });
     return () => { cancelled = true; };
   }, []);
 
-  const rate = state.total > 0 ? Math.round((state.correct / state.total) * 100) : 0;
+  const exactRate = state.total > 0 ? Math.round((state.exactCount / state.total) * 100) : 0;
+  const outcomeRate = state.total > 0 ? Math.round((state.outcomeCount / state.total) * 100) : 0;
   const isLoading = state.status === 'loading';
   const isFailed = state.status === 'failed';
   const title = state.status === 'success'
-    ? `世界杯 AI 预测准确率 ${rate}% · 共 ${state.total} 场`
+    ? `比分 ${exactRate}% · 输赢 ${outcomeRate}% · 共 ${state.total} 场`
     : isFailed
       ? 'AI 预测统计加载失败'
       : '世界杯 AI 预测准确率加载中';
@@ -514,7 +519,11 @@ function PredictionStats() {
           ) : isFailed ? (
             <span className="vd-prediction-stats-value vd-prediction-stats-value-error">--</span>
           ) : (
-            <span className="vd-prediction-stats-value">{rate}%</span>
+            <>
+              <span className="vd-prediction-stats-value">比分{exactRate}%</span>
+              <span className="vd-prediction-stats-sub-sep">·</span>
+              <span className="vd-prediction-stats-value">输赢{outcomeRate}%</span>
+            </>
           )}
           <span className="vd-prediction-stats-sub-sep">·</span>
           <span className="vd-prediction-stats-sub-count">{state.total} 场</span>
