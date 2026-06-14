@@ -419,6 +419,55 @@ function TopBar({ onMenu, activeDay, liveCount, loading }) {
 // =============================================================
 // 世界杯 AI 预测命中统计（右上角主题切换按钮左侧）
 // =============================================================
+// 简化版大力神杯 SVG —— 金色地球 + 双手托举 + 双层底座
+function WorldCupTrophyIcon() {
+  return (
+    <svg
+      className="vd-wc-trophy"
+      viewBox="0 0 24 28"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="vd-wc-trophy-gold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFE89A" />
+          <stop offset="55%" stopColor="#F5B642" />
+          <stop offset="100%" stopColor="#B7791F" />
+        </linearGradient>
+        <linearGradient id="vd-wc-trophy-base" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#15803D" />
+          <stop offset="100%" stopColor="#064E3B" />
+        </linearGradient>
+      </defs>
+      {/* 双手托举（左右两片弧形手） */}
+      <path
+        d="M5.5 9.2 C 5 11.6, 6.6 12.8, 9 12.4 L 9.2 12.4 L 9.2 10.8 C 7.6 11.0, 6.6 10.4, 6.8 9.0 Z"
+        fill="url(#vd-wc-trophy-gold)"
+      />
+      <path
+        d="M18.5 9.2 C 19 11.6, 17.4 12.8, 15 12.4 L 14.8 12.4 L 14.8 10.8 C 16.4 11.0, 17.4 10.4, 17.2 9.0 Z"
+        fill="url(#vd-wc-trophy-gold)"
+      />
+      {/* 地球 */}
+      <circle cx="12" cy="6" r="4.6" fill="url(#vd-wc-trophy-gold)" />
+      {/* 经纬线 */}
+      <ellipse cx="12" cy="6" rx="4.6" ry="1.4" fill="none" stroke="rgba(120, 53, 15, 0.45)" strokeWidth="0.5" />
+      <path d="M7.4 6 Q 12 7.6 16.6 6" fill="none" stroke="rgba(120, 53, 15, 0.45)" strokeWidth="0.5" />
+      <path d="M9 2.2 Q 11 6 9 9.8" fill="none" stroke="rgba(120, 53, 15, 0.4)" strokeWidth="0.5" />
+      <path d="M15 2.2 Q 13 6 15 9.8" fill="none" stroke="rgba(120, 53, 15, 0.4)" strokeWidth="0.5" />
+      {/* 杯颈 */}
+      <rect x="10.6" y="12.4" width="2.8" height="2.6" fill="url(#vd-wc-trophy-gold)" />
+      {/* 上层底座（金） */}
+      <path d="M8.5 15 H 15.5 L 14.6 16.8 H 9.4 Z" fill="url(#vd-wc-trophy-gold)" />
+      {/* 中层（翡翠绿，呼应真品孔雀石环带） */}
+      <path d="M7.4 16.8 H 16.6 L 15.8 19.0 H 8.2 Z" fill="url(#vd-wc-trophy-base)" />
+      {/* 下层底座（更宽） */}
+      <path d="M6 19.0 H 18 L 17 21.4 H 7 Z" fill="url(#vd-wc-trophy-gold)" />
+      <path d="M4.4 21.4 H 19.6 L 19 23.6 H 5 Z" fill="url(#vd-wc-trophy-gold)" opacity="0.92" />
+    </svg>
+  );
+}
+
 function PredictionStats() {
   const [state, setState] = React.useState({ status: 'loading', total: 0, correct: 0, error: null });
   React.useEffect(() => {
@@ -445,18 +494,32 @@ function PredictionStats() {
   }, []);
 
   const rate = state.total > 0 ? Math.round((state.correct / state.total) * 100) : 0;
-  const title = state.status === 'success' ? `AI 已预测 ${state.total} 场，命中 ${state.correct} 场` : 'AI 预测统计';
+  const isLoading = state.status === 'loading';
+  const isFailed = state.status === 'failed';
+  const title = state.status === 'success'
+    ? `世界杯 AI 预测准确率 ${rate}% · 共 ${state.total} 场`
+    : isFailed
+      ? 'AI 预测统计加载失败'
+      : '世界杯 AI 预测准确率加载中';
   return (
     <div className="vd-prediction-stats" title={title} aria-label={title}>
-      <span className="vd-prediction-stats-label">AI</span>
-      {state.status === 'loading' ? (
-        <span className="vd-prediction-stats-value vd-prediction-stats-value-loading">--</span>
-      ) : state.status === 'failed' ? (
-        <span className="vd-prediction-stats-value vd-prediction-stats-value-error">--</span>
-      ) : (
-        <span className="vd-prediction-stats-value">{rate}%</span>
-      )}
-      <span className="vd-prediction-stats-total">{state.total}场</span>
+      <span className="vd-prediction-stats-trophy">
+        <WorldCupTrophyIcon />
+      </span>
+      <div className="vd-prediction-stats-body">
+        <div className="vd-prediction-stats-label">世界杯AI预测准确率</div>
+        <div className="vd-prediction-stats-sub">
+          {isLoading ? (
+            <span className="vd-prediction-stats-value vd-prediction-stats-value-loading">--</span>
+          ) : isFailed ? (
+            <span className="vd-prediction-stats-value vd-prediction-stats-value-error">--</span>
+          ) : (
+            <span className="vd-prediction-stats-value">{rate}%</span>
+          )}
+          <span className="vd-prediction-stats-sub-sep">·</span>
+          <span className="vd-prediction-stats-sub-count">{state.total} 场</span>
+        </div>
+      </div>
     </div>
   );
 }
