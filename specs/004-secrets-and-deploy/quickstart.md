@@ -2,6 +2,8 @@
 
 This is the operator's cookbook for the four day-to-day flows: add a new key, rotate an existing key, deploy on demand, and recover from a fresh server. All commands below are runnable verbatim on the operator's macOS laptop.
 
+> **Superseded:** The API-Football example (line ~35, 39) and the APIFOOTBALL_KEY sanity-gate triage (line ~177) are historical. API-Football was retired in commit `d7629ef` — the `/apifootball` endpoint is gone, the key is no longer rendered to production `.env`, and the corresponding entry in `ops-hub/secrets.age` is dormant. The same cookbook steps still apply for rotating `SPORTS_BOARD_DEEPSEEK_API_KEY`, `SPORTS_BOARD_ODDS_API_KEYS`, and any new `SPORTS_BOARD_*` keys.
+
 ## Prerequisites
 
 - `age` installed (`brew install age`).

@@ -8,6 +8,10 @@ Defines the naming, storage, transport, and lifecycle rules that any operator or
 
 This contract is the source of truth. Any deviation observed in code, in `secrets.age`, in `deploy.sh`, or in production env state is a bug. The remediation order is always: fix the offending artifact to match this contract, never relax this contract to match the artifact.
 
+## Superseded
+
+API-Football was retired in commit `d7629ef`. The `APIFOOTBALL_KEY` references in the env-var table (line ~26), the key-rotation example (line ~46-48), the API-Football-specific verification check (line ~120), and the failure-mode entries for `APIFOOTBALL_KEYS` (line ~139, 140) are historical. The `DEEPSEEK_*` and `ODDS_API_*` rows remain the active contract. New keys for any provider should follow the same `SPORTS_BOARD_<APP_KEY_NAME>` → `<APP_KEY_NAME>` naming rule.
+
 ## Naming Convention
 
 ### In `ops-hub/secrets/secrets.age`

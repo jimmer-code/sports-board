@@ -166,3 +166,8 @@ The legacy route `/sports-kanban/` redirects to `/`.
 `public/variant-d.jsx` and `public/variant-d.css` remain intentional static
 fallback mirrors for running the app before `dist/` exists, so World Cup UI
 changes should be kept in sync across both locations.
+
+## Documentation
+
+- [`docs/score-prediction-archive.md`](docs/score-prediction-archive.md) — how the score prediction pipeline works end-to-end, why the gold trophy card sometimes shows 0% accuracy, and how to recover missing archives. Read this before touching anything in `wc_predictions.py` or `scripts/auto_predict_upcoming.py`.
+- [`AGENTS.md`](AGENTS.md) — operator rules (local data policy, retired dependencies, deploy workflow links).

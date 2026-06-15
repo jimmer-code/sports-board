@@ -6,6 +6,8 @@
 
 **Note**: This plan documents an already-shipped pipeline. There is no implementation work item — see [tasks.md](./tasks.md) for the verification checklist.
 
+**Superseded note**: API-Football was retired in commit `d7629ef`. The `wc_apifootball.py` row in the file layout (line ~81) and the `APIFOOTBALL_KEY` rows in `ENV_MAP` / the sanity gate (line ~133, 147) are historical — the deploy script no longer renders that env var. The rest of the pipeline still applies.
+
 ## Summary
 
 The secrets pipeline lives in two repositories. `ops-hub` (private, [github.com/jimmer-code/ops-hub](https://github.com/jimmer-code/ops-hub)) holds the encrypted credential vault, the systemd unit, the Caddy site block, and the rsync-based deploy script. `sports-board` (this repository) holds the application code, which reads credentials exclusively via `os.environ.get(...)` after `_load_local_env()` has populated the process environment from a sibling `.env` file. The deploy script renders that `.env` file fresh from `ops secrets` on each invocation, scps it to `/opt/sports-board/.env` with `chmod 0600`, then restarts the systemd-managed gunicorn process.

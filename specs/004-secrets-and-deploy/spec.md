@@ -4,7 +4,7 @@
 
 **Created**: 2026-06-13
 
-**Status**: Shipped (documents existing behavior)
+**Status**: Shipped (documents existing behavior) — **partially superseded**: API-Football was retired in commit `d7629ef`. The `APIFOOTBALL_KEY` rows, the `apifootball`/`apifootball_squads` sync scopes, and `wc_apifootball.py` are gone. Treat those parts of this spec as historical; the secrets-pipeline contract for `DEEPSEEK_*` and `ODDS_API_*` keys remains valid. See `AGENTS.md` "Retired Dependencies" and `docs/score-prediction-archive.md` for the current picture.
 
 **Input**: User description: "为本项目的 API key 配置和线上同步、轮换机制写一份 Spec Kit 风格的文档。"
 

@@ -10,6 +10,10 @@ at specs/003-world-cup-prediction-db/plan.md
 - Do not set `ODDS_API_FIXTURE_PATH` in local runs, docs, scripts, or environment examples. If The Odds API credentials are unavailable or quota-limited, show the real provider error/fallback state instead of substituting sample data.
 - Test-only synthetic payloads may live inside test code, but reusable local JSON fixtures or demo cache files must not be committed or kept under `data/`, `cache/`, or project docs.
 
+## Retired Dependencies
+
+- **API-Football is retired** (commit `d7629ef`). `wc_apifootball.py` is deleted, the `/api/world-cup/matches/<id>/apifootball` endpoint returns 404, and the per-player technical-stats UI is gone. `squadReference` (from public squad pages) is the replacement for pre-match squad data. Do **not** reintroduce API-Football code, env vars, or UI sections. See `docs/score-prediction-archive.md` for the full picture.
+
 ## Secrets and Production Deploy
 
 API credentials and the production deploy pipeline are documented in [`specs/004-secrets-and-deploy/`](specs/004-secrets-and-deploy/):
