@@ -96,9 +96,12 @@ def api_schedule():
     )
     if "wc" in sports and not result.get("error"):
         try:
-            from wc_sync import maybe_refresh_polymarket_events_async, record_schedule_response
-            record_schedule_response(result)
-            maybe_refresh_polymarket_events_async()
+            from wc_jobs import run_task
+
+            record_result = run_task("request:record_schedule_response", trigger="request", payload=result)
+            refresh_result = run_task("request:refresh_polymarket_events", trigger="request")
+            if record_result.get("status") == "failed" or refresh_result.get("status") == "failed":
+                result.setdefault("warnings", []).append("World Cup database sync could not persist the current schedule response.")
         except Exception:
             result.setdefault("warnings", []).append("World Cup database sync could not persist the current schedule response.")
 
@@ -124,29 +127,31 @@ def api_world_cup_status():
 
 @app.route("/api/world-cup/sync", methods=["POST"])
 def api_world_cup_sync():
-    from wc_sync import sync_world_cup_scope
+    from wc_jobs import run_task
 
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         body = {}
-    scope = str(body.get("scope") or "all_safe")
+    scope = str(body.get("scope") or "").strip() or "all_safe"
     force = bool(body.get("force") is True)
-    result = sync_world_cup_scope(scope, force=force)
-    if result.get("alreadyRunning"):
+    result = run_task(f"sync:{scope}", trigger="request", options={"force": force} if force else {})
+    if result.get("status") == "running":
         return jsonify(_wc_contract_response({
-            "syncRunId": result.get("syncRunId"),
+            "syncRunId": (result.get("related") or {}).get("syncRunId"),
             "status": "running",
-            "scope": result.get("scope"),
+            "scope": scope,
         })), 409
     if result.get("status") == "failed":
         error = result.get("error") or {}
-        status = 400 if error.get("code") == "invalid_scope" else 502
-        return jsonify(_wc_contract_error(error.get("code") or "sync_failed", error.get("message") or "World Cup sync failed.", retryable=error.get("retryable", True))), status
+        error_code = "invalid_scope" if error.get("code") == "invalid_task" else (error.get("code") or "sync_failed")
+        status = 400 if error_code == "invalid_scope" else 502
+        return jsonify(_wc_contract_error(error_code, error.get("message") or "World Cup sync failed.", retryable=error.get("retryable", True))), status
+    raw = result.get("raw") or {}
     return jsonify(_wc_contract_response({
-        "syncRunId": result.get("syncRunId"),
+        "syncRunId": (result.get("related") or {}).get("syncRunId"),
         "status": "running" if result.get("status") == "running" else result.get("status", "success"),
-        "scope": result.get("scope"),
-        "result": result.get("result"),
+        "scope": scope,
+        "result": raw.get("result") if isinstance(raw, dict) else result.get("summary"),
     })), 202
 
 

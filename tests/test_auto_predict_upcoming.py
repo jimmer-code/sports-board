@@ -125,3 +125,39 @@ def test_max_per_run_caps_selected(capsys):
     assert summary["skipped"] == summary["candidates"] - 1
     out = capsys.readouterr().out
     assert "skipped_over_cap=" in out
+
+
+def test_script_run_delegates_to_wc_jobs(monkeypatch):
+    calls = []
+
+    def fake_run_task(task_key, *, trigger, options=None, payload=None):
+        calls.append((task_key, trigger, options, payload))
+        return {
+            "status": "dry_run",
+            "summary": {
+                "startedAt": "2026-06-15T12:00:00+00:00",
+                "durationSeconds": 0.1,
+                "candidates": 1,
+                "selected": 1,
+                "skipped": 0,
+                "succeeded": [],
+                "failed": [],
+                "dryRun": True,
+                "windowStartMinutes": 0,
+                "windowEndMinutes": 60,
+                "maxPerRun": 1,
+            },
+        }
+
+    monkeypatch.setattr("wc_jobs.run_task", fake_run_task)
+    summary = apu.run(dry_run=True, window_start_min=0, window_end_min=60, max_per_run=1)
+
+    assert calls == [
+        (
+            "predict:upcoming",
+            "legacy_script",
+            {"dry_run": True, "window_start_min": 0, "window_end_min": 60, "max_per_run": 1, "verbose": True},
+            None,
+        )
+    ]
+    assert summary["dryRun"] is True

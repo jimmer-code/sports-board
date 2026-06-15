@@ -101,8 +101,10 @@ Other causes (in increasing rarity):
 
 ## Auto-predict timer (the "it just works" path)
 
-`scripts/auto_predict_upcoming.py` runs every 10 minutes via the
-`sports-board-auto-predict.timer` systemd unit. It:
+`python3 -m wc_jobs run predict:upcoming` is the shared local entry
+point for upcoming prediction generation. The legacy
+`scripts/auto_predict_upcoming.py` filename remains callable for old
+timers, but it delegates to the same `wc_jobs` task. The task:
 
 1. Finds matches in `status='upcoming' AND start_time_utc IN (now+30min, now+6h)`.
 2. Filters out matches that already have an archive or a live
@@ -122,30 +124,36 @@ Manual trigger (operator escape hatch):
 cd /opt/sports-board
 .venv/bin/python3 scripts/auto_predict_upcoming.py --dry-run \
   --window-start-min 0 --window-end-min 1440    # preview, no AI calls
-.venv/bin/python3 scripts/auto_predict_upcoming.py \
+.venv/bin/python3 -m wc_jobs run predict:upcoming \
   --window-start-min 0 --window-end-min 1440    # actually run
 ```
 
 ## Backfill script (the "fix history" path)
 
-`scripts/backfill_missing_archives.py` is for matches that never got
-predicted before becoming final. Two cases it handles:
+`python3 -m wc_jobs run predict:backfill` is the active shared entry
+point for matches that never got predicted before becoming final. The
+legacy `scripts/backfill_missing_archives.py` filename remains callable,
+but its active/default path delegates to the provider-backed `wc_jobs`
+task.
+
+The active backfill task handles:
 
 - **Pre-match odds available** (the match was scheduled, The Odds API
   had data, but no one called `prediction_for_match` before kickoff):
   uses the pre-kickoff bookmaker_market_priors row, runs the full
   pipeline (Poisson + DeepSeek), writes a real archive.
-- **No odds at all** (tournament-opening matches before The Odds API
-  indexed them): synthesizes a neutral-prior baseline archive, marked
-  with `aiStatus=no_odds_baseline` and
-  `source=no_odds_synthetic_backfill`.
+
+If a final match lacks real historical provider-derived inputs, the
+active task returns an unavailable/skipped result. It does not create a
+synthetic no-odds archive.
 
 Idempotent. Already-archived matches are skipped. Use it whenever the
 auto-predict timer was down for an extended period, or when a new
 competition/format is added with no historical archives.
 
 ```bash
-.venv/bin/python3 scripts/backfill_missing_archives.py
+.venv/bin/python3 -m wc_jobs run predict:backfill --dry-run
+.venv/bin/python3 -m wc_jobs run predict:backfill
 ```
 
 ## Sources and "ai" markers — what to trust
@@ -157,7 +165,7 @@ prediction you're looking at:
 |---|---|---|---|
 | `ai_judgement` | `ready` | yes | DeepSeek produced a final pick |
 | `deterministic_baseline` | `not_configured` | mostly | DeepSeek was down or refused; Poisson baseline + no AI rewrite |
-| `no_odds_synthetic_backfill` | `no_odds_baseline` | no | One-off backfill, no real model run. Exclude from headline accuracy if you want clean stats. |
+| `no_odds_synthetic_backfill` | `no_odds_baseline` | no | Legacy one-off historical archive only. It is not an active `predict:backfill` task and should be excluded from headline accuracy. |
 
 If you want "true AI accuracy", filter the archives to
 `predicted_source='ai_judgement'` before computing rates.

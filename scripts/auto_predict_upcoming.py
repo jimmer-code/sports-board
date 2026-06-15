@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -20,13 +19,7 @@ from typing import Any
 ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR))
 
-from wc_database import (
-    get_connection,
-    initialize_database,
-    list_score_prediction_archives,
-    now_iso,
-)
-from wc_predictions import prediction_for_match
+import wc_jobs
 
 
 # Default policy: act on matches whose kickoff is 30min..6h away.
@@ -45,32 +38,10 @@ def _candidates(
     window_start_min: int,
     window_end_min: int,
 ) -> list[dict[str, Any]]:
-    now = datetime.now(timezone.utc)
-    start_min = now + timedelta(minutes=window_start_min)
-    end_min = now + timedelta(minutes=window_end_min)
     rows = conn.execute(
-        """
-        SELECT id, start_time_utc, status
-        FROM world_cup_matches
-        WHERE status = 'upcoming'
-          AND start_time_utc >= ?
-          AND start_time_utc <= ?
-        ORDER BY start_time_utc
-        """,
-        (start_min.isoformat(), end_min.isoformat()),
+        "SELECT id, start_time_utc, status FROM world_cup_matches ORDER BY start_time_utc"
     ).fetchall()
-    archived = {
-        row["match_id"]
-        for row in conn.execute(
-            "SELECT DISTINCT match_id FROM score_prediction_archives"
-        ).fetchall()
-    }
-    # Per-match cooldown: skip matches that already have a live (non-expired)
-    # prediction result with status=ok — calling prediction_for_match() on them
-    # is a cache hit and free, but we still avoid the round-trip cost and the
-    # log noise. Matches with data_insufficient or expired results are
-    # re-processed.
-    now_iso_str = now.isoformat()
+    archived_ids = {row["match_id"] for row in conn.execute("SELECT DISTINCT match_id FROM score_prediction_archives").fetchall()}
     live_ok_ids = {
         row["match_id"]
         for row in conn.execute(
@@ -79,22 +50,18 @@ def _candidates(
             WHERE status = 'ok'
               AND (expires_at IS NULL OR expires_at > ?)
             """,
-            (now_iso_str,),
+            (datetime.now(timezone.utc).isoformat(),),
         ).fetchall()
     }
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        if row["id"] in archived:
-            continue
-        if row["id"] in live_ok_ids:
-            continue
-        out.append(
-            {
-                "matchId": row["id"],
-                "startTimeUtc": row["start_time_utc"],
-            }
-        )
-    return out
+    matches = [{"id": row["id"], "status": row["status"], "start_time_utc": row["start_time_utc"]} for row in rows]
+    return wc_jobs.filter_upcoming_prediction_candidates(
+        matches,
+        now=datetime.now(timezone.utc),
+        window_start_min=window_start_min,
+        window_end_min=window_end_min,
+        archived_ids=archived_ids,
+        live_ok_ids=live_ok_ids,
+    )
 
 
 def _filter_candidates(
@@ -106,48 +73,19 @@ def _filter_candidates(
     archived_ids: set[str],
     live_ok_ids: set[str],
 ) -> list[dict[str, Any]]:
-    """Pure filter — no DB. Testable in isolation."""
-    start = now + timedelta(minutes=window_start_min)
-    end = now + timedelta(minutes=window_end_min)
-    out: list[dict[str, Any]] = []
-    for m in matches:
-        if m.get("status") != "upcoming":
-            continue
-        kickoff_text = str(m.get("start_time_utc") or m.get("startTimeUtc") or "")
-        if kickoff_text.endswith("Z"):
-            kickoff_text = kickoff_text[:-1] + "+00:00"
-        try:
-            kickoff = datetime.fromisoformat(kickoff_text)
-        except ValueError:
-            continue
-        if kickoff.tzinfo is None:
-            kickoff = kickoff.replace(tzinfo=timezone.utc)
-        if not (start <= kickoff <= end):
-            continue
-        match_id = m["id"]
-        if match_id in archived_ids:
-            continue
-        if match_id in live_ok_ids:
-            continue
-        out.append({"matchId": match_id, "startTimeUtc": kickoff.isoformat()})
-    return out
+    """Compatibility wrapper for the shared wc_jobs filter."""
+    return wc_jobs.filter_upcoming_prediction_candidates(
+        matches,
+        now=now,
+        window_start_min=window_start_min,
+        window_end_min=window_end_min,
+        archived_ids=archived_ids,
+        live_ok_ids=live_ok_ids,
+    )
 
 
 def _format_eta(start_time_utc: str) -> str:
-    text = str(start_time_utc)
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        kickoff = datetime.fromisoformat(text)
-    except ValueError:
-        return start_time_utc
-    delta = kickoff - datetime.now(timezone.utc)
-    minutes = int(delta.total_seconds() // 60)
-    if minutes < 0:
-        return f"kickoff in {-minutes}m (past)"
-    if minutes < 60:
-        return f"kickoff in {minutes}m"
-    return f"kickoff in {minutes // 60}h{minutes % 60}m"
+    return wc_jobs.format_eta(start_time_utc)
 
 
 def run(
@@ -158,71 +96,18 @@ def run(
     max_per_run: int,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    initialize_database()
-    started_at = now_iso()
-    started = time.time()
-    with get_connection() as conn:
-        candidates = _candidates(
-            conn,
-            window_start_min=window_start_min,
-            window_end_min=window_end_min,
-        )
-    selected = candidates[:max_per_run]
-    skipped = candidates[max_per_run:]
-
-    print(
-        f"[auto-predict] window=+{window_start_min}m..+{window_end_min}m "
-        f"candidates={len(candidates)} selected={len(selected)} "
-        f"skipped_over_cap={len(skipped)} dry_run={dry_run}"
+    result = wc_jobs.run_task(
+        "predict:upcoming",
+        trigger="legacy_script",
+        options={
+            "dry_run": dry_run,
+            "window_start_min": window_start_min,
+            "window_end_min": window_end_min,
+            "max_per_run": max_per_run,
+            "verbose": verbose,
+        },
     )
-    if skipped and verbose:
-        for c in skipped:
-            print(f"  [skip-cap] {c['matchId']} ({_format_eta(c['startTimeUtc'])})")
-
-    succeeded: list[str] = []
-    failed: list[tuple[str, str]] = []
-    for c in selected:
-        match_id = c["matchId"]
-        eta = _format_eta(c["startTimeUtc"])
-        if dry_run:
-            print(f"  [dry-run] {match_id} {eta}")
-            continue
-        t0 = time.time()
-        try:
-            result = prediction_for_match(match_id)
-        except Exception as exc:  # pragma: no cover - defensive
-            failed.append((match_id, repr(exc)))
-            print(f"  [fail]    {match_id} {eta} — {exc!r} ({time.time() - t0:.1f}s)")
-            continue
-        status = result.get("status", "unknown")
-        primary = (result.get("primaryScore") or {}).get("label", "?")
-        ai_status = result.get("aiStatus", "?")
-        elapsed = time.time() - t0
-        if status == "ok":
-            succeeded.append(match_id)
-            print(f"  [ok]      {match_id} {eta} → {primary} ai={ai_status} ({elapsed:.1f}s)")
-        else:
-            failed.append((match_id, status))
-            print(f"  [skip]    {match_id} {eta} — status={status} ai={ai_status} ({elapsed:.1f}s)")
-
-    summary = {
-        "startedAt": started_at,
-        "durationSeconds": round(time.time() - started, 2),
-        "candidates": len(candidates),
-        "selected": len(selected),
-        "skipped": len(skipped),
-        "succeeded": succeeded,
-        "failed": failed,
-        "dryRun": dry_run,
-        "windowStartMinutes": window_start_min,
-        "windowEndMinutes": window_end_min,
-        "maxPerRun": max_per_run,
-    }
-    print(
-        f"[auto-predict] done succeeded={len(succeeded)} failed={len(failed)} "
-        f"elapsed={summary['durationSeconds']}s"
-    )
-    return summary
+    return result.get("summary") or {}
 
 
 def main() -> int:

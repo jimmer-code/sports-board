@@ -190,6 +190,79 @@ def test_world_cup_sync_accepts_polymarket_public_scope(monkeypatch, tmp_path):
     assert body["data"]["result"]["status"] == "success"
 
 
+def test_world_cup_sync_delegates_to_wc_jobs(monkeypatch):
+    calls = []
+
+    def fake_run_task(task_key, *, trigger, options=None, payload=None):
+        calls.append((task_key, trigger, options, payload))
+        return {
+            "taskKey": task_key,
+            "status": "success",
+            "summary": {"scope": "polymarket_events"},
+            "related": {"syncRunId": "sync-route"},
+            "raw": {"result": {"status": "success", "seen": 1}},
+        }
+
+    monkeypatch.setattr("wc_jobs.run_task", fake_run_task)
+    response = app.test_client().post("/api/world-cup/sync", json={"scope": "polymarket_events", "force": True})
+
+    assert response.status_code == 202
+    assert calls == [
+        (
+            "sync:polymarket_events",
+            "request",
+            {"force": True},
+            None,
+        )
+    ]
+    body = response.get_json()["data"]
+    assert body["syncRunId"] == "sync-route"
+    assert body["scope"] == "polymarket_events"
+
+
+def test_world_cup_sync_trims_scope_before_delegating(monkeypatch):
+    calls = []
+
+    def fake_run_task(task_key, *, trigger, options=None, payload=None):
+        calls.append((task_key, trigger, options, payload))
+        return {
+            "taskKey": task_key,
+            "status": "success",
+            "summary": {"scope": "polymarket_events"},
+            "related": {"syncRunId": "sync-route"},
+            "raw": {"result": {"status": "success", "seen": 1}},
+        }
+
+    monkeypatch.setattr("wc_jobs.run_task", fake_run_task)
+    response = app.test_client().post("/api/world-cup/sync", json={"scope": " polymarket_events "})
+
+    assert response.status_code == 202
+    assert calls[0][0] == "sync:polymarket_events"
+    assert response.get_json()["data"]["scope"] == "polymarket_events"
+
+
+def test_schedule_world_cup_side_effects_delegate_to_wc_jobs(monkeypatch):
+    schedule = {
+        "events": [{"id": "wc-route", "sport": "wc"}],
+        "sources": {"wc": {"status": "ok"}},
+        "timezone": "Asia/Shanghai",
+    }
+    calls = []
+
+    monkeypatch.setattr("schedule_response_cache.get_schedule_response", lambda **_kwargs: dict(schedule))
+
+    def fake_run_task(task_key, *, trigger, options=None, payload=None):
+        calls.append((task_key, trigger, options, payload))
+        return {"taskKey": task_key, "status": "success", "summary": {"seen": 1}}
+
+    monkeypatch.setattr("wc_jobs.run_task", fake_run_task)
+    response = app.test_client().get("/api/schedule?sports=wc&days=3")
+
+    assert response.status_code == 200
+    assert [call[0] for call in calls] == ["request:record_schedule_response", "request:refresh_polymarket_events"]
+    assert calls[0][3]["events"] == schedule["events"]
+
+
 def test_built_assets_do_not_contain_backend_secret_names():
     dist = Path("dist")
     if not dist.exists():
