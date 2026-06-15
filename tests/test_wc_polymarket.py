@@ -4,6 +4,7 @@ from wc_polymarket import (
     _base_match_slug_from_event_slug,
     build_mapping_candidates,
     classify_market_category,
+    extract_match_probabilities,
     normalize_clob_price_snapshot,
     normalize_gamma_events,
 )
@@ -145,6 +146,54 @@ def test_mapping_candidates_match_cabo_verde_alias_to_cape_verde():
     match_candidate = next(item for item in candidates if item["targetType"] == "match")
     assert match_candidate["targetId"] == "wc-cpv"
     assert match_candidate["autoMerged"] is True
+
+
+def test_extract_match_probabilities_ignores_half_time_derivatives():
+    event = {
+        "slug": "fifwc-esp-cvi-2026-06-15",
+        "title": "西班牙vs佛得角",
+        "teams": [
+            {"name": "Spain", "abbreviation": "ESP", "ordering": "home"},
+            {"name": "Cabo Verde", "abbreviation": "CVI", "ordering": "away"},
+        ],
+        "markets": [
+            {
+                "question": "Spain vs. Cabo Verde: Second half draw?",
+                "slug": "fifwc-esp-cvi-2026-06-15-second-half-result-draw",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.155", "0.845"],
+            },
+            {
+                "question": "Will Spain win on 2026-06-15?",
+                "slug": "fifwc-esp-cvi-2026-06-15-esp",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.925", "0.075"],
+            },
+            {
+                "question": "Will Spain vs. Cabo Verde end in a draw?",
+                "slug": "fifwc-esp-cvi-2026-06-15-draw",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.0585", "0.9415"],
+            },
+            {
+                "question": "Will Cabo Verde win on 2026-06-15?",
+                "slug": "fifwc-esp-cvi-2026-06-15-cvi",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.0255", "0.9745"],
+            },
+        ],
+    }
+
+    probabilities = extract_match_probabilities(event)
+
+    assert probabilities["home"] == 0.916749
+    assert probabilities["draw"] == 0.057978
+    assert probabilities["away"] == 0.025273
+    assert "second-half" not in probabilities["markets"]["draw"]["slug"]
 
 
 def test_clob_snapshot_normalization_summarizes_public_price_data():

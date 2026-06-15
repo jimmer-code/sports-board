@@ -241,6 +241,68 @@ def test_world_cup_sync_trims_scope_before_delegating(monkeypatch):
     assert response.get_json()["data"]["scope"] == "polymarket_events"
 
 
+def test_world_cup_polymarket_live_match_uses_cape_verde_slug_alias(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
+    monkeypatch.setattr("server.POLY_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(
+        "sports_sources.find_world_cup_event_by_id",
+        lambda match_id: {
+            "id": match_id,
+            "homeTeam": {"name": "Spain", "code": "ESP"},
+            "awayTeam": {"name": "Cape Verde", "code": "CPV"},
+        },
+    )
+    monkeypatch.setattr(
+        "wc_polymarket.fetch_world_cup_events",
+        lambda: [
+            {
+                "slug": "fifwc-esp-cvi-2026-06-15",
+                "title": "西班牙vs佛得角",
+                "updatedAt": "2026-06-15T13:25:49Z",
+                "teams": [
+                    {"name": "Spain", "abbreviation": "ESP", "ordering": "home"},
+                    {"name": "Cabo Verde", "abbreviation": "CVI", "ordering": "away"},
+                ],
+                "markets": [
+                    {
+                        "question": "Will Spain win on 2026-06-15?",
+                        "slug": "fifwc-esp-cvi-2026-06-15-esp",
+                        "sportsMarketType": "moneyline",
+                        "outcomes": ["Yes", "No"],
+                        "outcomePrices": ["0.925", "0.075"],
+                    },
+                    {
+                        "question": "Will Spain vs. Cabo Verde end in a draw?",
+                        "slug": "fifwc-esp-cvi-2026-06-15-draw",
+                        "sportsMarketType": "moneyline",
+                        "outcomes": ["Yes", "No"],
+                        "outcomePrices": ["0.0585", "0.9415"],
+                    },
+                    {
+                        "question": "Will Cabo Verde win on 2026-06-15?",
+                        "slug": "fifwc-esp-cvi-2026-06-15-cvi",
+                        "sportsMarketType": "moneyline",
+                        "outcomes": ["Yes", "No"],
+                        "outcomePrices": ["0.0255", "0.9745"],
+                    },
+                ],
+            }
+        ],
+    )
+
+    response = app.test_client().get("/api/world-cup/matches/wc-760428/polymarket")
+
+    assert response.status_code == 200
+    polymarket = response.get_json()["data"]["polymarket"]
+    assert polymarket["status"] == "live_sports_page"
+    assert polymarket["summary"]["eventSlug"] == "fifwc-esp-cvi-2026-06-15"
+    assert polymarket["summary"]["probabilities"] == {
+        "home": 0.916749,
+        "draw": 0.057978,
+        "away": 0.025273,
+    }
+
+
 def test_schedule_world_cup_side_effects_delegate_to_wc_jobs(monkeypatch):
     schedule = {
         "events": [{"id": "wc-route", "sport": "wc"}],

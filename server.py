@@ -355,6 +355,7 @@ def api_world_cup_prediction_stream(match_id):
 def api_world_cup_polymarket(match_id):
     from wc_database import get_connection, initialize_database, list_polymarket_signals
     from wc_polymarket import (
+        TEAM_NAME_ALIASES,
         build_match_signal_summary,
         fetch_world_cup_events,
         group_events_by_match,
@@ -364,7 +365,7 @@ def api_world_cup_polymarket(match_id):
     initialize_database()
 
     # ── 2-hour file cache ──
-    cache_key = f"polymarket_summary_{match_id}"
+    cache_key = f"polymarket_summary_v2_{match_id}"
     POLY_CACHE_TTL = 2 * 3600
     cached = _read_poly_cache(cache_key)
     if cached and _cache_age_seconds(cached) <= POLY_CACHE_TTL:
@@ -381,18 +382,16 @@ def api_world_cup_polymarket(match_id):
         espn_event = find_world_cup_event_by_id(match_id)
         match_slug = None
         if espn_event:
-            home_code = (espn_event.get("homeTeam") or {}).get("code", "").lower()
-            away_code = (espn_event.get("awayTeam") or {}).get("code", "").lower()
+            home_tokens = _polymarket_match_tokens(espn_event.get("homeTeam") or {}, TEAM_NAME_ALIASES)
+            away_tokens = _polymarket_match_tokens(espn_event.get("awayTeam") or {}, TEAM_NAME_ALIASES)
             for key in groups:
-                if home_code and home_code in key and away_code and away_code in key:
+                if _any_token_in_text(home_tokens, key) and _any_token_in_text(away_tokens, key):
                     match_slug = key
                     break
             if not match_slug:
-                home_name = _norm((espn_event.get("homeTeam") or {}).get("name", ""))
-                away_name = _norm((espn_event.get("awayTeam") or {}).get("name", ""))
                 for key, evts in groups.items():
                     title = _norm(evts[0].get("title", "")) if evts else ""
-                    if home_name and home_name in title and away_name and away_name in title:
+                    if _any_token_in_text(home_tokens, title) and _any_token_in_text(away_tokens, title):
                         match_slug = key
                         break
 
@@ -455,6 +454,30 @@ def _cache_age_seconds(payload: dict[str, Any]) -> float:
 def _norm(value: str) -> str:
     import re
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (value or "").lower())).strip()
+
+
+def _polymarket_match_tokens(team: dict[str, Any], aliases: dict[str, set[str]]) -> set[str]:
+    tokens: set[str] = set()
+    values = [
+        team.get("code"),
+        team.get("name"),
+        team.get("displayName"),
+        team.get("shortName"),
+        team.get("city"),
+        *(team.get("aliases") or []),
+    ]
+    for value in values:
+        token = _norm(str(value or ""))
+        if not token:
+            continue
+        tokens.add(token)
+        tokens.update(_norm(alias) for alias in aliases.get(token, set()) if _norm(alias))
+    return tokens
+
+
+def _any_token_in_text(tokens: set[str], text: str) -> bool:
+    normalized = _norm(text)
+    return any(token and re.search(rf"\b{re.escape(token)}\b", normalized) for token in tokens)
 
 
 @app.route("/api/world-cup/matches/<match_id>/prediction/explanation")

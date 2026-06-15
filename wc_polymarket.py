@@ -668,8 +668,23 @@ def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
     # Collect ALL match-winner candidates; prefer the ones that carry a
     # date (the real moneyline) over derived / exotic winners.
     candidates: list[dict[str, Any]] = []
+    derivative_terms = (
+        "half",
+        "halftime",
+        "second half",
+        "1st half",
+        "2nd half",
+        "first half",
+        "team to score",
+        "corners",
+        "cards",
+        "bookings",
+    )
     for market in markets:
         question = _normalize_text(str(market.get("question") or ""))
+        slug = _normalize_text(str(market.get("slug") or ""))
+        if any(term in question or term in slug for term in derivative_terms):
+            continue
         sports_market_type = _string_or_none(market.get("sportsMarketType"))
         category = _category_from_sports_market_type(sports_market_type) or classify_market_category(question)
         if category not in {"match_winner", "draw_no_bet"}:
