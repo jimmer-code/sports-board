@@ -23,6 +23,16 @@ WORLD_CUP_TERMS = ("world cup", "fifa", "2026 world cup", "fifa world cup")
 TEAM_NAME_ALIASES = {
     "cape verde": {"cabo verde", "cvi", "cpv"},
     "cabo verde": {"cape verde", "cvi", "cpv"},
+    "cod": {"cdr", "congo dr", "dr congo", "democratic republic of congo"},
+    "congo dr": {"cod", "cdr", "dr congo", "democratic republic of congo"},
+    "cro": {"hrv", "croatia"},
+    "croatia": {"cro", "hrv"},
+    "kor": {"kr", "south korea", "korea republic"},
+    "south korea": {"kor", "kr", "korea republic"},
+    "por": {"prt", "portugal"},
+    "portugal": {"por", "prt"},
+    "sui": {"che", "switzerland"},
+    "switzerland": {"sui", "che"},
 }
 # Polymarket event slugs for FIFA World Cup match pages look like:
 #   fifwc-usa-par-2026-06-12

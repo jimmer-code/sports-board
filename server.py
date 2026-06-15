@@ -364,7 +364,7 @@ def api_world_cup_polymarket(match_id):
     from sports_sources import find_world_cup_event_by_id
 
     # ── 2-hour file cache ──
-    cache_key = f"polymarket_summary_v3_{match_id}"
+    cache_key = f"polymarket_summary_v4_{match_id}"
     POLY_CACHE_TTL = 2 * 3600
     cached = _read_poly_cache(cache_key)
     if cached and _cache_age_seconds(cached) <= POLY_CACHE_TTL:

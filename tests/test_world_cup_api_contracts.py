@@ -308,6 +308,117 @@ def test_world_cup_polymarket_live_match_uses_cape_verde_slug_alias(monkeypatch,
     }
 
 
+def test_world_cup_polymarket_matches_common_fifa_slug_aliases(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
+    monkeypatch.setattr("server.POLY_CACHE_DIR", tmp_path)
+
+    espn_events = {
+        "wc-por-cod": {
+            "id": "wc-por-cod",
+            "homeTeam": {"name": "Portugal", "code": "POR"},
+            "awayTeam": {"name": "Congo DR", "code": "COD"},
+        },
+        "wc-eng-cro": {
+            "id": "wc-eng-cro",
+            "homeTeam": {"name": "England", "code": "ENG"},
+            "awayTeam": {"name": "Croatia", "code": "CRO"},
+        },
+        "wc-sui-bih": {
+            "id": "wc-sui-bih",
+            "homeTeam": {"name": "Switzerland", "code": "SUI"},
+            "awayTeam": {"name": "Bosnia-Herzegovina", "code": "BIH"},
+        },
+        "wc-mex-kor": {
+            "id": "wc-mex-kor",
+            "homeTeam": {"name": "Mexico", "code": "MEX"},
+            "awayTeam": {"name": "South Korea", "code": "KOR"},
+        },
+    }
+    monkeypatch.setattr(
+        "sports_sources.find_world_cup_event_by_id",
+        lambda match_id: espn_events.get(match_id),
+    )
+    monkeypatch.setattr(
+        "wc_polymarket.fetch_world_cup_events",
+        lambda: [
+            _polymarket_event("fifwc-prt-cdr-2026-06-17", "Portugal", "Congo DR"),
+            _polymarket_event("fifwc-eng-hrv-2026-06-17", "England", "Croatia"),
+            _polymarket_event("fifwc-che-bih-2026-06-18", "Switzerland", "Bosnia-Herzegovina"),
+            _polymarket_event("fifwc-mex-kr-2026-06-18", "Mexico", "South Korea"),
+        ],
+    )
+
+    client = app.test_client()
+    expected_slugs = {
+        "wc-por-cod": "fifwc-prt-cdr-2026-06-17",
+        "wc-eng-cro": "fifwc-eng-hrv-2026-06-17",
+        "wc-sui-bih": "fifwc-che-bih-2026-06-18",
+        "wc-mex-kor": "fifwc-mex-kr-2026-06-18",
+    }
+    for match_id, slug in expected_slugs.items():
+        response = client.get(f"/api/world-cup/matches/{match_id}/polymarket")
+        assert response.status_code == 200
+        summary = response.get_json()["data"]["polymarket"]["summary"]
+        assert summary["eventSlug"] == slug
+        assert summary["marketStatuses"] == {
+            "moneyline": "available",
+            "spread": "available",
+            "total": "available",
+        }
+
+
+def _polymarket_event(slug, home, away):
+    match_date = slug[-10:]
+    return {
+        "slug": slug,
+        "title": f"{home} vs. {away}",
+        "updatedAt": "2026-06-15T13:25:49Z",
+        "teams": [
+            {"name": home, "ordering": "home"},
+            {"name": away, "ordering": "away"},
+        ],
+        "markets": [
+            {
+                "question": f"Will {home} win on {match_date}?",
+                "slug": f"{slug}-home",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.60", "0.40"],
+            },
+            {
+                "question": f"Will {home} vs. {away} end in a draw?",
+                "slug": f"{slug}-draw",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.25", "0.75"],
+            },
+            {
+                "question": f"Will {away} win on {match_date}?",
+                "slug": f"{slug}-away",
+                "sportsMarketType": "moneyline",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.15", "0.85"],
+            },
+            {
+                "question": f"{home} vs. {away}: Spread",
+                "groupItemTitle": f"{home} (-1.5)",
+                "sportsMarketType": "spreads",
+                "outcomes": ["Yes", "No"],
+                "outcomePrices": ["0.52", "0.48"],
+                "volume": 100,
+            },
+            {
+                "question": f"{home} vs. {away}: O/U 2.5",
+                "groupItemTitle": f"{home} vs. {away}: O/U 2.5",
+                "sportsMarketType": "totals",
+                "outcomes": ["Over", "Under"],
+                "outcomePrices": ["0.51", "0.49"],
+                "volume": 100,
+            },
+        ],
+    }
+
+
 def test_world_cup_polymarket_returns_no_data_without_sports_page_match(monkeypatch, tmp_path):
     monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
     monkeypatch.setattr("server.POLY_CACHE_DIR", tmp_path)
