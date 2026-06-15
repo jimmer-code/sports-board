@@ -2146,7 +2146,6 @@ function WorldCupPolymarketPanel({ event }) {
   const probabilities = summary?.probabilities;
   const spread = summary?.spread;
   const total = summary?.total;
-  const hasData = probabilities || spread || total;
 
   if (state.status === 'loading') {
     return (
@@ -2160,7 +2159,7 @@ function WorldCupPolymarketPanel({ event }) {
     );
   }
 
-  if (state.status === 'failed' || !hasData) {
+  if (state.status === 'failed') {
     return (
       <div className="vd-wc-poly vd-wc-poly-empty">
         <div className="vd-eyebrow">Polymarket 预测市场</div>
@@ -2201,6 +2200,12 @@ function WorldCupPolymarketPanel({ event }) {
           />
         </div>
       )}
+      {!probabilities && (
+        <div className="vd-wc-poly-section">
+          <div className="vd-wc-poly-section-title">90 分钟赛果</div>
+          <div className="vd-wc-poly-empty-text">无数据</div>
+        </div>
+      )}
 
       {spread && spread.point != null && (
         <div className="vd-wc-poly-section">
@@ -2222,6 +2227,12 @@ function WorldCupPolymarketPanel({ event }) {
           />
         </div>
       )}
+      {(!spread || spread.point == null) && (
+        <div className="vd-wc-poly-section">
+          <div className="vd-wc-poly-section-title">让球盘</div>
+          <div className="vd-wc-poly-empty-text">无数据</div>
+        </div>
+      )}
 
       {total && total.point != null && (
         <div className="vd-wc-poly-section">
@@ -2239,6 +2250,12 @@ function WorldCupPolymarketPanel({ event }) {
               ],
             }}
           />
+        </div>
+      )}
+      {(!total || total.point == null) && (
+        <div className="vd-wc-poly-section">
+          <div className="vd-wc-poly-section-title">大小球</div>
+          <div className="vd-wc-poly-empty-text">无数据</div>
         </div>
       )}
 

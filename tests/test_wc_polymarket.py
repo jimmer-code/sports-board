@@ -190,9 +190,9 @@ def test_extract_match_probabilities_ignores_half_time_derivatives():
 
     probabilities = extract_match_probabilities(event)
 
-    assert probabilities["home"] == 0.916749
-    assert probabilities["draw"] == 0.057978
-    assert probabilities["away"] == 0.025273
+    assert probabilities["home"] == 0.925
+    assert probabilities["draw"] == 0.0585
+    assert probabilities["away"] == 0.0255
     assert "second-half" not in probabilities["markets"]["draw"]["slug"]
 
 

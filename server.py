@@ -353,19 +353,18 @@ def api_world_cup_prediction_stream(match_id):
 
 @app.route("/api/world-cup/matches/<match_id>/polymarket")
 def api_world_cup_polymarket(match_id):
-    from wc_database import get_connection, initialize_database, list_polymarket_signals
     from wc_polymarket import (
         TEAM_NAME_ALIASES,
+        POLYMARKET_GAMES_PATH,
+        POLYMARKET_SPORTS_URL,
         build_match_signal_summary,
         fetch_world_cup_events,
         group_events_by_match,
     )
     from sports_sources import find_world_cup_event_by_id
 
-    initialize_database()
-
     # ── 2-hour file cache ──
-    cache_key = f"polymarket_summary_v2_{match_id}"
+    cache_key = f"polymarket_summary_v3_{match_id}"
     POLY_CACHE_TTL = 2 * 3600
     cached = _read_poly_cache(cache_key)
     if cached and _cache_age_seconds(cached) <= POLY_CACHE_TTL:
@@ -373,9 +372,16 @@ def api_world_cup_polymarket(match_id):
         payload.setdefault("_cache", {})["age"] = int(_cache_age_seconds(cached))
         return jsonify(_wc_contract_response({"polymarket": payload}))
 
-    payload: dict[str, Any] = {"status": "no_mapped_markets", "signals": [], "candidates": [], "summary": None}
+    payload: dict[str, Any] = {
+        "status": "no_data",
+        "signals": [],
+        "candidates": [],
+        "summary": _polymarket_no_data_summary(POLYMARKET_SPORTS_URL + POLYMARKET_GAMES_PATH),
+    }
 
-    # 1) Try live Polymarket sports-page data first.
+    # Sports-page data is the only source for this endpoint. Do not fall back
+    # to DB-mapped Gamma/CLOB data; stale derivative mappings are too easy to
+    # mistake for 90-minute moneyline markets.
     try:
         raw_events = fetch_world_cup_events()
         groups = group_events_by_match(raw_events)
@@ -400,20 +406,12 @@ def api_world_cup_polymarket(match_id):
             payload["summary"] = summary
             payload["status"] = "live_sports_page"
     except Exception:
-        pass  # fall back to DB
-
-    # 2) Fall back to DB-synced data if live fetch failed.
-    if payload["summary"] is None:
-        with get_connection() as conn:
-            db_payload = list_polymarket_signals(conn, match_id)
-        payload.update(db_payload)
+        payload["status"] = "provider_error"
 
     # ── Write cache before returning ──
     if payload.get("summary") is not None:
         _write_poly_cache(cache_key, payload, POLY_CACHE_TTL)
 
-    if payload.get("status") in ("match_not_found", "no_mapped_markets") and payload["summary"] is None:
-        return jsonify(_wc_contract_error("not_found", "World Cup match has no Polymarket data.", retryable=True)), 404
     return jsonify(_wc_contract_response({"polymarket": payload}))
 
 
@@ -478,6 +476,26 @@ def _polymarket_match_tokens(team: dict[str, Any], aliases: dict[str, set[str]])
 def _any_token_in_text(tokens: set[str], text: str) -> bool:
     normalized = _norm(text)
     return any(token and re.search(rf"\b{re.escape(token)}\b", normalized) for token in tokens)
+
+
+def _polymarket_no_data_summary(source_url: str) -> dict[str, Any]:
+    return {
+        "status": "no_data",
+        "eventSlug": None,
+        "eventTitle": None,
+        "updatedAt": None,
+        "marketStatuses": {
+            "moneyline": "no_data",
+            "spread": "no_data",
+            "total": "no_data",
+        },
+        "probabilities": None,
+        "spread": None,
+        "total": None,
+        "secondarySpreads": [],
+        "secondaryTotals": [],
+        "sourceUrl": source_url,
+    }
 
 
 @app.route("/api/world-cup/matches/<match_id>/prediction/explanation")

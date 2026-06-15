@@ -681,9 +681,14 @@ def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
         "bookings",
     )
     for market in markets:
-        question = _normalize_text(str(market.get("question") or ""))
+        raw_question = str(market.get("question") or "")
+        raw_group_title = str(market.get("groupItemTitle") or "")
+        question = _normalize_text(raw_question)
         slug = _normalize_text(str(market.get("slug") or ""))
-        if any(term in question or term in slug for term in derivative_terms):
+        group_title = _normalize_text(raw_group_title)
+        haystack = " ".join(part for part in (question, slug, group_title) if part)
+        raw_haystack = " ".join((raw_question, raw_group_title)).lower()
+        if any(term in haystack or term in raw_haystack for term in derivative_terms):
             continue
         sports_market_type = _string_or_none(market.get("sportsMarketType"))
         category = _category_from_sports_market_type(sports_market_type) or classify_market_category(question)
@@ -699,6 +704,8 @@ def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
         candidates.append({
             "question": question,
             "raw_question": str(market.get("question") or ""),
+            "haystack": haystack,
+            "raw_haystack": raw_haystack,
             "yes_price": yes_price,
             "has_date": has_date,
             "market": market,
@@ -708,10 +715,11 @@ def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
     candidates.sort(key=lambda c: (not c["has_date"], c["yes_price"]))
 
     for c in candidates:
-        question = c["question"]
+        question = c["haystack"]
+        raw_haystack = c["raw_haystack"]
         yes_price = c["yes_price"]
         # Heuristic: the draw market explicitly mentions "draw".
-        if "draw" in question or "tie" in question:
+        if "draw" in question or "tie" in question or "平局" in raw_haystack or "打平" in raw_haystack:
             if draw is None:
                 draw = yes_price
                 draw_market = c["market"]
@@ -735,12 +743,11 @@ def extract_match_probabilities(event: dict[str, Any]) -> dict[str, Any] | None:
     if home_win is None and draw is None and away_win is None:
         return None
 
-    # Normalize to a proper 1X2 distribution when all three are present.
+    if home_win is None or draw is None or away_win is None:
+        return None
+
     probs = {"home": home_win, "draw": draw, "away": away_win}
     defined = {k: v for k, v in probs.items() if v is not None}
-    total = sum(defined.values())
-    if total > 0 and len(defined) == 3:
-        defined = {k: round(v / total, 6) for k, v in defined.items()}
     return {
         "home": defined.get("home"),
         "draw": defined.get("draw"),
@@ -904,11 +911,18 @@ def build_match_signal_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     total = top_totals[0] if top_totals else None
     secondary_totals = top_totals[1:] if len(top_totals) > 1 else []
 
+    has_spread = spread is not None
+    has_total = total is not None
     return {
-        "status": "available" if probabilities else "no_moneyline",
+        "status": "available" if probabilities or has_spread or has_total else "no_data",
         "eventSlug": base_event.get("slug"),
         "eventTitle": base_event.get("title"),
         "updatedAt": base_event.get("updatedAt"),
+        "marketStatuses": {
+            "moneyline": "available" if probabilities else "no_data",
+            "spread": "available" if has_spread else "no_data",
+            "total": "available" if has_total else "no_data",
+        },
         "probabilities": {
             "home": probabilities["home"] if probabilities else None,
             "draw": probabilities["draw"] if probabilities else None,

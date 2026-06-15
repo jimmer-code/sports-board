@@ -2317,7 +2317,6 @@ function WorldCupPolymarketPanel({ event }) {
   const total = summary?.total;
   const secondarySpreads = summary?.secondarySpreads;
   const secondaryTotals = summary?.secondaryTotals;
-  const hasData = probabilities || spread || total;
 
   const homeLabel = displayTeamName(event.home);
   const awayLabel = displayTeamName(event.away);
@@ -2338,8 +2337,13 @@ function WorldCupPolymarketPanel({ event }) {
     return null;
   }
 
-  if (state.status === 'failed' || !hasData) {
-    return null;
+  if (state.status === 'failed') {
+    return (
+      <div className="vd-wc-poly vd-wc-poly-empty">
+        <div className="vd-eyebrow">Polymarket 预测市场</div>
+        <div className="vd-wc-poly-empty-text">{state.error || '数据暂不可用'}</div>
+      </div>
+    );
   }
 
   return (
@@ -2353,9 +2357,9 @@ function WorldCupPolymarketPanel({ event }) {
         )}
       </div>
 
-      {probabilities && (
-        <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">90 分钟赛果</div>
+      <div className="vd-wc-poly-section">
+        <div className="vd-wc-poly-section-title">90 分钟赛果</div>
+        {probabilities ? (
           <WorldCupCompactOutcomeRows
             event={event}
             market={{
@@ -2367,13 +2371,16 @@ function WorldCupPolymarketPanel({ event }) {
               ],
             }}
           />
-        </div>
-      )}
+        ) : (
+          <PolymarketNoData />
+        )}
+      </div>
 
       {/* ── 让球盘 (all lines) ── */}
-      {spread && spread.point != null && (
-        <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">让球盘</div>
+      <div className="vd-wc-poly-section">
+        <div className="vd-wc-poly-section-title">让球盘</div>
+        {spread && spread.point != null ? (
+          <>
           <PolymarketSpreadLine
             fav={localName(spread.favoriteOutcome) || homeLabel}
             dog={localName(spread.underdogOutcome) || awayLabel}
@@ -2392,13 +2399,17 @@ function WorldCupPolymarketPanel({ event }) {
               dogPct={ss.underdogPrice}
             />
           ))}
-        </div>
-      )}
+          </>
+        ) : (
+          <PolymarketNoData />
+        )}
+      </div>
 
       {/* ── 大小球 (all lines) ── */}
-      {total && total.point != null && (
-        <div className="vd-wc-poly-section">
-          <div className="vd-wc-poly-section-title">大小球</div>
+      <div className="vd-wc-poly-section">
+        <div className="vd-wc-poly-section-title">大小球</div>
+        {total && total.point != null ? (
+          <>
           <PolymarketTotalLine
             point={total.point}
             overPct={total.overPrice}
@@ -2413,8 +2424,11 @@ function WorldCupPolymarketPanel({ event }) {
               underPct={st.underPrice}
             />
           ))}
-        </div>
-      )}
+          </>
+        ) : (
+          <PolymarketNoData />
+        )}
+      </div>
 
       {summary.sourceUrl && (
         <a className="vd-wc-poly-link" href={summary.sourceUrl} target="_blank" rel="noreferrer">
@@ -2427,6 +2441,10 @@ function WorldCupPolymarketPanel({ event }) {
 }
 
 /* ── Compact Polymarket line components ── */
+
+function PolymarketNoData() {
+  return <div className="vd-wc-poly-empty-text">无数据</div>;
+}
 
 function PolymarketSpreadLine({ fav, dog, point, favPct, dogPct, primary }) {
   const abs = Math.abs(point);

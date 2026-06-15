@@ -297,9 +297,44 @@ def test_world_cup_polymarket_live_match_uses_cape_verde_slug_alias(monkeypatch,
     assert polymarket["status"] == "live_sports_page"
     assert polymarket["summary"]["eventSlug"] == "fifwc-esp-cvi-2026-06-15"
     assert polymarket["summary"]["probabilities"] == {
-        "home": 0.916749,
-        "draw": 0.057978,
-        "away": 0.025273,
+        "home": 0.925,
+        "draw": 0.0585,
+        "away": 0.0255,
+    }
+    assert polymarket["summary"]["marketStatuses"] == {
+        "moneyline": "available",
+        "spread": "no_data",
+        "total": "no_data",
+    }
+
+
+def test_world_cup_polymarket_returns_no_data_without_sports_page_match(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTSBOARD_DB_PATH", str(tmp_path / "sportsboard.sqlite3"))
+    monkeypatch.setattr("server.POLY_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(
+        "sports_sources.find_world_cup_event_by_id",
+        lambda match_id: {
+            "id": match_id,
+            "homeTeam": {"name": "Spain", "code": "ESP"},
+            "awayTeam": {"name": "Cape Verde", "code": "CPV"},
+        },
+    )
+    monkeypatch.setattr("wc_polymarket.fetch_world_cup_events", lambda: [])
+
+    response = app.test_client().get("/api/world-cup/matches/wc-760428/polymarket")
+
+    assert response.status_code == 200
+    polymarket = response.get_json()["data"]["polymarket"]
+    assert polymarket["status"] == "no_data"
+    assert polymarket["signals"] == []
+    assert polymarket["candidates"] == []
+    assert polymarket["summary"]["probabilities"] is None
+    assert polymarket["summary"]["spread"] is None
+    assert polymarket["summary"]["total"] is None
+    assert polymarket["summary"]["marketStatuses"] == {
+        "moneyline": "no_data",
+        "spread": "no_data",
+        "total": "no_data",
     }
 
 
