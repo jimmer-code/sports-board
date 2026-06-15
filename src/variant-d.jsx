@@ -2700,12 +2700,19 @@ function WorldCupFinalScoreNotice({ event }) {
       {archive || hasScore ? (
         <div className="vd-wc-prediction-final-stack">
           {archive && (
-            <WorldCupFinalScoreLine
-              label="AI 预测"
-              score={archive.predictedScore}
-              homeLabel={homeLabel}
-              awayLabel={awayLabel}
-            />
+            <div className="vd-wc-prediction-final-row">
+              <WorldCupFinalScoreLine
+                label="AI 预测"
+                score={archive.predictedScore}
+                homeLabel={homeLabel}
+                awayLabel={awayLabel}
+              />
+              {resultLabel && (
+                <span className={'vd-wc-prediction-stamp ' + (resultKey === 'correct' ? 'vd-wc-prediction-stamp-correct' : 'vd-wc-prediction-stamp-wrong')}>
+                  <span className="vd-wc-prediction-stamp-text">{resultLabel}</span>
+                </span>
+              )}
+            </div>
           )}
           {hasScore && (
             <WorldCupFinalScoreLine
@@ -2714,38 +2721,27 @@ function WorldCupFinalScoreNotice({ event }) {
               homeLabel={homeLabel}
               awayLabel={awayLabel}
               highlight
-              result={resultLabel}
             />
           )}
         </div>
       ) : (
         <div className="vd-wc-prediction-state">最终比分还没有同步完成。</div>
       )}
-      {comparison ? (
-        <div className={'vd-wc-prediction-verdict ' + (resultKey === 'correct' ? 'vd-wc-prediction-verdict-correct' : 'vd-wc-prediction-verdict-wrong')}>
-          <span className="vd-wc-prediction-verdict-label">{resultLabel}</span>
-        </div>
-      ) : archiveState.status === 'loading' ? (
+      {!comparison && archiveState.status === 'loading' && (
         <div className="vd-wc-prediction-state">正在读取赛前预测归档...</div>
-      ) : archive ? (
-        <div className="vd-wc-prediction-state">真实比分同步后会自动计算预测结果。</div>
-      ) : (
+      )}
+      {!comparison && !archive && archiveState.status !== 'loading' && (
         <div className="vd-wc-prediction-state">{archiveState.error ? '暂时读不到预测归档。' : '这场比赛没有赛前预测归档。'}</div>
       )}
     </div>
   );
 }
 
-function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight = false, result = null }) {
+function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight = false }) {
   return (
     <div className={'vd-wc-prediction-final-score' + (highlight ? ' vd-wc-prediction-final-score-highlight' : '')}>
       <div className="vd-wc-prediction-final-meta">
         <span className="vd-wc-prediction-final-label">{label}</span>
-        {result && (
-          <span className={'vd-wc-prediction-final-result-tag ' + (result === '正确' ? 'vd-wc-prediction-final-result-tag-correct' : 'vd-wc-prediction-final-result-tag-wrong')}>
-            {result}
-          </span>
-        )}
       </div>
       <span className="vd-wc-prediction-team vd-wc-prediction-team-bold vd-wc-prediction-team-home">{homeLabel}</span>
       <span className="vd-wc-prediction-score">
