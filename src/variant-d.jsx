@@ -1358,6 +1358,9 @@ function DetailPanel({ event, onClose, scheduleContext }) {
                 <div className="vd-dp-block vd-dp-block-odds">
                   <WorldCupAnalysisPanel event={event} color={color} />
                 </div>
+                <div className="vd-dp-block vd-dp-block-prediction">
+                  <WorldCupScorePrediction event={event} color={color} scheduleContext={scheduleContext} />
+                </div>
                 <div className="vd-dp-block vd-dp-block-match-intel">
                   <WorldCupMatchIntel event={event} />
                 </div>
