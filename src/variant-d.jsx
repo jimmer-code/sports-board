@@ -2686,7 +2686,9 @@ function WorldCupFinalScoreNotice({ event }) {
   const comparison = archiveState.data?.comparison;
   const actualScore = archiveState.data?.actualScore || worldCupActualScoreFromEvent(event);
   const hasScore = Boolean(actualScore);
-  const resultKey = comparison ? (comparison.outcomeMatched || comparison.exactScore ? 'correct' : 'wrong') : null;
+  const resultKey = comparison && comparison.exactScore != null
+    ? (comparison.exactScore ? 'correct' : 'wrong')
+    : null;
   const resultLabel = resultKey === 'correct' ? '正确' : resultKey === 'wrong' ? '错误' : null;
   return (
     <div className="vd-wc-prediction vd-wc-prediction-final">
@@ -2700,19 +2702,13 @@ function WorldCupFinalScoreNotice({ event }) {
       {archive || hasScore ? (
         <div className="vd-wc-prediction-final-stack">
           {archive && (
-            <div className="vd-wc-prediction-final-row">
-              <WorldCupFinalScoreLine
-                label="AI 预测"
-                score={archive.predictedScore}
-                homeLabel={homeLabel}
-                awayLabel={awayLabel}
-              />
-              {resultLabel && (
-                <span className={'vd-wc-prediction-stamp ' + (resultKey === 'correct' ? 'vd-wc-prediction-stamp-correct' : 'vd-wc-prediction-stamp-wrong')}>
-                  <span className="vd-wc-prediction-stamp-text">{resultLabel}</span>
-                </span>
-              )}
-            </div>
+            <WorldCupFinalScoreLine
+              label="AI 预测"
+              score={archive.predictedScore}
+              homeLabel={homeLabel}
+              awayLabel={awayLabel}
+              stamp={resultLabel ? { text: resultLabel, kind: resultKey } : null}
+            />
           )}
           {hasScore && (
             <WorldCupFinalScoreLine
@@ -2737,9 +2733,9 @@ function WorldCupFinalScoreNotice({ event }) {
   );
 }
 
-function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight = false }) {
+function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight = false, stamp = null }) {
   return (
-    <div className={'vd-wc-prediction-final-score' + (highlight ? ' vd-wc-prediction-final-score-highlight' : '')}>
+    <div className={'vd-wc-prediction-final-score' + (highlight ? ' vd-wc-prediction-final-score-highlight' : '') + (stamp ? ' vd-wc-prediction-final-score-has-stamp' : '')}>
       <div className="vd-wc-prediction-final-meta">
         <span className="vd-wc-prediction-final-label">{label}</span>
       </div>
@@ -2750,6 +2746,11 @@ function WorldCupFinalScoreLine({ label, score, homeLabel, awayLabel, highlight 
         <span className="vd-wc-prediction-num vd-wc-prediction-num-away">{score?.awayGoals ?? '-'}</span>
       </span>
       <span className="vd-wc-prediction-team vd-wc-prediction-team-bold vd-wc-prediction-team-away">{awayLabel}</span>
+      {stamp && (
+        <span className={'vd-wc-prediction-stamp ' + (stamp.kind === 'correct' ? 'vd-wc-prediction-stamp-correct' : 'vd-wc-prediction-stamp-wrong')}>
+          <span className="vd-wc-prediction-stamp-text">{stamp.text}</span>
+        </span>
+      )}
     </div>
   );
 }
