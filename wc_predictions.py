@@ -188,6 +188,7 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None, *, c
     if _has_squad_reference(squad_reference):
         warnings.append("squadReference 仅代表球队大名单/球员池，不是预计首发或确认首发。")
     team_profiles = _team_profiles_for_model(match, conn=conn)
+    polymarket_signals = _live_polymarket_signals_for_match(match)
     return {
         "modelVersion": MODEL_VERSION,
         "matchId": match["id"],
@@ -202,7 +203,7 @@ def build_model_inputs(match: dict[str, Any], prior: dict[str, Any] | None, *, c
         "squadReference": squad_reference,
         "matchLineups": match_lineups,
         "teamProfiles": team_profiles,
-        "polymarketSignals": match.get("polymarketSignals") or {"status": "no_mapped_markets", "signals": [], "candidates": []},
+        "polymarketSignals": polymarket_signals,
         "warnings": warnings,
     }
 
@@ -546,6 +547,119 @@ def _refresh_matchday_public_data(conn, match_id: str, *, force: bool = False) -
     except Exception as exc:
         # Prediction should still work from cached data if the public page refresh fails.
         return {"status": "failed", "errorCode": "matchday_refresh_failed", "errorMessage": str(exc)}
+
+
+def _live_polymarket_signals_for_match(match: dict[str, Any]) -> dict[str, Any]:
+    """Return strict sports-page Polymarket data for the prediction prompt.
+
+    This intentionally does not fall back to DB-mapped Polymarket signals. The
+    `/zh/sports/world-cup/games` page is the source of truth for match 1X2,
+    spread, and total markets; if a match is absent there, the AI prompt should
+    see no_data instead of a stale or derivative mapping.
+    """
+    source_url = "https://polymarket.com/zh/sports/world-cup/games"
+    try:
+        from wc_polymarket import (
+            TEAM_NAME_ALIASES,
+            build_match_signal_summary,
+            fetch_world_cup_events,
+            group_events_by_match,
+        )
+
+        groups = group_events_by_match(fetch_world_cup_events())
+        match_slug = _live_polymarket_match_slug(match, groups, TEAM_NAME_ALIASES)
+        if not match_slug:
+            return _polymarket_no_data_signals(source_url)
+        summary = build_match_signal_summary(groups[match_slug])
+        return {
+            "status": "live_sports_page",
+            "signals": [],
+            "candidates": [],
+            "summary": summary,
+        }
+    except Exception as exc:
+        return {
+            "status": "provider_error",
+            "signals": [],
+            "candidates": [],
+            "summary": _polymarket_no_data_summary(source_url),
+            "error": {"code": "polymarket_provider_error", "message": str(exc), "retryable": True},
+        }
+
+
+def _live_polymarket_match_slug(
+    match: dict[str, Any],
+    groups: dict[str, list[dict[str, Any]]],
+    aliases: dict[str, set[str]],
+) -> str | None:
+    home_tokens = _polymarket_team_tokens(match.get("homeTeam") or match.get("home") or {}, aliases)
+    away_tokens = _polymarket_team_tokens(match.get("awayTeam") or match.get("away") or {}, aliases)
+    for key in groups:
+        if _any_token_in_text(home_tokens, key) and _any_token_in_text(away_tokens, key):
+            return key
+    for key, events in groups.items():
+        title = _norm(events[0].get("title", "")) if events else ""
+        if _any_token_in_text(home_tokens, title) and _any_token_in_text(away_tokens, title):
+            return key
+    return None
+
+
+def _polymarket_team_tokens(team: dict[str, Any], aliases: dict[str, set[str]]) -> set[str]:
+    tokens: set[str] = set()
+    values = [
+        team.get("code"),
+        team.get("countryCode"),
+        team.get("name"),
+        team.get("displayName"),
+        team.get("shortName"),
+        team.get("city"),
+        *(team.get("aliases") or []),
+    ]
+    for value in values:
+        token = _norm(str(value or ""))
+        if not token:
+            continue
+        tokens.add(token)
+        tokens.update(_norm(alias) for alias in aliases.get(token, set()) if _norm(alias))
+    return tokens
+
+
+def _any_token_in_text(tokens: set[str], text: str) -> bool:
+    normalized = _norm(text)
+    return any(token and re.search(rf"\b{re.escape(token)}\b", normalized) for token in tokens)
+
+
+def _norm(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (value or "").lower())).strip()
+
+
+def _polymarket_no_data_signals(source_url: str) -> dict[str, Any]:
+    return {
+        "status": "no_data",
+        "signals": [],
+        "candidates": [],
+        "summary": _polymarket_no_data_summary(source_url),
+    }
+
+
+def _polymarket_no_data_summary(source_url: str) -> dict[str, Any]:
+    return {
+        "status": "no_data",
+        "eventSlug": None,
+        "eventTitle": None,
+        "updatedAt": None,
+        "marketStatuses": {
+            "moneyline": "no_data",
+            "spread": "no_data",
+            "total": "no_data",
+        },
+        "probabilities": None,
+        "spread": None,
+        "total": None,
+        "secondarySpreads": [],
+        "secondaryTotals": [],
+        "sourceUrl": source_url,
+    }
 
 
 def _squad_summary(squad_reference: dict[str, Any]) -> dict[str, Any]:
@@ -990,6 +1104,23 @@ def _polymarket_summary(signals: dict[str, Any]) -> str:
     status = signals.get("status")
     mapped = len(signals.get("signals") or [])
     candidates = len(signals.get("candidates") or [])
+    match_summary = signals.get("summary") or {}
+    if status == "live_sports_page" and isinstance(match_summary, dict):
+        market_statuses = match_summary.get("marketStatuses") or {}
+        available = [
+            label
+            for key, label in (
+                ("moneyline", "胜平负"),
+                ("spread", "让球盘"),
+                ("total", "大小球"),
+            )
+            if market_statuses.get(key) == "available"
+        ]
+        if available:
+            return f"已获取 Polymarket sports page 数据：{', '.join(available)}。"
+        return "Polymarket sports page 当前无这场比赛的可用市场。"
+    if status == "no_data":
+        return "Polymarket sports page 当前无这场比赛数据。"
     if mapped:
         return f"已映射 {mapped} 个 Polymarket 信号，作为独立的预测市场参考。"
     if candidates:

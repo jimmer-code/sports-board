@@ -786,7 +786,9 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
     if polymarket.get("mappedMarkets"):
         signals.append(f"polymarket_mapped:{polymarket.get('mappedMarkets')}")
     # Polymarket O/U and spread — critical for score calibration
-    pm_summary = polymarket.get("summary")
+    pm_summary = polymarket.get("matchSummary")
+    if not isinstance(pm_summary, dict):
+        pm_summary = polymarket.get("summary")
     if not isinstance(pm_summary, dict):
         pm_summary = {}
     pm_total = pm_summary.get("total") or {}
@@ -796,10 +798,16 @@ def _context_signal_strings(context: dict[str, Any]) -> list[str]:
             f"U{round(pm_total['underPrice']*100)}%"
         )
     pm_spread = pm_summary.get("spread") or {}
-    if pm_spread.get("point") is not None and pm_spread.get("homePrice"):
+    home_price = pm_spread.get("homePrice")
+    away_price = pm_spread.get("awayPrice")
+    if home_price is None:
+        home_price = pm_spread.get("favoritePrice")
+    if away_price is None:
+        away_price = pm_spread.get("underdogPrice")
+    if pm_spread.get("point") is not None and home_price is not None and away_price is not None:
         signals.append(
             f"polymarket_spread:{pm_spread['point']:+}:"
-            f"H{round(pm_spread['homePrice']*100)}%-A{round(pm_spread['awayPrice']*100)}%"
+            f"H{round(home_price*100)}%-A{round(away_price*100)}%"
         )
     availability = context.get("availability") or {}
     for side in ("home", "away"):

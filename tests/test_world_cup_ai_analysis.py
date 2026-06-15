@@ -1109,6 +1109,34 @@ class WorldCupAISafetyTests(unittest.TestCase):
         self.assertIn("medianNoVigProbability", first_outcome)
         self.assertIn("noVigProbabilityRange", first_outcome)
 
+    def test_score_prompt_signals_include_live_polymarket_total_and_spread(self) -> None:
+        signals = _context_signal_strings({
+            "matchStage": "Group Stage",
+            "baselineModel": {
+                "primaryScoreline": {"label": "2-0"},
+                "expectedGoals": {"home": 2.2, "away": 0.5},
+            },
+            "winDrawLoss": {"home": 0.8, "draw": 0.15, "away": 0.05},
+            "bookmakerView": {"status": "available", "agreement": "aligned"},
+            "polymarketView": {
+                "status": "live_sports_page",
+                "summary": "已获取 Polymarket sports page 数据。",
+                "matchSummary": {
+                    "probabilities": {"home": 0.925, "draw": 0.0575, "away": 0.0245},
+                    "total": {"point": 3.5, "overPrice": 0.535, "underPrice": 0.465},
+                    "spread": {
+                        "point": -2.5,
+                        "favoritePrice": 0.585,
+                        "underdogPrice": 0.415,
+                    },
+                },
+            },
+        })
+
+        self.assertIn("polymarket:live_sports_page", signals)
+        self.assertIn("polymarket_total:O3.5:54%-U46%", signals)
+        self.assertIn("polymarket_spread:-2.5:H58%-A42%", signals)
+
     def test_world_cup_profile_coverage_uses_local_json_payloads(self) -> None:
         coverage = load_profile_coverage()
         profiles = load_team_profiles()

@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+import pytest
+
 from wc_database import get_connection, initialize_database, prediction_archive_for_match, transaction, upsert_schedule_events
 from wc_predictions import build_model_inputs, calculate_prediction, input_hash, poisson_score_matrix, prediction_for_match, stream_prediction_for_match
+
+
+@pytest.fixture(autouse=True)
+def no_live_polymarket_network(monkeypatch):
+    monkeypatch.setattr("wc_polymarket.fetch_world_cup_events", lambda: [])
 
 
 def _event():
@@ -92,6 +99,82 @@ def test_model_inputs_include_squad_reference_without_promoting_it_to_lineup():
     assert inputs["teamProfiles"]["home"]["fifaRank"] == 14
     assert inputs["teamProfiles"]["away"]["status"] == "available"
     assert inputs["teamProfiles"]["away"]["fifaRank"] == 60
+
+
+def test_model_inputs_use_live_polymarket_sports_page_summary(monkeypatch):
+    monkeypatch.setattr(
+        "wc_polymarket.fetch_world_cup_events",
+        lambda: [
+            {
+                "slug": "fifwc-esp-cvi-2026-06-15",
+                "title": "Spain vs. Cabo Verde",
+                "updatedAt": "2026-06-15T13:25:49Z",
+                "teams": [
+                    {"name": "Spain", "abbreviation": "ESP", "ordering": "home"},
+                    {"name": "Cabo Verde", "abbreviation": "CVI", "ordering": "away"},
+                ],
+                "markets": [
+                    {
+                        "question": "Will Spain win on 2026-06-15?",
+                        "slug": "fifwc-esp-cvi-2026-06-15-esp",
+                        "sportsMarketType": "moneyline",
+                        "outcomes": ["Yes", "No"],
+                        "outcomePrices": ["0.925", "0.075"],
+                    },
+                    {
+                        "question": "Will Spain vs. Cabo Verde end in a draw?",
+                        "slug": "fifwc-esp-cvi-2026-06-15-draw",
+                        "sportsMarketType": "moneyline",
+                        "outcomes": ["Yes", "No"],
+                        "outcomePrices": ["0.0575", "0.9425"],
+                    },
+                    {
+                        "question": "Will Cabo Verde win on 2026-06-15?",
+                        "slug": "fifwc-esp-cvi-2026-06-15-cvi",
+                        "sportsMarketType": "moneyline",
+                        "outcomes": ["Yes", "No"],
+                        "outcomePrices": ["0.0245", "0.9755"],
+                    },
+                    {
+                        "question": "Spain vs. Cabo Verde: Spread",
+                        "groupItemTitle": "Spain (-2.5)",
+                        "sportsMarketType": "spreads",
+                        "outcomes": ["Spain", "Cabo Verde"],
+                        "outcomePrices": ["0.585", "0.415"],
+                        "volume": 100,
+                    },
+                    {
+                        "question": "Spain vs. Cabo Verde: O/U 3.5",
+                        "groupItemTitle": "Spain vs. Cabo Verde: O/U 3.5",
+                        "sportsMarketType": "totals",
+                        "outcomes": ["Over", "Under"],
+                        "outcomePrices": ["0.535", "0.465"],
+                        "volume": 100,
+                    },
+                ],
+            }
+        ],
+    )
+
+    inputs = build_model_inputs(
+        {
+            "id": "wc-esp-cpv",
+            "homeTeam": {"displayName": "Spain", "countryCode": "ESP"},
+            "awayTeam": {"displayName": "Cape Verde", "countryCode": "CPV"},
+        },
+        {"probabilities": {"home": 0.9, "draw": 0.07, "away": 0.03}},
+    )
+
+    signals = inputs["polymarketSignals"]
+    summary = signals["summary"]
+    assert signals["status"] == "live_sports_page"
+    assert summary["eventSlug"] == "fifwc-esp-cvi-2026-06-15"
+    assert summary["probabilities"] == {"home": 0.925, "draw": 0.0575, "away": 0.0245}
+    assert summary["marketStatuses"] == {
+        "moneyline": "available",
+        "spread": "available",
+        "total": "available",
+    }
 
 
 def test_model_inputs_promote_confirmed_match_lineups_over_squad_reference(monkeypatch):
