@@ -40,6 +40,16 @@ ODDS_API_CACHE_TTL_SECONDS = 6 * 60 * 60
 ODDS_API_STALE_GRACE_SECONDS = 15 * 60
 COUNTRY_NAME_ALIASES = {
     "bosnia herzegovina": {"bosnia and herzegovina"},
+    "congo dr": {
+        "cod",
+        "congo democratic republic",
+        "congo dr",
+        "congo, dr",
+        "democratic republic of congo",
+        "democratic republic of the congo",
+        "dr congo",
+        "d r congo",
+    },
     "czechia": {"czech republic"},
     "ivory coast": {"cote d ivoire", "côte d ivoire"},
     "turkiye": {"turkey", "türkiye"},
