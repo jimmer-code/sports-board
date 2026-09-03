@@ -13,6 +13,7 @@ import {
   F1TrackVisual,
   formatTennisPlayerSub,
   tennisPlayerNamePair,
+  FlagIcon,
 } from './shared-helpers.jsx';
 
 function DetailPanel({ event, onClose }) {
@@ -192,7 +193,8 @@ function DetailMatchup({ event, color }) {
 function renderDetailTennisName(player) {
   const pair = tennisPlayerNamePair(player);
   return (
-    <div className="vd-dp-team-name vd-entity-name">
+    <div className="vd-dp-team-name vd-entity-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <FlagIcon country={player?.country} size={16} />
       <span className="vd-entity-name-primary">{pair.primary}</span>
       {pair.secondary ? <span className="vd-entity-name-secondary">{pair.secondary}</span> : null}
     </div>

@@ -108,6 +108,119 @@ const COUNTRY_NAME_ZH = {
   Curaçao: '库拉索', Curacao: '库拉索',
 };
 
+const COUNTRY_TO_ISO = {
+  // English lowercase
+  'argentina': 'ar', 'australia': 'au', 'austria': 'at', 'belarus': 'by', 'belgium': 'be',
+  'brazil': 'br', 'bulgaria': 'bg', 'canada': 'ca', 'chile': 'cl', 'china': 'cn',
+  'china pr': 'cn', 'colombia': 'co', 'croatia': 'hr', 'czechia': 'cz', 'czech republic': 'cz',
+  'denmark': 'dk', 'ecuador': 'ec', 'egypt': 'eg', 'estonia': 'ee', 'finland': 'fi',
+  'france': 'fr', 'germany': 'de', 'great britain': 'gb', 'united kingdom': 'gb', 'england': 'gb',
+  'scotland': 'gb', 'wales': 'gb', 'greece': 'gr', 'hungary': 'hu', 'india': 'in',
+  'ireland': 'ie', 'israel': 'il', 'italy': 'it', 'japan': 'jp', 'kazakhstan': 'kz',
+  'latvia': 'lv', 'lithuania': 'lt', 'mexico': 'mx', 'monaco': 'mc', 'morocco': 'ma',
+  'netherlands': 'nl', 'new zealand': 'nz', 'norway': 'no', 'peru': 'pe', 'philippines': 'ph',
+  'poland': 'pl', 'portugal': 'pt', 'romania': 'ro', 'russia': 'ru', 'serbia': 'rs',
+  'slovakia': 'sk', 'slovenia': 'si', 'south africa': 'za', 'south korea': 'kr', 'korea': 'kr',
+  'spain': 'es', 'sweden': 'se', 'switzerland': 'ch', 'thailand': 'th', 'turkey': 'tr',
+  'türkiye': 'tr', 'ukraine': 'ua', 'usa': 'us', 'united states': 'us', 'uruguay': 'uy',
+  'uzbekistan': 'uz', 'venezuela': 've', 'taiwan': 'tw', 'chinese taipei': 'tw',
+  'hong kong': 'hk', 'singapore': 'sg', 'indonesia': 'id', 'malaysia': 'my',
+
+  // Chinese names
+  '阿根廷': 'ar', '澳大利亚': 'au', '奥地利': 'at', '白俄罗斯': 'by', '比利时': 'be',
+  '巴西': 'br', '保加利亚': 'bg', '加拿大': 'ca', '智利': 'cl', '中国': 'cn',
+  '哥伦比亚': 'co', '克罗地亚': 'hr', '捷克': 'cz', '丹麦': 'dk', '厄瓜多尔': 'ec',
+  '埃及': 'eg', '爱沙尼亚': 'ee', '芬兰': 'fi', '法国': 'fr', '德国': 'de',
+  '英国': 'gb', '英格兰': 'gb', '苏格兰': 'gb', '威尔士': 'gb', '希腊': 'gr',
+  '匈牙利': 'hu', '印度': 'in', '爱尔兰': 'ie', '以色列': 'il', '意大利': 'it',
+  '日本': 'jp', '哈萨克斯坦': 'kz', '拉脱维亚': 'lv', '立陶宛': 'lt', '墨西哥': 'mx',
+  '摩纳哥': 'mc', '摩洛哥': 'ma', '荷兰': 'nl', '新西兰': 'nz', '挪威': 'no',
+  '秘鲁': 'pe', '菲律宾': 'ph', '波兰': 'pl', '葡萄牙': 'pt', '罗马尼亚': 'ro',
+  '俄罗斯': 'ru', '塞尔维亚': 'rs', '斯洛伐克': 'sk', '斯洛文尼亚': 'si', '南非': 'za',
+  '韩国': 'kr', '西班牙': 'es', '瑞典': 'se', '瑞士': 'ch', '泰国': 'th',
+  '土耳其': 'tr', '乌克兰': 'ua', '美国': 'us', '乌拉圭': 'uy', '乌兹别克斯坦': 'uz',
+
+  // 3-letter codes
+  'arg': 'ar', 'aus': 'au', 'aut': 'at', 'blr': 'by', 'bel': 'be', 'bra': 'br',
+  'bul': 'bg', 'can': 'ca', 'chi': 'cl', 'chn': 'cn', 'col': 'co', 'cro': 'hr',
+  'cze': 'cz', 'den': 'dk', 'ecu': 'ec', 'egy': 'eg', 'est': 'ee', 'fin': 'fi',
+  'fra': 'fr', 'ger': 'de', 'gbr': 'gb', 'eng': 'gb', 'gre': 'gr', 'hun': 'hu',
+  'ind': 'in', 'irl': 'ie', 'isr': 'il', 'ita': 'it', 'jpn': 'jp', 'kaz': 'kz',
+  'lat': 'lv', 'ltu': 'lt', 'mex': 'mx', 'mon': 'mc', 'mar': 'ma', 'ned': 'nl',
+  'nzl': 'nz', 'nor': 'no', 'per': 'pe', 'phi': 'ph', 'pol': 'pl', 'por': 'pt',
+  'rou': 'ro', 'rus': 'ru', 'srb': 'rs', 'svk': 'sk', 'slo': 'si', 'rsa': 'za',
+  'kor': 'kr', 'esp': 'es', 'swe': 'se', 'sui': 'ch', 'tha': 'th', 'tur': 'tr',
+  'ukr': 'ua', 'uru': 'uy', 'uzb': 'uz',
+};
+
+function getCountryIso(country) {
+  if (!country) return null;
+  const key = String(country).trim().toLowerCase();
+  if (COUNTRY_TO_ISO[key]) return COUNTRY_TO_ISO[key];
+  if (key.length === 2) return key;
+  return null;
+}
+
+function getCountryFlagEmoji(country) {
+  const iso = getCountryIso(country);
+  if (!iso || iso.length !== 2) return '';
+  const code = iso.toUpperCase();
+  return String.fromCodePoint(127397 + code.charCodeAt(0), 127397 + code.charCodeAt(1));
+}
+
+function FlagIcon({ country, size = 14, className = '', style = {} }) {
+  const iso = getCountryIso(country);
+  const emoji = getCountryFlagEmoji(country);
+  const countryZh = formatTennisCountry(country) || country;
+  const [hasError, setHasError] = React.useState(false);
+
+  if (!iso && !emoji) return null;
+
+  if (hasError || !iso) {
+    return (
+      <span
+        className={`sb-flag-emoji ${className}`}
+        style={{ fontSize: size, lineHeight: 1, display: 'inline-flex', verticalAlign: 'middle', ...style }}
+        aria-label={countryZh}
+        title={countryZh}
+      >
+        {emoji}
+      </span>
+    );
+  }
+
+  const height = size;
+  const width = Math.round(size * 1.35);
+
+  return (
+    <span
+      className={`sb-flag-img-wrap ${className}`}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width,
+        height,
+        borderRadius: 2,
+        overflow: 'hidden',
+        verticalAlign: 'middle',
+        flexShrink: 0,
+        boxShadow: '0 0 0 0.5px rgba(0,0,0,0.2)',
+        ...style,
+      }}
+      title={countryZh}
+    >
+      <img
+        src={`https://flagcdn.com/w40/${iso}.png`}
+        srcSet={`https://flagcdn.com/w80/${iso}.png 2x`}
+        alt={countryZh}
+        onError={() => setHasError(true)}
+        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+      />
+    </span>
+  );
+}
+
 function TeamLogo({ team, className, color, style: customStyle }) {
   const label = displayTeamName(team);
   const code = team?.code || '';
@@ -1079,6 +1192,10 @@ export {
   compareTennisSeedOrder,
   formatTennisCountry,
   formatTennisPlayerSub,
+  COUNTRY_TO_ISO,
+  getCountryIso,
+  getCountryFlagEmoji,
+  FlagIcon,
   isTennisDivisionView,
   countTennisDivisions,
   pickSeededTennisHero,

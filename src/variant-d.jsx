@@ -32,6 +32,9 @@ import {
   TeamLogo,
   ArrowIcon,
   F1TrackVisual,
+  FlagIcon,
+  getCountryIso,
+  getCountryFlagEmoji,
 } from './shared-helpers.jsx';
 
 const DetailPanel = React.lazy(() => import('./detail-panel.jsx'));
@@ -69,8 +72,8 @@ export default function VariantD() {
   const [lastFetchAt, setLastFetchAt] = useState(null);
 
   const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const initialSports = urlParams?.get('sport') ? [urlParams.get('sport')] : (initial.sports || []);
-  const initialStatuses = urlParams?.get('status') ? [urlParams.get('status')] : (initial.statuses || []);
+  const initialSport = urlParams?.get('sport') || initial.sport || (initial.sports?.[0] || 'all');
+  const initialStatus = urlParams?.get('status') || initial.status || (initial.statuses?.[0] || 'all');
   const initialMode = urlParams?.get('mode') || initial.viewMode || 'grid';
   const initialQuery = urlParams?.get('q') || '';
   const initialDetailId = urlParams?.get('detail') || null;
@@ -79,10 +82,8 @@ export default function VariantD() {
   const [activeDay, setActiveDay] = useState(0);
   const [activeDayKey, setActiveDayKey] = useState(initialDayKey);
 
-  const [filter, setFilter] = useState(() => ({
-    sports: new Set(initialSports),
-    statuses: new Set(initialStatuses),
-  }));
+  const [selectedSport, setSelectedSport] = useState(initialSport);
+  const [selectedStatus, setSelectedStatus] = useState(initialStatus);
 
   const [tennisDivision, setTennisDivision] = useState(initial.tennisDivision || 'all');
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -137,12 +138,12 @@ export default function VariantD() {
   useEffect(() => {
     saveStoredState({
       dayKey: activeDayKey,
-      sports: Array.from(filter.sports),
-      statuses: Array.from(filter.statuses),
+      sport: selectedSport,
+      status: selectedStatus,
       tennisDivision,
       viewMode,
     });
-  }, [activeDayKey, filter, tennisDivision, viewMode]);
+  }, [activeDayKey, selectedSport, selectedStatus, tennisDivision, viewMode]);
 
   const days = scheduleData?.days || [];
   const eventsByDay = scheduleData?.eventsByDay || {};
@@ -189,21 +190,44 @@ export default function VariantD() {
     return c;
   }, [allEvents]);
 
+  // Single-select sports handler
+  const selectSport = (sport) => {
+    setSelectedSport((prev) => (prev === sport ? 'all' : sport));
+  };
+
+  // Single-select status handler
+  const selectStatus = (status) => {
+    setSelectedStatus((prev) => (prev === status ? 'all' : status));
+  };
+
+  const clearFilters = () => {
+    setSelectedSport('all');
+    setSelectedStatus('all');
+    setTennisDivision('all');
+    setSearchQuery('');
+  };
+
+  const isTennisFiltered = selectedSport === 'all' || selectedSport === 'tennis';
+
   // Filtering
   const filteredEvents = useMemo(() => {
     return allEvents.filter((e) => {
-      // Sport filter
-      if (filter.sports.size > 0 && !filter.sports.has(e.sport)) return false;
+      // 1. Single sport filter
+      if (selectedSport && selectedSport !== 'all') {
+        if (e.sport !== selectedSport) return false;
+      }
 
-      // Status filter
-      if (filter.statuses.size > 0 && !filter.statuses.has(e.status)) return false;
+      // 2. Single status filter
+      if (selectedStatus && selectedStatus !== 'all') {
+        if (e.status !== selectedStatus) return false;
+      }
 
-      // Tennis division
+      // 3. Tennis division
       if (e.sport === 'tennis' && tennisDivision !== 'all') {
         if (getTennisDivision(e) !== tennisDivision) return false;
       }
 
-      // Keyword search
+      // 4. Keyword search
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const awayName = (displayTeamName(e.away) || '').toLowerCase();
@@ -213,6 +237,10 @@ export default function VariantD() {
         const venue = (e.venue || e.circuit || '').toLowerCase();
         const stage = (e.stage || '').toLowerCase();
         const headline = (e.headline || '').toLowerCase();
+        const countryAway = (e.away?.country || '').toLowerCase();
+        const countryHome = (e.home?.country || '').toLowerCase();
+        const countryAwayZh = (formatTennisCountry(e.away?.country) || '').toLowerCase();
+        const countryHomeZh = (formatTennisCountry(e.home?.country) || '').toLowerCase();
 
         const match =
           awayName.includes(q) ||
@@ -221,14 +249,18 @@ export default function VariantD() {
           homeEn.includes(q) ||
           venue.includes(q) ||
           stage.includes(q) ||
-          headline.includes(q);
+          headline.includes(q) ||
+          countryAway.includes(q) ||
+          countryHome.includes(q) ||
+          countryAwayZh.includes(q) ||
+          countryHomeZh.includes(q);
 
         if (!match) return false;
       }
 
       return true;
     });
-  }, [allEvents, filter, tennisDivision, searchQuery]);
+  }, [allEvents, selectedSport, selectedStatus, tennisDivision, searchQuery]);
 
   // Sorting: Live matches first, then seed / time order
   const sortedEvents = useMemo(() => {
@@ -268,31 +300,6 @@ export default function VariantD() {
     return sortedEvents.filter((e) => e.id !== heroEvent.id);
   }, [sortedEvents, heroEvent]);
 
-  // Toggles
-  const toggleSport = (sport) => {
-    setFilter((prev) => {
-      const next = new Set(prev.sports);
-      if (next.has(sport)) next.delete(sport);
-      else next.add(sport);
-      return { ...prev, sports: next };
-    });
-  };
-
-  const toggleStatus = (status) => {
-    setFilter((prev) => {
-      const next = new Set(prev.statuses);
-      if (next.has(status)) next.delete(status);
-      else next.add(status);
-      return { ...prev, statuses: next };
-    });
-  };
-
-  const clearFilters = () => {
-    setFilter({ sports: new Set(), statuses: new Set() });
-    setTennisDivision('all');
-    setSearchQuery('');
-  };
-
   const handleSelectDay = (index) => {
     setActiveDay(index);
     setActiveDayKey(days[index]?.key || null);
@@ -305,8 +312,6 @@ export default function VariantD() {
   if (loading && !scheduleData) {
     return <LoadingSkeleton />;
   }
-
-  const isTennisFiltered = filter.sports.has('tennis') || (!filter.sports.size && sportCounts.tennis > 0);
 
   return (
     <div className="sb-app-root">
@@ -410,8 +415,8 @@ export default function VariantD() {
           <div className="sb-filter-left">
             {/* All Sports Pill */}
             <button
-              className={`sb-sport-pill ${filter.sports.size === 0 ? 'active' : ''}`}
-              onClick={() => setFilter((f) => ({ ...f, sports: new Set() }))}
+              className={`sb-sport-pill ${selectedSport === 'all' ? 'active' : ''}`}
+              onClick={() => setSelectedSport('all')}
             >
               <span>全部运动</span>
               <span className="sb-sport-count">{allEvents.length}</span>
@@ -421,13 +426,13 @@ export default function VariantD() {
             {SPORT_KEYS.map((key) => {
               const meta = SPORTS[key];
               const count = sportCounts[key] || 0;
-              if (count === 0) return null;
-              const isActive = filter.sports.has(key);
+              if (count === 0 && selectedSport !== key) return null;
+              const isActive = selectedSport === key;
               return (
                 <button
                   key={key}
                   className={`sb-sport-pill ${isActive ? 'active' : ''}`}
-                  onClick={() => toggleSport(key)}
+                  onClick={() => selectSport(key)}
                 >
                   <span className="sb-sport-dot" style={{ background: meta.color }} />
                   <span>{meta.icon} {meta.name}</span>
@@ -464,29 +469,29 @@ export default function VariantD() {
           <div className="sb-filter-right">
             {/* Status Filter Chips */}
             <button
-              className={`sb-status-chip ${filter.statuses.size === 0 ? 'active' : ''}`}
-              onClick={() => setFilter((f) => ({ ...f, statuses: new Set() }))}
+              className={`sb-status-chip ${selectedStatus === 'all' ? 'active' : ''}`}
+              onClick={() => setSelectedStatus('all')}
             >
               全部状态
             </button>
             {statusCounts.live > 0 && (
               <button
-                className={`sb-status-chip sb-status-chip-live ${filter.statuses.has('live') ? 'active' : ''}`}
-                onClick={() => toggleStatus('live')}
+                className={`sb-status-chip sb-status-chip-live ${selectedStatus === 'live' ? 'active' : ''}`}
+                onClick={() => selectStatus('live')}
               >
                 <span className="sb-live-dot" />
                 <span>直播中 {statusCounts.live}</span>
               </button>
             )}
             <button
-              className={`sb-status-chip ${filter.statuses.has('upcoming') ? 'active' : ''}`}
-              onClick={() => toggleStatus('upcoming')}
+              className={`sb-status-chip ${selectedStatus === 'upcoming' ? 'active' : ''}`}
+              onClick={() => selectStatus('upcoming')}
             >
               未开赛 {statusCounts.upcoming}
             </button>
             <button
-              className={`sb-status-chip ${filter.statuses.has('final') ? 'active' : ''}`}
-              onClick={() => toggleStatus('final')}
+              className={`sb-status-chip ${selectedStatus === 'final' ? 'active' : ''}`}
+              onClick={() => selectStatus('final')}
             >
               已结束 {statusCounts.final}
             </button>
@@ -627,7 +632,12 @@ function HeroCard({ event, onSelect }) {
                   {renderSeedBadge(event.away, event.sport)}
                 </div>
                 <div className="sb-hero-sub">
-                  {isTennis ? formatTennisPlayerSub(event.away) : formatTeamSub(event.away)}
+                  {isTennis ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <FlagIcon country={event.away?.country} size={13} />
+                      <span>{formatTennisPlayerSub(event.away)}</span>
+                    </span>
+                  ) : formatTeamSub(event.away)}
                 </div>
               </div>
             </div>
@@ -650,7 +660,12 @@ function HeroCard({ event, onSelect }) {
                   {renderSeedBadge(event.home, event.sport)}
                 </div>
                 <div className="sb-hero-sub">
-                  {isTennis ? formatTennisPlayerSub(event.home) : formatTeamSub(event.home)}
+                  {isTennis ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <FlagIcon country={event.home?.country} size={13} />
+                      <span>{formatTennisPlayerSub(event.home)}</span>
+                    </span>
+                  ) : formatTeamSub(event.home)}
                 </div>
               </div>
             </div>
@@ -894,7 +909,10 @@ function TennisTwoRowBody({ event }) {
             })}
           </div>
         ) : (
-          <span className="sb-card-country-badge">{formatTennisCountry(event.away?.country) || '单打'}</span>
+          <span className="sb-card-country-badge">
+            <FlagIcon country={event.away?.country} size={11} style={{ marginRight: 4 }} />
+            <span>{formatTennisCountry(event.away?.country) || '单打'}</span>
+          </span>
         )}
       </div>
 
@@ -927,7 +945,10 @@ function TennisTwoRowBody({ event }) {
             })}
           </div>
         ) : (
-          <span className="sb-card-country-badge">{formatTennisCountry(event.home?.country) || '单打'}</span>
+          <span className="sb-card-country-badge">
+            <FlagIcon country={event.home?.country} size={11} style={{ marginRight: 4 }} />
+            <span>{formatTennisCountry(event.home?.country) || '单打'}</span>
+          </span>
         )}
       </div>
     </>
@@ -1034,11 +1055,15 @@ function MatchRow({ event, onSelect }) {
         ) : (
           <>
             <span className="sb-row-team">
-              {displayEntityName(event.away, event.sport)} {renderSeedBadge(event.away, event.sport)}
+              {isTennis && <FlagIcon country={event.away?.country} size={12} style={{ marginRight: 6 }} />}
+              <span>{displayEntityName(event.away, event.sport)}</span>
+              {renderSeedBadge(event.away, event.sport)}
             </span>
             <span className="sb-row-vs">vs</span>
             <span className="sb-row-team">
-              {displayEntityName(event.home, event.sport)} {renderSeedBadge(event.home, event.sport)}
+              {isTennis && <FlagIcon country={event.home?.country} size={12} style={{ marginRight: 6 }} />}
+              <span>{displayEntityName(event.home, event.sport)}</span>
+              {renderSeedBadge(event.home, event.sport)}
             </span>
           </>
         )}
@@ -1087,8 +1112,66 @@ function ParticipantAvatar({ participant, sport, size = 24 }) {
   }
 
   if (sport === 'tennis') {
-    const country = formatTennisCountry(participant.country);
-    const shortCode = country ? country.slice(0, 2) : (participant.code || '网');
+    const iso = getCountryIso(participant.country);
+    const emoji = getCountryFlagEmoji(participant.country);
+    const countryZh = formatTennisCountry(participant.country);
+
+    if (iso) {
+      return (
+        <span
+          className="sb-card-avatar sb-card-flag-avatar"
+          style={{
+            width: size,
+            height: size,
+            padding: 0,
+            overflow: 'hidden',
+            borderRadius: '50%',
+            position: 'relative',
+          }}
+          title={countryZh ? `${countryZh} 国旗` : `${participant.country} 国旗`}
+        >
+          <img
+            src={`https://flagcdn.com/w${size > 30 ? '160' : '80'}/${iso}.png`}
+            srcSet={`https://flagcdn.com/w${size > 30 ? '320' : '160'}/${iso}.png 2x`}
+            alt={countryZh || participant.country}
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+              const fallback = e.currentTarget.nextElementSibling;
+              if (fallback) fallback.style.display = 'flex';
+            }}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }}
+          />
+          <span
+            className="sb-flag-emoji-fallback"
+            style={{
+              display: 'none',
+              width: '100%',
+              height: '100%',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: size * 0.62,
+              lineHeight: 1,
+            }}
+          >
+            {emoji}
+          </span>
+        </span>
+      );
+    }
+
+    if (emoji) {
+      return (
+        <span
+          className="sb-card-avatar"
+          style={{ width: size, height: size, fontSize: size * 0.62, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          title={countryZh}
+        >
+          {emoji}
+        </span>
+      );
+    }
+
+    const shortCode = countryZh ? countryZh.slice(0, 2) : (participant.code || '网');
     return (
       <span className="sb-card-avatar" style={{ width: size, height: size, fontSize: size > 30 ? 15 : 9.5 }}>
         {shortCode}
