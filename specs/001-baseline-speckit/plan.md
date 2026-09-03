@@ -14,11 +14,11 @@ Migrate the existing SportsBoard application into Spec Kit by documenting its cu
 
 **Language/Version**: Python 3.11+ expected for `zoneinfo` support; Node.js/npm for Vite build; browser-based JavaScript for the frontend
 
-**Primary Dependencies**: Flask 3.x, httpx, beautifulsoup4, lxml, React 18, React DOM 18, Vite 6, @vitejs/plugin-react
+**Primary Dependencies**: Flask 3.x, httpx, React 18, React DOM 18, Vite 6, @vitejs/plugin-react
 
 **Storage**: Local JSON files under `cache/`, ignored by git and pruned after 7 days
 
-**Testing**: Current baseline uses `python3 -m py_compile`, dependency import checks, `npm run build`, `/health`, `/api/schedule`, and static asset smoke checks. No dedicated automated unit or integration test suite is present yet.
+**Testing**: The baseline uses `python3 -m py_compile`, `python3 -m unittest`, `npm run build`, `/health`, `/api/schedule`, and static asset smoke checks.
 
 **Target Platform**: Local web dashboard served by Python on macOS/Linux-like environments; Vite dev server is available for frontend-only development
 
@@ -28,7 +28,7 @@ Migrate the existing SportsBoard application into Spec Kit by documenting its cu
 
 **Constraints**: Support a 1 to 7 day query range. Default dashboard view requests 3 days. Default timezone is `Asia/Shanghai`. Before 05:00 in the selected timezone, the sports slate treats the previous calendar date as today. Cache retention is 7 days.
 
-**Scale/Scope**: Single local-user dashboard, five default sports (`nba`, `mlb`, `wc`, `tennis`, `f1`), optional NHL support in the data layer, and one schedule API endpoint plus health/static routes.
+**Scale/Scope**: Single local-user dashboard, four default sports (`nba`, `mlb`, `tennis`, `f1`), optional NHL support in the data layer, and one schedule API endpoint plus health/static routes.
 
 ## Constitution Check
 
@@ -72,17 +72,12 @@ src/
 ├── metadata.jsx             # Sport and team metadata for UI rendering
 ├── theme.css                # Theme variables
 ├── variant-d.css            # Dashboard styles
-└── variant-d.jsx            # Dashboard UI and interaction logic
-public/
-├── index.html               # Static fallback entry when dist/ is absent
-├── app.jsx                  # Legacy/fallback React bootstrap
-├── metadata.jsx             # Legacy/fallback metadata
-├── theme.css                # Legacy/fallback theme variables
-├── variant-d.css            # Legacy/fallback dashboard styles
-└── variant-d.jsx            # Legacy/fallback dashboard UI
+├── variant-d.jsx            # Dashboard UI and interaction logic
+├── detail-panel.jsx         # Lazy-loaded event detail panel
+└── shared-helpers.jsx       # Shared display and localization helpers
 ```
 
-**Structure Decision**: Keep the current repository-root Flask service and Vite frontend under `src/`. The `public/` directory remains a static fallback used by `server.py` when `dist/index.html` is unavailable. Future work should either keep `public/` intentionally synchronized or retire the fallback with an explicit plan.
+**Structure Decision**: Keep the repository-root Flask service and the single maintained Vite frontend under `src/`. Direct Flask and production runs serve the built `dist/` output.
 
 ## Complexity Tracking
 

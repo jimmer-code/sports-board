@@ -50,7 +50,7 @@ Open the Vite URL printed by the dev server. Vite proxies `/api` and `/health` t
 
 ```bash
 python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py
-python3 -c "import flask, httpx, bs4, lxml; print('deps ok')"
+python3 -c "import flask, httpx; print('deps ok')"
 npm run build
 curl http://127.0.0.1:4311/health
 curl "http://127.0.0.1:4311/api/schedule?days=1&sports=mlb,f1"

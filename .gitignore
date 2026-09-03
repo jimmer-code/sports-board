@@ -21,3 +21,9 @@ node_modules/
 !.agents/skills/
 !.agents/skills/**
 .screenshots/
+.screens/
+.claude/
+*.png
+*.jpeg
+*.jpg
+.bbc-*.txt

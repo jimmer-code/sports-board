@@ -78,7 +78,7 @@ An operator runs SportsBoard locally and receives normalized schedule data from 
 ### Functional Requirements
 
 - **FR-001**: System MUST present a three-day sports slate starting from the effective sports slate date in the requested timezone.
-- **FR-002**: System MUST support NBA, MLB, FIFA World Cup/soccer, tennis, and F1 as the default sports set.
+- **FR-002**: System MUST support NBA, MLB, tennis, and F1 as the default sports set, with optional NHL support in the data layer.
 - **FR-003**: Users MUST be able to switch between schedule days and see event counts for each day.
 - **FR-004**: Users MUST be able to distinguish live, upcoming, and final events, including a visible live-event count when live events exist.
 - **FR-005**: Users MUST be able to filter events by sport and by event status, then clear all filters.

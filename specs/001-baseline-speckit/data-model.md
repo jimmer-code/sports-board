@@ -34,7 +34,7 @@ Represents one rendered day in the selected sports slate.
 Represents one normalized game, match, race, or session.
 
 - `id`: stable source-derived identifier
-- `sport`: sport key such as `nba`, `mlb`, `wc`, `tennis`, or `f1`
+- `sport`: sport key such as `nba`, `mlb`, `tennis`, `f1`, or optional `nhl`
 - `status`: `live`, `upcoming`, or `final`
 - `startTime`: ISO timestamp
 - `dateKey`: ScheduleDay key

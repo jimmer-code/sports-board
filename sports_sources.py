@@ -15,9 +15,6 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from cache_maintenance import prune_cache_dir
-from wc_match_analysis import enrich_event_analysis
-from wc_odds import enrich_events_with_the_odds_api, normalize_espn_odds
-from wc_profiles import build_team_context
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
@@ -33,14 +30,13 @@ HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "SportsBoard/1.0 (+local dashboard)"
 SOURCE_FETCH_WORKERS = 6
 ESPN_DAY_FETCH_WORKERS = 8
-DEFAULT_SPORTS = ("nba", "mlb", "wc", "tennis", "f1")
+DEFAULT_SPORTS = ("nba", "mlb", "tennis", "f1")
 
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
 ESPN_ENDPOINTS = {
     "nba": [("basketball", "nba")],
     "mlb": [("baseball", "mlb")],
     "nhl": [("hockey", "nhl")],
-    "wc": [("soccer", "fifa.world")],
     "tennis": [("tennis", "atp"), ("tennis", "wta")],
 }
 
@@ -104,10 +100,6 @@ def fetch_schedule(
             errors[sport] = message
             continue
         sources[sport] = result["source"]
-        if sport == "wc" and result.get("oddsSource"):
-            sources["wcOdds"] = result["oddsSource"]
-        if sport == "wc" and result.get("extraSources"):
-            sources.update(result["extraSources"])
         events.extend(result["events"])
         warnings.extend(result["warnings"])
         if result["source"]["status"] == "error":
@@ -259,12 +251,6 @@ def _fetch_espn_sport(
             error_messages.append(f"{league} {query_date.isoformat()}: {source.get('message', 'failed')}")
         all_events.extend(day_result["events"])
 
-    extra_sources: dict[str, dict[str, Any]] = {}
-    if sport == "wc":
-        odds_api_source = _apply_world_cup_multi_market_odds(all_events, start_date, end_date, tz, client)
-        if odds_api_source and odds_api_source.get("status") != "disabled":
-            extra_sources["wcOddsApi"] = odds_api_source
-
     if ok_count:
         status = "ok"
         message = None
@@ -279,85 +265,7 @@ def _fetch_espn_sport(
         "events": all_events,
         "warnings": warnings,
         "source": _source_info("espn-api", status, message, fetched_at=fetched_at),
-        "oddsSource": _world_cup_odds_source(all_events, fetched_at) if sport == "wc" else None,
-        "extraSources": extra_sources,
     }
-
-
-def _apply_world_cup_multi_market_odds(
-    events: list[dict[str, Any]],
-    start_date: date,
-    end_date: date,
-    tz: ZoneInfo,
-    client: httpx.Client,
-) -> dict[str, Any] | None:
-    try:
-        source = enrich_events_with_the_odds_api(events, start_date, end_date, tz, client)
-        matched_ids = set(source.get("matchedEventIds") or [])
-        if matched_ids:
-            for event in events:
-                if event.get("id") in matched_ids:
-                    enrich_event_analysis(event)
-                elif event.get("sport") == "wc":
-                    _attach_world_cup_unmatched_notice(event, source)
-                    enrich_event_analysis(event)
-        else:
-            _attach_world_cup_provider_notice(events, source)
-        return source
-    except Exception as exc:
-        source = _source_info("the-odds-api", "error", f"multi-bookmaker odds enrichment failed: {exc}")
-        source["code"] = "provider_error"
-        _attach_world_cup_provider_notice(events, source)
-        return source
-
-
-def _attach_world_cup_provider_notice(events: list[dict[str, Any]], source: dict[str, Any] | None) -> None:
-    if not source or source.get("status") == "disabled":
-        return
-    status = source.get("status")
-    if status not in {"error", "empty"}:
-        return
-    code = source.get("code") or ("provider_empty" if status == "empty" else "provider_error")
-    severity = "warning" if status == "error" else "info"
-    message = _world_cup_provider_notice_message(code, source.get("message"))
-    for event in events:
-        if event.get("sport") != "wc":
-            continue
-        notices = event.setdefault("dataQuality", [])
-        if not any(item.get("code") == code and item.get("source") == "the-odds-api" for item in notices):
-            notices.append({
-                "code": code,
-                "severity": severity,
-                "message": message,
-                "source": "the-odds-api",
-                "updatedAt": source.get("fetchedAt"),
-            })
-        enrich_event_analysis(event)
-
-
-def _attach_world_cup_unmatched_notice(event: dict[str, Any], source: dict[str, Any] | None) -> None:
-    if not source or source.get("status") not in {"ok", "stale"}:
-        return
-    notices = event.setdefault("dataQuality", [])
-    code = "multi_market_unmatched"
-    if any(item.get("code") == code and item.get("source") == "the-odds-api" for item in notices):
-        return
-    notices.append({
-        "code": code,
-        "severity": "info",
-        "message": "多 bookmaker 赔率源没有覆盖本场可匹配盘口，本场仅显示 ESPN 备用赛果赔率或暂无赔率。",
-        "source": "the-odds-api",
-        "updatedAt": source.get("fetchedAt"),
-    })
-
-
-def _world_cup_provider_notice_message(code: str, fallback: Any) -> str:
-    return {
-        "provider_quota_limited": "配置的多 bookmaker 赔率来源达到额度限制，本场仅保留备用赔率或缺失状态。",
-        "provider_auth_error": "多 bookmaker 赔率平台认证或订阅校验未通过，本场仅保留备用赔率或缺失状态。",
-        "provider_empty": "配置的多 bookmaker 赔率来源当前没有返回本场可匹配盘口。",
-        "provider_error": "配置的多 bookmaker 赔率来源暂时失败，本场仅保留备用赔率或缺失状态。",
-    }.get(code, str(fallback or "多 bookmaker 赔率来源暂时不可用。"))
 
 
 def _fetch_espn_day_for_worker(
@@ -548,69 +456,8 @@ def _normalize_match_event(raw: dict[str, Any], sport: str, root: dict[str, Any]
     lines = _extract_linescores(home, away)
     if lines:
         event["linescores"] = lines
-    if sport == "wc":
-        event = _enrich_world_cup_event(event, raw, competition)
     return event
 
-
-def _enrich_world_cup_event(
-    event: dict[str, Any],
-    raw: dict[str, Any],
-    competition: dict[str, Any],
-) -> dict[str, Any]:
-    data_quality: list[dict[str, Any]] = []
-    captured_at = datetime.now(timezone.utc).isoformat()
-    try:
-        odds, odds_notices = normalize_espn_odds(
-            raw,
-            competition,
-            event,
-            captured_at=captured_at,
-        )
-        if odds:
-            event["odds"] = odds
-        data_quality.extend(odds_notices)
-    except Exception as exc:
-        data_quality.append({
-            "code": "source_error",
-            "severity": "warning",
-            "message": f"World Cup odds could not be normalized: {exc}",
-            "source": "espn-scoreboard",
-            "updatedAt": captured_at,
-        })
-
-    try:
-        team_context, profile_notices = build_team_context(event)
-        if team_context:
-            event["teamContext"] = team_context
-        data_quality.extend(profile_notices)
-    except Exception as exc:
-        data_quality.append({
-            "code": "source_error",
-            "severity": "warning",
-            "message": f"World Cup team context could not be loaded: {exc}",
-            "source": "curated-world-cup-seed",
-            "updatedAt": captured_at,
-        })
-
-    if data_quality:
-        event["dataQuality"] = data_quality
-    return enrich_event_analysis(event)
-
-
-def _world_cup_odds_source(events: list[dict[str, Any]], fetched_at: str | None) -> dict[str, Any]:
-    wc_events = [event for event in events if event.get("sport") == "wc"]
-    with_odds = [event for event in wc_events if event.get("odds")]
-    if with_odds:
-        status = "ok"
-        message = f"odds available for {len(with_odds)} of {len(wc_events)} World Cup events"
-    elif wc_events:
-        status = "empty"
-        message = "World Cup schedule available, but no odds are exposed by the source yet"
-    else:
-        status = "empty"
-        message = "no World Cup events in this source window"
-    return _source_info("espn-scoreboard", status, message, fetched_at=fetched_at)
 
 
 def _extract_linescores(home: dict[str, Any], away: dict[str, Any]) -> dict[str, Any] | None:
@@ -631,6 +478,72 @@ def _extract_linescores(home: dict[str, Any], away: dict[str, Any]) -> dict[str,
     if not home_vals and not away_vals:
         return None
     return {"home": home_vals, "away": away_vals}
+
+
+# Canonical roster of WTA singles players. Used to override the league default
+# (which always says "men" since the ATP/WTA endpoints return both draws without
+# a gender field, and most tournament records arrive via the ATP feed first).
+WTA_PLAYER_NAMES: frozenset[str] = frozenset({
+    # Top-50 / current tour regulars
+    "Aryna Sabalenka", "Iga Swiatek", "Coco Gauff", "Jessica Pegula",
+    "Elena Rybakina", "Jasmine Paolini", "Qinwen Zheng", "Zheng Qinwen",
+    "Mirra Andreeva", "Emma Navarro", "Danielle Collins", "Barbora Krejcikova",
+    "Barbora Krejčíková", "Paula Badosa", "Daria Kasatkina", "Madison Keys",
+    "Karolina Muchova", "Karolína Muchová", "Beatriz Haddad Maia",
+    "Marketa Vondrousova", "Markéta Vondroušová", "Ons Jabeur", "Maria Sakkari",
+    "Elina Svitolina", "Naomi Osaka", "Victoria Azarenka", "Belinda Bencic",
+    "Leylah Fernandez", "Donna Vekic", "Donna Vekić", "Marta Kostyuk",
+    "Liudmila Samsonova", "Anastasia Pavlyuchenkova", "Ekaterina Alexandrova",
+    "Veronika Kudermetova", "Jelena Ostapenko", "Petra Kvitova",
+    "Caroline Garcia", "Sofia Kenin", "Amanda Anisimova", "Emma Raducanu",
+    "Karolina Pliskova", "Karolína Plíšková", "Katerina Siniakova",
+    "Kateřina Siniaková", "Anna Kalinskaya", "Clara Tauson", "Diana Shnaider",
+    "Linda Noskova", "Katie Boulter", "Elise Mertens", "Dayana Yastremska",
+    "Anastasia Potapova", "Marie Bouzkova", "Sloane Stephens", "Shelby Rogers",
+    # Emerging / Tour-level players commonly seen on the slate
+    "Alexandra Eala", "Anna Blinkova", "Ashlyn Krueger", "Camila Osorio",
+    "Catherine McNally", "Claire Liu", "Daria Snigur", "Iva Jovic",
+    "Jessica Bouzas Maneiro", "Kamilla Rakhimova", "Katie Swan",
+    "Kimberly Birrell", "Lanlana Tararudee", "Leolia Jeanjean",
+    "Mananchaya Sawangkaew", "Maria Timofeeva", "Mariam Bolkvadze",
+    "Maya Joint", "Nikola Bartunkova", "Oksana Selekhmeteva",
+    "Sorana Cirstea", "Tyra Caterina Grant", "Viktorija Golubic",
+    "Wang Xinyu", "Lucia Bronzetti", "Sara Errani", "Jasmine Paolini",
+    "Maria Camila Osorio Serrano", "Yulia Putintseva", "Anhelina Kalinina",
+    "Lesia Tsurenko", "Moyuka Uchijima", "Aoi Ito", "Nao Hibino",
+    "Mai Hontama", "Harriet Dart", "Sonay Kartal", "Francesca Jones",
+    "Heidi El Tabakh", "Heather Watson", "Jodie Burrage", "Emma Burrage",
+    "Renata Zarazua", "Julia Riera", "Marina Stakusic", "Stacey Fung",
+    "Talia Gibson", "Peyton Stearns", "Caroline Dolehide", "Hailey Baptiste",
+    "Taylor Townsend", "Bernarda Pera", "Caty McNally", "Katie Volynets",
+    "Laura Siegemund", "Tatjana Maria", "Eva Lys", "Jule Niemeier",
+    "Anna-Lena Friedsam", "Andrea Petkovic", "Angelique Kerber",
+    "Alize Cornet", "Oceane Dodin", "Clara Burel", "Diane Parry",
+    "Kristina Mladenovic", "Fiona Ferro", "Harmony Tan", "Caroline Garcia",
+    "Magdalena Frech", "Magda Linette", "Katarzyna Kawa", "Weronika Falkowska",
+    "Panna Udvardy", "Dalma Galfi", "Anna Bondar", "Rebeka Masarova",
+    "Sara Sorribes Tormo", "Cristina Bucsa", "Nuria Parrizas Diaz",
+    "Aliona Bolsova", "Paula Ormaechea", "Julia Grabher", "Sinja Kraus",
+    "Tamara Korpatsch", "Mona Barthel", "Anna Zaja", "Maryna Zanevska",
+})
+
+
+def _wta_player_name(value: str | None) -> str:
+    return str(value or "").strip()
+
+
+def _tennis_is_wta_division(home_player: dict[str, Any], away_player: dict[str, Any]) -> bool:
+    """Decide whether a tennis matchup is the women's draw. ESPN's scoreboard
+    responses don't tag competitors with gender, so we fall back to a name
+    roster check on both sides. As long as either player is in the WTA roster
+    we treat the event as women's."""
+    home = _wta_player_name(home_player.get("name")) or _wta_player_name(home_player.get("code"))
+    away = _wta_player_name(away_player.get("name")) or _wta_player_name(away_player.get("code"))
+    if home and home in WTA_PLAYER_NAMES:
+        return True
+    if away and away in WTA_PLAYER_NAMES:
+        return True
+    return False
 
 
 def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> list[dict[str, Any]]:
@@ -659,6 +572,14 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                 away = _find_competitor(competitors, "away") or (competitors[1] if len(competitors) > 1 else {})
                 home_player = _normalize_competitor(home, include_score=status != "upcoming", tennis=True)
                 away_player = _normalize_competitor(away, include_score=status != "upcoming", tennis=True)
+                # Trust the league first; if that says "atp" (men), still
+                # let the name roster flip it to women's if either side is on
+                # the WTA list.
+                is_wta = (league == "wta") or _tennis_is_wta_division(home_player, away_player)
+                tennis_tour = "wta" if is_wta else "atp"
+                tennis_division = "women" if is_wta else "men"
+                home_player["tour"] = tennis_tour
+                away_player["tour"] = tennis_tour
                 venue = _format_venue(competition.get("venue") or tournament.get("venue"))
                 round_name = ((competition.get("round") or {}).get("displayName")
                               or (competition.get("type") or {}).get("text")
@@ -677,6 +598,7 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                     "id": f"tennis-{tournament.get('id')}-{competition.get('id')}",
                     "sport": "tennis",
                     "tour": category.get("tour"),
+                    "tennisDivision": tennis_division,
                     "slam": category.get("slam"),
                     "tennisCategory": category["key"],
                     "dateKey": start_dt.date().isoformat(),
@@ -1122,7 +1044,6 @@ def _event_kicker(sport: str, stage: str | None) -> str:
         "nba": "NBA",
         "mlb": "MLB",
         "nhl": "NHL",
-        "wc": "FIFA World Cup",
     }
     base = names.get(sport, sport.upper())
     return f"{base} · {stage}" if stage else base
@@ -1161,12 +1082,6 @@ def _match_importance(event: dict[str, Any], raw: dict[str, Any], competition: d
         if "post" in text or "playoff" in text:
             return 80
         return 25
-    if sport == "wc":
-        if "final" in text:
-            return 100
-        if any(term in text for term in ["semifinal", "semi-final", "quarterfinal", "quarter-final", "knockout"]):
-            return 90
-        return 75
     if sport == "nhl":
         if "stanley cup" in text or "final" in text:
             return 95
@@ -1300,31 +1215,3 @@ def _f1_story(race: dict[str, Any], label: str) -> str:
 
 def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
-
-
-def find_world_cup_event_by_id(
-    match_id: str,
-    *,
-    timezone_name: str = "Asia/Shanghai",
-    start: str | None = None,
-    days: int = 7,
-) -> dict[str, Any] | None:
-    wanted = str(match_id or "").strip()
-    if not wanted:
-        return None
-    aliases = {wanted}
-    if wanted.startswith("wc-"):
-        aliases.add(wanted[3:])
-    else:
-        aliases.add(f"wc-{wanted}")
-
-    data = fetch_schedule(
-        start=start,
-        days=days,
-        timezone_name=timezone_name,
-        sports=["wc"],
-    )
-    for event in data.get("events", []):
-        if event.get("id") in aliases or str(event.get("sourceEventId") or "") in aliases:
-            return event
-    return None

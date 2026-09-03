@@ -2,7 +2,7 @@
 
 ## GET /
 
-Returns the dashboard HTML. When `dist/index.html` exists, the built Vite app is served. Otherwise, the static fallback in `public/index.html` is served.
+Returns the built Vite dashboard from `dist/index.html`.
 
 ## GET /sports-kanban/
 
@@ -29,7 +29,7 @@ Returns normalized sports schedule data.
 | `start` | No | Effective sports slate date | Must be `YYYY-MM-DD` when provided |
 | `days` | No | `3` | Integer from `1` to `7` |
 | `tz` | No | `Asia/Shanghai` | Valid IANA timezone |
-| `sports` | No | `nba,mlb,wc,tennis,f1` | Comma-separated non-empty sport keys |
+| `sports` | No | `nba,mlb,tennis,f1` | Comma-separated non-empty sport keys |
 
 ### Success Response
 
