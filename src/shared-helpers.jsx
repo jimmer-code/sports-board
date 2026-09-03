@@ -108,20 +108,19 @@ const COUNTRY_NAME_ZH = {
   Curaçao: '库拉索', Curacao: '库拉索',
 };
 
-function TeamLogo({ team, className, color }) {
+function TeamLogo({ team, className, color, style: customStyle }) {
   const label = displayTeamName(team);
   const code = team?.code || '';
   const fallback = team?.flag || COUNTRY_CODE_ZH[code] || COUNTRY_CODE_ZH[code.toUpperCase()] || code || '待定';
   const logo = team?.logo;
   const [failedLogo, setFailedLogo] = React.useState(null);
-  const style = { borderColor: color || 'var(--border-default)' };
+  const style = { borderColor: color || 'var(--border-default)', ...customStyle };
   if (logo && failedLogo !== logo) {
     return (
       <span className={className} style={style}>
         <img
           src={logo}
           alt={`${label} 标志`}
-          loading="lazy"
           onError={() => setFailedLogo(logo)}
         />
       </span>

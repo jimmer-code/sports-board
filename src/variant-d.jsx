@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { SPORTS } from './metadata.jsx';
 import {
   getSportColor,
@@ -15,6 +15,8 @@ import {
   countTennisDivisions,
   pickSeededTennisHero,
   compareTennisSeedOrder,
+  tennisPlayerSeed,
+  formatTennisCountry,
   displayTeamName,
   displayTeamCity,
   displayTeamLabel,
@@ -27,7 +29,6 @@ import {
   formatTime,
   formatTimezone,
   getSourceSummary,
-  hexToRgba,
   TeamLogo,
   ArrowIcon,
   F1TrackVisual,
@@ -35,104 +36,76 @@ import {
 
 const DetailPanel = React.lazy(() => import('./detail-panel.jsx'));
 
-const SPORT_FILTER_ORDER = ['nba', 'mlb', 'tennis', 'f1'];
-const VIEW_STATE_STORAGE_KEY = 'sportsBoard.variantD.viewState.v1';
-const TENNIS_DIVISIONS = [
-  { key: 'men', label: '男子单打' },
-  { key: 'women', label: '女子单打' },
-];
+const SPORT_KEYS = ['nba', 'mlb', 'tennis', 'f1'];
+const VIEW_STATE_KEY = 'sportsBoard.viewState.v2';
 
-function pageScheduleStart() {
-  if (typeof window === 'undefined') return null;
+function readStoredState() {
   try {
-    return new URLSearchParams(window.location.search).get('start') || null;
+    const raw = localStorage.getItem(VIEW_STATE_KEY);
+    return raw ? JSON.parse(raw) : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
-function readVariantDViewState() {
-  if (typeof window === 'undefined') return {};
-  const start = pageScheduleStart();
+function saveStoredState(state) {
   try {
-    const raw = window.localStorage.getItem(VIEW_STATE_STORAGE_KEY);
-    if (!raw) return start ? { dayKey: start } : {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return start ? { dayKey: start } : {};
-    return start ? { ...parsed, dayKey: start } : parsed;
+    localStorage.setItem(VIEW_STATE_KEY, JSON.stringify(state));
   } catch {
-    return start ? { dayKey: start } : {};
+    // Ignore storage errors
   }
 }
 
-function writeVariantDViewState(state) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(VIEW_STATE_STORAGE_KEY, JSON.stringify({
-      dayKey: state.dayKey || null,
-      sports: Array.isArray(state.sports) ? state.sports : [],
-      statuses: Array.isArray(state.statuses) ? state.statuses : [],
-      selectedEventId: state.selectedEventId || null,
-    }));
-  } catch {
-    // Ignore storage failures; the dashboard should still work without persistence.
-  }
-}
+// -------------------------------------------------------------
+// Root Component
+// -------------------------------------------------------------
+export default function VariantD() {
+  const initialRef = useRef(readStoredState());
+  const initial = initialRef.current;
 
-function scheduleRequestUrl() {
-  const params = new URLSearchParams({ days: '3', view: 'dashboard' });
-  if (typeof window !== 'undefined') {
-    const pageParams = new URLSearchParams(window.location.search);
-    ['sports', 'days', 'tz', 'timezone', 'start'].forEach((key) => {
-      const value = pageParams.get(key);
-      if (value) params.set(key, value);
-    });
-  }
-  return `/api/schedule?${params.toString()}`;
-}
+  const [scheduleData, setScheduleData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [lastFetchAt, setLastFetchAt] = useState(null);
 
-// =============================================================
-// 根组件
-// =============================================================
-const VariantD = function VariantD() {
-  const initialViewStateRef = React.useRef(null);
-  if (initialViewStateRef.current === null) {
-    initialViewStateRef.current = readVariantDViewState();
-  }
-  const initialViewState = initialViewStateRef.current;
-  const [scheduleData, setScheduleData] = React.useState(null);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState(null);
-  const [lastFetchAt, setLastFetchAt] = React.useState(null);
-  const [filter, setFilter] = React.useState(() => ({
-    sports: new Set(initialViewState.sports || []),       // 空 = 全部
-    statuses: new Set(initialViewState.statuses || []),   // 空 = 全部
+  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const initialSports = urlParams?.get('sport') ? [urlParams.get('sport')] : (initial.sports || []);
+  const initialStatuses = urlParams?.get('status') ? [urlParams.get('status')] : (initial.statuses || []);
+  const initialMode = urlParams?.get('mode') || initial.viewMode || 'grid';
+  const initialQuery = urlParams?.get('q') || '';
+  const initialDetailId = urlParams?.get('detail') || null;
+  const initialDayKey = urlParams?.get('start') || urlParams?.get('day') || initial.dayKey || null;
+
+  const [activeDay, setActiveDay] = useState(0);
+  const [activeDayKey, setActiveDayKey] = useState(initialDayKey);
+
+  const [filter, setFilter] = useState(() => ({
+    sports: new Set(initialSports),
+    statuses: new Set(initialStatuses),
   }));
-  const [activeDay, setActiveDay] = React.useState(0);
-  const [activeDayKey, setActiveDayKey] = React.useState(initialViewState.dayKey || null);
-  const [selected, setSelected] = React.useState(null);
-  const [selectedEventId, setSelectedEventId] = React.useState(initialViewState.selectedEventId || null);
-  const [tennisDivision, setTennisDivision] = React.useState('men');
-  const [sidebarOpen, setSidebarOpen] = React.useState(false);
 
-  const fetchSchedule = React.useCallback(async (options = {}) => {
+  const [tennisDivision, setTennisDivision] = useState(initial.tennisDivision || 'all');
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const [viewMode, setViewMode] = useState(initialMode); // 'grid' | 'list'
+  const [selectedEvent, setSelectedEvent] = useState(null);
+
+  // Data fetching
+  const fetchSchedule = useCallback(async (options = {}) => {
     const silent = options.silent === true;
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const resp = await fetch(scheduleRequestUrl());
-      const detail = await resp.json().catch(() => ({}));
+      const url = '/api/schedule?days=3&view=dashboard';
+      const resp = await fetch(url);
+      const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        const apiError = new Error(detail.message || `HTTP ${resp.status}`);
-        apiError.httpStatus = detail.httpStatus || resp.status;
-        throw apiError;
+        throw new Error(data.message || `HTTP ${resp.status}`);
       }
-      setScheduleData(detail);
+      setScheduleData(data);
       setLastFetchAt(new Date().toISOString());
     } catch (err) {
       setError({
-        message: err.message || '无法加载赛事数据',
-        httpStatus: err.httpStatus,
+        message: err.message || '无法连接赛事服务',
         time: new Date().toISOString(),
       });
     } finally {
@@ -140,1126 +113,1055 @@ const VariantD = function VariantD() {
     }
   }, []);
 
-  React.useEffect(() => {
+  useEffect(() => {
     fetchSchedule();
   }, [fetchSchedule]);
 
+  // Handle direct detail deep link
+  useEffect(() => {
+    if (!initialDetailId || !scheduleData) return;
+    const all = Object.values(scheduleData.eventsByDay || {}).flat();
+    const match = all.find((e) => e.id === initialDetailId);
+    if (match) setSelectedEvent(match);
+  }, [initialDetailId, scheduleData]);
+
+  // Live polling
   const hasLive = scheduleData?.hasLive === true;
-  React.useEffect(() => {
-    const interval = hasLive ? 60_000 : 300_000;
+  useEffect(() => {
+    const interval = hasLive ? 30_000 : 180_000;
     const timer = setInterval(() => fetchSchedule({ silent: true }), interval);
     return () => clearInterval(timer);
   }, [fetchSchedule, hasLive]);
 
+  // Sync state to local storage
+  useEffect(() => {
+    saveStoredState({
+      dayKey: activeDayKey,
+      sports: Array.from(filter.sports),
+      statuses: Array.from(filter.statuses),
+      tennisDivision,
+      viewMode,
+    });
+  }, [activeDayKey, filter, tennisDivision, viewMode]);
+
   const days = scheduleData?.days || [];
   const eventsByDay = scheduleData?.eventsByDay || {};
   const day = days[activeDay] || days[0];
-  const allEvents = day ? (eventsByDay[day.key] || []) : [];
+  const allEvents = day ? eventsByDay[day.key] || [] : [];
 
-  React.useEffect(() => {
+  // Match activeDay with activeDayKey
+  useEffect(() => {
     if (days.length === 0) return;
     if (activeDayKey) {
-      const index = days.findIndex((item) => item.key === activeDayKey);
-      if (index >= 0 && index !== activeDay) {
-        setActiveDay(index);
+      const idx = days.findIndex((d) => d.key === activeDayKey);
+      if (idx >= 0 && idx !== activeDay) {
+        setActiveDay(idx);
         return;
       }
-      if (index < 0) {
-        setActiveDayKey(null);
-      }
     }
-    if (activeDay >= days.length) setActiveDay(0);
   }, [activeDay, activeDayKey, days]);
 
-  // 按运动 / 状态统计
-  const sportCounts = React.useMemo(() => {
+  // Counts
+  const sportCounts = useMemo(() => {
     const c = {};
-    allEvents.forEach((e) => { c[e.sport] = (c[e.sport] || 0) + 1; });
+    allEvents.forEach((e) => {
+      c[e.sport] = (c[e.sport] || 0) + 1;
+    });
     return c;
   }, [allEvents]);
 
-  const statusCounts = React.useMemo(() => ({
+  const statusCounts = useMemo(() => ({
     live: allEvents.filter((e) => e.status === 'live').length,
     upcoming: allEvents.filter((e) => e.status === 'upcoming').length,
     final: allEvents.filter((e) => e.status === 'final').length,
   }), [allEvents]);
 
-  const tennisDivisionVisible = React.useMemo(
-    () => isTennisDivisionView(allEvents, filter),
-    [allEvents, filter],
-  );
-  const tennisDivisionCounts = React.useMemo(
-    () => countTennisDivisions(allEvents, filter.statuses),
-    [allEvents, filter.statuses],
-  );
-
-  // 过滤
-  const filtered = allEvents.filter((e) => {
-    if (filter.sports.size > 0 && !filter.sports.has(e.sport)) return false;
-    if (filter.statuses.size > 0 && !filter.statuses.has(e.status)) return false;
-    if (tennisDivisionVisible && e.sport === 'tennis' && getTennisDivision(e) !== tennisDivision) return false;
-    return true;
-  });
-
-  // 网球单打视图优先按双方最高种子排序；其他视图保持状态 / 时间排序。
-  const sorted = [...filtered].sort((a, b) => {
-    if (tennisDivisionVisible && a.sport === 'tennis' && b.sport === 'tennis') {
-      const seedOrder = compareTennisSeedOrder(a, b);
-      if (seedOrder !== 0) return seedOrder;
-    }
-    const rank = { live: 0, upcoming: 1, final: 2 };
-    if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
-    if (a.status === 'upcoming') return (a.time || '').localeCompare(b.time || '');
-    return 0;
-  });
-
-  const seededTennisHero = tennisDivisionVisible ? pickSeededTennisHero(sorted, tennisDivision) : null;
-  const baseHeroEvents = sorted.filter((e) => e.heroEligible || e.tier === 'hero');
-  const heroEvents = seededTennisHero
-    ? [
-        seededTennisHero,
-        ...baseHeroEvents.filter((e) => e.id !== seededTennisHero.id && e.sport !== 'tennis'),
-      ]
-    : baseHeroEvents;
-  const heroIds = new Set(heroEvents.map((e) => e.id));
-  const rest = sorted.filter((e) => !heroIds.has(e.id));
-  const currentDayEvents = React.useMemo(() => Object.values(eventsByDay).flat(), [eventsByDay]);
-
-  React.useEffect(() => {
-    writeVariantDViewState({
-      dayKey: day?.key || activeDayKey || null,
-      sports: [...filter.sports],
-      statuses: [...filter.statuses],
-      selectedEventId,
+  const tennisDivisionCounts = useMemo(() => {
+    const c = { all: 0, men: 0, women: 0 };
+    allEvents.forEach((e) => {
+      if (e.sport === 'tennis') {
+        c.all++;
+        const div = getTennisDivision(e);
+        if (div === 'men') c.men++;
+        if (div === 'women') c.women++;
+      }
     });
-  }, [activeDayKey, day?.key, filter, selectedEventId]);
+    return c;
+  }, [allEvents]);
 
-  React.useEffect(() => {
-    if (!selectedEventId || currentDayEvents.length === 0) return;
-    const nextSelected = currentDayEvents.find((event) => event.id === selectedEventId);
-    if (!nextSelected) {
-      setSelected(null);
-      setSelectedEventId(null);
-      return;
-    }
-    if (!selected || selected.id !== nextSelected.id || selected !== nextSelected) {
-      setSelected(nextSelected);
-    }
-  }, [currentDayEvents, selected, selectedEventId]);
+  // Filtering
+  const filteredEvents = useMemo(() => {
+    return allEvents.filter((e) => {
+      // Sport filter
+      if (filter.sports.size > 0 && !filter.sports.has(e.sport)) return false;
 
-  const toggleSport = (key) => {
-    setFilter((f) => {
-      const next = new Set(f.sports);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return { ...f, sports: next };
+      // Status filter
+      if (filter.statuses.size > 0 && !filter.statuses.has(e.status)) return false;
+
+      // Tennis division
+      if (e.sport === 'tennis' && tennisDivision !== 'all') {
+        if (getTennisDivision(e) !== tennisDivision) return false;
+      }
+
+      // Keyword search
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const awayName = (displayTeamName(e.away) || '').toLowerCase();
+        const homeName = (displayTeamName(e.home) || '').toLowerCase();
+        const awayEn = (e.away?.name || '').toLowerCase();
+        const homeEn = (e.home?.name || '').toLowerCase();
+        const venue = (e.venue || e.circuit || '').toLowerCase();
+        const stage = (e.stage || '').toLowerCase();
+        const headline = (e.headline || '').toLowerCase();
+
+        const match =
+          awayName.includes(q) ||
+          homeName.includes(q) ||
+          awayEn.includes(q) ||
+          homeEn.includes(q) ||
+          venue.includes(q) ||
+          stage.includes(q) ||
+          headline.includes(q);
+
+        if (!match) return false;
+      }
+
+      return true;
+    });
+  }, [allEvents, filter, tennisDivision, searchQuery]);
+
+  // Sorting: Live matches first, then seed / time order
+  const sortedEvents = useMemo(() => {
+    return [...filteredEvents].sort((a, b) => {
+      const rank = { live: 0, upcoming: 1, final: 2 };
+      if (rank[a.status] !== rank[b.status]) {
+        return rank[a.status] - rank[b.status];
+      }
+      if (a.sport === 'tennis' && b.sport === 'tennis') {
+        const seedOrder = compareTennisSeedOrder(a, b);
+        if (seedOrder !== 0) return seedOrder;
+      }
+      return (a.time || '').localeCompare(b.time || '');
+    });
+  }, [filteredEvents]);
+
+  // Spotlight Hero selection
+  const heroEvent = useMemo(() => {
+    if (sortedEvents.length === 0) return null;
+    // Prefer an active live match first
+    const liveMatch = sortedEvents.find((e) => e.status === 'live');
+    if (liveMatch) return liveMatch;
+
+    // Or a top seeded tennis hero
+    const tennisHero = pickSeededTennisHero(sortedEvents, tennisDivision === 'women' ? 'women' : 'men');
+    if (tennisHero) return tennisHero;
+
+    // Or any hero eligible event
+    const eligible = sortedEvents.find((e) => e.heroEligible || e.tier === 'hero');
+    if (eligible) return eligible;
+
+    return sortedEvents[0];
+  }, [sortedEvents, tennisDivision]);
+
+  const restEvents = useMemo(() => {
+    if (!heroEvent) return sortedEvents;
+    return sortedEvents.filter((e) => e.id !== heroEvent.id);
+  }, [sortedEvents, heroEvent]);
+
+  // Toggles
+  const toggleSport = (sport) => {
+    setFilter((prev) => {
+      const next = new Set(prev.sports);
+      if (next.has(sport)) next.delete(sport);
+      else next.add(sport);
+      return { ...prev, sports: next };
     });
   };
-  const toggleStatus = (key) => {
-    setFilter((f) => {
-      const next = new Set(f.statuses);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return { ...f, statuses: next };
+
+  const toggleStatus = (status) => {
+    setFilter((prev) => {
+      const next = new Set(prev.statuses);
+      if (next.has(status)) next.delete(status);
+      else next.add(status);
+      return { ...prev, statuses: next };
     });
   };
-  const clearAll = () => {
+
+  const clearFilters = () => {
     setFilter({ sports: new Set(), statuses: new Set() });
-    setTennisDivision('men');
+    setTennisDivision('all');
+    setSearchQuery('');
   };
-  const selectDay = (index) => {
+
+  const handleSelectDay = (index) => {
     setActiveDay(index);
     setActiveDayKey(days[index]?.key || null);
   };
-  const selectEvent = (event) => {
-    setSelected(event);
-    setSelectedEventId(event?.id || null);
-  };
-  const closeDetail = () => {
-    setSelected(null);
-    setSelectedEventId(null);
-  };
 
   if (error && !scheduleData) {
-    return <ErrorPanel error={error} onRetry={() => fetchSchedule()} lastFetchAt={lastFetchAt} />;
+    return <ErrorView error={error} onRetry={fetchSchedule} />;
   }
 
   if (loading && !scheduleData) {
     return <LoadingSkeleton />;
   }
 
+  const isTennisFiltered = filter.sports.has('tennis') || (!filter.sports.size && sportCounts.tennis > 0);
+
   return (
-    <div className="vd-root">
-      <TopBar
-        onMenu={() => setSidebarOpen(true)}
-        activeDay={day}
-        liveCount={statusCounts.live}
-        loading={loading}
-      />
+    <div className="sb-app-root">
+      {/* 1. Sticky Navigation Bar */}
+      <header className="sb-header-wrap">
+        <div className="sb-container sb-header">
+          {/* Brand */}
+          <div className="sb-brand">
+            <div className="sb-brand-logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+                <path d="M2 12h20" />
+              </svg>
+            </div>
+            <div className="sb-brand-text">
+              <span className="sb-brand-name">看球啦</span>
+              <span className="sb-brand-sub">SportsBoard</span>
+            </div>
+          </div>
 
-      <div className="vd-body">
-        {/* 桌面端侧边栏 (移动端通过 portal-like 覆盖层) */}
-        <Sidebar
-          filter={filter}
-          toggleSport={toggleSport}
-          toggleStatus={toggleStatus}
-          clearAll={clearAll}
-          sportCounts={sportCounts}
-          statusCounts={statusCounts}
-          totalCount={allEvents.length}
-          sourceSummary={getSourceSummary(scheduleData)}
-          open={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-        />
+          {/* Date Slider Pills */}
+          <nav className="sb-date-flow" aria-label="选择日期">
+            {days.map((d, idx) => {
+              const count = (eventsByDay[d.key] || []).length;
+              const isActive = activeDay === idx;
+              return (
+                <button
+                  key={d.key}
+                  className={`sb-date-tab ${isActive ? 'active' : ''}`}
+                  onClick={() => handleSelectDay(idx)}
+                >
+                  <span>{d.label}</span>
+                  <span style={{ opacity: 0.6 }}>·</span>
+                  <span>{d.dayNum} {formatMonthLabel(d.month)}</span>
+                  <span className="sb-date-tab-count">{count}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-        <main className="vd-main">
-          <DateTabs
-            days={days}
-            active={activeDay}
-            onSelect={selectDay}
-            eventCounts={days.map((d) => (eventsByDay[d.key] || []).length)}
-          />
+          {/* Controls: Search, View Mode, Theme */}
+          <div className="sb-header-controls">
+            {/* Search Input */}
+            <div className="sb-search-box">
+              <svg className="sb-search-icon" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" />
+              </svg>
+              <input
+                type="text"
+                className="sb-search-input"
+                placeholder="搜索球员、球队、赛场..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button className="sb-search-clear" onClick={() => setSearchQuery('')} aria-label="清除搜索">
+                  ✕
+                </button>
+              )}
+            </div>
 
-          {tennisDivisionVisible && (
-            <TennisDivisionTabs
-              value={tennisDivision}
-              counts={tennisDivisionCounts}
-              onChange={setTennisDivision}
-            />
-          )}
+            {/* View Switcher: Grid vs List */}
+            <div className="sb-view-toggle">
+              <button
+                className={`sb-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                onClick={() => setViewMode('grid')}
+                title="网格看板视图"
+                aria-label="网格看板视图"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                  <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5" />
+                  <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5" />
+                  <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" />
+                  <rect x="9" y="9" width="5.5" height="5.5" rx="1.5" />
+                </svg>
+              </button>
+              <button
+                className={`sb-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+                onClick={() => setViewMode('list')}
+                title="紧凑列表视图"
+                aria-label="紧凑列表视图"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                  <rect x="2" y="3" width="12" height="2" rx="0.8" />
+                  <rect x="2" y="7" width="12" height="2" rx="0.8" />
+                  <rect x="2" y="11" width="12" height="2" rx="0.8" />
+                </svg>
+              </button>
+            </div>
 
-          {sorted.length === 0 ? (
-            <EmptyState onClear={clearAll} />
-          ) : (
-            <>
-              {heroEvents.length > 0 && (
-                <section className="vd-hero-stack">
-                  {heroEvents.map((e) => (
-                    <HeroCard key={e.id} event={e} onClick={() => selectEvent(e)} />
+            {/* Theme Switcher */}
+            <ThemeSwitcher />
+          </div>
+        </div>
+      </header>
+
+      {/* 2. Secondary Filter Sub-bar */}
+      <section className="sb-filter-bar-wrap">
+        <div className="sb-container sb-filter-bar">
+          <div className="sb-filter-left">
+            {/* All Sports Pill */}
+            <button
+              className={`sb-sport-pill ${filter.sports.size === 0 ? 'active' : ''}`}
+              onClick={() => setFilter((f) => ({ ...f, sports: new Set() }))}
+            >
+              <span>全部运动</span>
+              <span className="sb-sport-count">{allEvents.length}</span>
+            </button>
+
+            {/* Individual Sports Pills */}
+            {SPORT_KEYS.map((key) => {
+              const meta = SPORTS[key];
+              const count = sportCounts[key] || 0;
+              if (count === 0) return null;
+              const isActive = filter.sports.has(key);
+              return (
+                <button
+                  key={key}
+                  className={`sb-sport-pill ${isActive ? 'active' : ''}`}
+                  onClick={() => toggleSport(key)}
+                >
+                  <span className="sb-sport-dot" style={{ background: meta.color }} />
+                  <span>{meta.icon} {meta.name}</span>
+                  <span className="sb-sport-count">{count}</span>
+                </button>
+              );
+            })}
+
+            {/* Tennis Division Selector (if tennis exists) */}
+            {isTennisFiltered && tennisDivisionCounts.all > 0 && (
+              <div className="sb-division-group" role="radiogroup" aria-label="网球组别">
+                <button
+                  className={`sb-division-pill ${tennisDivision === 'all' ? 'active' : ''}`}
+                  onClick={() => setTennisDivision('all')}
+                >
+                  全部单打 ({tennisDivisionCounts.all})
+                </button>
+                <button
+                  className={`sb-division-pill ${tennisDivision === 'men' ? 'active' : ''}`}
+                  onClick={() => setTennisDivision('men')}
+                >
+                  男单 ({tennisDivisionCounts.men})
+                </button>
+                <button
+                  className={`sb-division-pill ${tennisDivision === 'women' ? 'active' : ''}`}
+                  onClick={() => setTennisDivision('women')}
+                >
+                  女单 ({tennisDivisionCounts.women})
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="sb-filter-right">
+            {/* Status Filter Chips */}
+            <button
+              className={`sb-status-chip ${filter.statuses.size === 0 ? 'active' : ''}`}
+              onClick={() => setFilter((f) => ({ ...f, statuses: new Set() }))}
+            >
+              全部状态
+            </button>
+            {statusCounts.live > 0 && (
+              <button
+                className={`sb-status-chip sb-status-chip-live ${filter.statuses.has('live') ? 'active' : ''}`}
+                onClick={() => toggleStatus('live')}
+              >
+                <span className="sb-live-dot" />
+                <span>直播中 {statusCounts.live}</span>
+              </button>
+            )}
+            <button
+              className={`sb-status-chip ${filter.statuses.has('upcoming') ? 'active' : ''}`}
+              onClick={() => toggleStatus('upcoming')}
+            >
+              未开赛 {statusCounts.upcoming}
+            </button>
+            <button
+              className={`sb-status-chip ${filter.statuses.has('final') ? 'active' : ''}`}
+              onClick={() => toggleStatus('final')}
+            >
+              已结束 {statusCounts.final}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Main Content Area */}
+      <main className="sb-container" style={{ flex: 1 }}>
+        {sortedEvents.length === 0 ? (
+          <EmptyView onReset={clearFilters} />
+        ) : (
+          <>
+            {/* Spotlight Hero Section */}
+            {heroEvent && !searchQuery && (
+              <section className="sb-hero-wrap">
+                <HeroCard event={heroEvent} onSelect={() => setSelectedEvent(heroEvent)} />
+              </section>
+            )}
+
+            {/* Match Grid or List Section */}
+            <section style={{ marginTop: 24 }}>
+              <div className="sb-section-bar">
+                <div className="sb-section-title">
+                  <span>{heroEvent && !searchQuery ? '同日所有赛事' : '赛事列表'}</span>
+                  <span className="sb-section-count">{sortedEvents.length} 场</span>
+                </div>
+                <span className="sb-section-sort">
+                  {isTennisFiltered ? '优先种子选手排序' : '按比赛阶段与时间排序'}
+                </span>
+              </div>
+
+              {viewMode === 'grid' ? (
+                <div className="sb-grid">
+                  {(searchQuery ? sortedEvents : restEvents).map((event) => (
+                    <MatchCard
+                      key={event.id}
+                      event={event}
+                      onSelect={() => setSelectedEvent(event)}
+                    />
                   ))}
-                </section>
+                </div>
+              ) : (
+                <div className="sb-list">
+                  {(searchQuery ? sortedEvents : restEvents).map((event) => (
+                    <MatchRow
+                      key={event.id}
+                      event={event}
+                      onSelect={() => setSelectedEvent(event)}
+                    />
+                  ))}
+                </div>
               )}
-
-              {rest.length > 0 && (
-                <section className="vd-grid-section">
-                  <div className="vd-grid-head">
-                    <span className="vd-eyebrow">
-                      {heroEvents.length > 0 ? '同日其他' : '赛事列表'} · {rest.length} 场
-                    </span>
-                    <span className="vd-eyebrow vd-eyebrow-muted">{tennisDivisionVisible ? '按种子排序' : '按状态排序'}</span>
-                  </div>
-                  <div className="vd-grid">
-                    {rest.map((e) => (
-                      <EventCard key={e.id} event={e} onClick={() => selectEvent(e)} />
-                    ))}
-                  </div>
-                </section>
-              )}
+              </section>
             </>
           )}
-        </main>
-      </div>
+      </main>
 
-      <Footer scheduleData={scheduleData} lastFetchAt={lastFetchAt} />
+      {/* 4. Footer */}
+      <footer className="sb-foot">
+        <div className="sb-container">
+          <p>
+            看球啦 · 实时体育看板 · 数据更新于 {formatTime(lastFetchAt)} · 时区 {scheduleData ? formatTimezone(scheduleData.timezone) : 'Asia/Shanghai'}
+          </p>
+        </div>
+      </footer>
 
-      {selected && (
+      {/* 5. Detail Modal */}
+      {selectedEvent && (
         <React.Suspense fallback={null}>
-          <DetailPanel event={selected} onClose={closeDetail} />
+          <DetailPanel event={selectedEvent} onClose={() => setSelectedEvent(null)} />
         </React.Suspense>
       )}
     </div>
   );
-};
-
-export default VariantD;
-
-// =============================================================
-// Loading / Error states
-// =============================================================
-function LoadingSkeleton() {
-  return (
-    <div className="vd-root vd-loading-root">
-      <header className="vd-topbar">
-        <div className="vd-topbar-left">
-          <div className="vd-brand">
-            <div className="vd-brand-text">
-              <div className="vd-brand-name">看球啦</div>
-            </div>
-          </div>
-        </div>
-        <div className="vd-topbar-center" />
-        <div className="vd-topbar-right">
-          <ThemeToggle />
-        </div>
-      </header>
-      <main className="vd-loading-main">
-        <div className="vd-loading-line vd-loading-line-wide" />
-        <div className="vd-loading-tabs">
-          <div /><div /><div />
-        </div>
-        <div className="vd-loading-hero" />
-        <div className="vd-loading-grid">
-          <div /><div /><div />
-        </div>
-      </main>
-    </div>
-  );
 }
 
-function ErrorPanel({ error, onRetry, lastFetchAt }) {
-  return (
-    <div className="vd-error-root">
-      <div className="vd-error-card">
-        <div className="vd-error-icon">⚠</div>
-        <h2 className="vd-error-title">无法加载赛事数据</h2>
-        <p className="vd-error-reason">{error.message}</p>
-        <div className="vd-error-meta">
-          <span>HTTP {error.httpStatus || '-'}</span>
-          <span>·</span>
-          <span>{formatTime(error.time)}</span>
-          {lastFetchAt && (
-            <>
-              <span>·</span>
-              <span>上次成功 {formatTime(lastFetchAt)}</span>
-            </>
-          )}
-        </div>
-        <button className="vd-error-retry" onClick={onRetry}>
-          重试
-        </button>
-      </div>
-    </div>
-  );
-}
+// -------------------------------------------------------------
+// Hero Spotlight Card (大卡片焦点赛事)
+// -------------------------------------------------------------
+function HeroCard({ event, onSelect }) {
+  const sportColor = getSportColor(event);
+  const isTennis = event.sport === 'tennis';
+  const isLive = event.status === 'live';
+  const isFinal = event.status === 'final';
 
-// =============================================================
-// 顶栏
-// =============================================================
-function TopBar({ onMenu, activeDay, liveCount, loading }) {
-  return (
-    <header className="vd-topbar">
-      <div className="vd-topbar-left">
-        <button className="vd-menu-btn" onClick={onMenu} aria-label="打开菜单">
-          <span className="vd-menu-icon">
-            <span /><span /><span />
-          </span>
-        </button>
-        <div className="vd-brand">
-          <div className="vd-brand-text">
-            <div className="vd-brand-name">看球啦</div>
-          </div>
-        </div>
-      </div>
-
-      <div className="vd-topbar-center">
-        <div className="vd-pill">
-          <span className="vd-pill-label">{activeDay.label}</span>
-          <span className="vd-pill-sep">·</span>
-          <span className="vd-pill-day">{activeDay.dayNum} {formatMonthLabel(activeDay.month)}</span>
-          <span className="vd-pill-sep">·</span>
-          <span className="vd-pill-wd">{activeDay.weekday}</span>
-        </div>
-      </div>
-
-      <div className="vd-topbar-right">
-        {loading && (
-          <div className="vd-refresh-pill">
-            <span className="vd-refresh-dot" />
-            <span>更新中</span>
-          </div>
-        )}
-        {liveCount > 0 && (
-          <div className="vd-live-pill">
-            <span className="vd-live-dot" />
-            <span className="vd-live-num">{liveCount}</span>
-            <span className="vd-live-text">直播</span>
-          </div>
-        )}
-        <ThemeToggle />
-      </div>
-    </header>
-  );
-}
-
-// =============================================================
-function Sidebar({ filter, toggleSport, toggleStatus, clearAll, sportCounts, statusCounts, totalCount, sourceSummary, open, onClose }) {
-  const activeCount = filter.sports.size + filter.statuses.size;
-  return (
-    <>
-      {/* 移动端遮罩 */}
-      <div
-        className={'vd-overlay' + (open ? ' vd-overlay-open' : '')}
-        onClick={onClose}
-      />
-      <aside className={'vd-sidebar' + (open ? ' vd-sidebar-open' : '')}>
-        <div className="vd-side-section">
-          <div className="vd-side-head">
-            <span className="vd-eyebrow">筛选</span>
-            {activeCount > 0 && (
-              <button className="vd-clear" onClick={clearAll}>
-                清除 {activeCount}
-              </button>
-            )}
-          </div>
-          <div className="vd-side-stat">
-            <div className="vd-side-stat-num">{totalCount}</div>
-            <div className="vd-side-stat-label">今日总场数</div>
-          </div>
-        </div>
-
-        <div className="vd-side-section">
-          <div className="vd-side-label">运动</div>
-          <ul className="vd-sport-list">
-            {SPORT_FILTER_ORDER.map((key) => {
-              const s = SPORTS[key];
-              const count = sportCounts[key] || 0;
-              const active = filter.sports.has(key);
-              const disabled = count === 0;
-              return (
-                <li key={key}>
-                  <button
-                    className={'vd-sport-item' + (active ? ' vd-active' : '') + (disabled ? ' vd-disabled' : '')}
-                    onClick={() => !disabled && toggleSport(key)}
-                    disabled={disabled}
-                  >
-                    <span className="vd-sport-mark" style={{ background: s.color }} />
-                    <span className="vd-sport-icon">{s.icon}</span>
-                    <span className="vd-sport-name">{s.name}</span>
-                    <span className="vd-sport-count">{count}</span>
-                    <span className="vd-sport-check">
-                      {active && <CheckIcon />}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-
-        <div className="vd-side-section">
-          <div className="vd-side-label">状态</div>
-          <div className="vd-status-grid">
-            <StatusChip
-              label="直播中"
-              count={statusCounts.live}
-              active={filter.statuses.has('live')}
-              onClick={() => toggleStatus('live')}
-              variant="live"
-            />
-            <StatusChip
-              label="即将开赛"
-              count={statusCounts.upcoming}
-              active={filter.statuses.has('upcoming')}
-              onClick={() => toggleStatus('upcoming')}
-              variant="upcoming"
-            />
-            <StatusChip
-              label="已结束"
-              count={statusCounts.final}
-              active={filter.statuses.has('final')}
-              onClick={() => toggleStatus('final')}
-              variant="final"
-            />
-          </div>
-        </div>
-
-        <div className="vd-side-foot">
-          <div className="vd-eyebrow">数据来源</div>
-          <div className="vd-foot-line">{sourceSummary.primary}</div>
-          <div className="vd-foot-line vd-foot-mute">{sourceSummary.secondary}</div>
-        </div>
-      </aside>
-    </>
-  );
-}
-
-function StatusChip({ label, count, active, onClick, variant }) {
-  return (
-    <button
-      className={'vd-status-chip vd-status-' + variant + (active ? ' vd-active' : '') + (count === 0 ? ' vd-disabled' : '')}
-      onClick={onClick}
-      disabled={count === 0}
-    >
-      <span className="vd-status-num">{count}</span>
-      <span className="vd-status-label">{label}</span>
-    </button>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-      <path d="M1.5 5L4 7.5L8.5 2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-// =============================================================
-// 日期 Tab (顶部)
-// =============================================================
-function DateTabs({ days, active, onSelect, eventCounts }) {
-  return (
-    <div className="vd-tabs-wrap" role="tablist">
-      {days.map((d, i) => {
-        const count = eventCounts[i];
-        return (
-          <button
-            key={d.key}
-            role="tab"
-            aria-selected={active === i}
-            className={'vd-tab' + (active === i ? ' vd-active' : '')}
-            onClick={() => onSelect(i)}
-          >
-            <div className="vd-tab-day-row">
-                <span className="vd-tab-num">{d.dayNum}</span>
-                <div className="vd-tab-meta">
-                  <span className="vd-tab-month">{formatMonthLabel(d.month)}</span>
-                  <span className="vd-tab-wd">{formatShortWeekday(d)}</span>
-                </div>
-              </div>
-            <div className="vd-tab-foot">
-              <span className="vd-tab-label">{d.label}</span>
-              <span className="vd-tab-sep">·</span>
-              <span className="vd-tab-weekday">{d.weekday}</span>
-            </div>
-            <div className="vd-tab-count">{count} 场</div>
-            <span className="vd-tab-indicator" />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function TennisDivisionTabs({ value, counts, onChange }) {
-  return (
-    <div className="vd-tennis-division" aria-label="网球单打组别">
-      <div className="vd-tennis-division-head">
-        <span className="vd-eyebrow">网球单打</span>
-      </div>
-      <div className="vd-tennis-division-control" role="radiogroup" aria-label="选择男子或女子单打">
-        {TENNIS_DIVISIONS.map((division) => {
-          const active = value === division.key;
-          const count = counts[division.key] || 0;
-          return (
-            <button
-              key={division.key}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={'vd-tennis-division-btn' + (active ? ' vd-active' : '')}
-              onClick={() => onChange(division.key)}
-              disabled={count === 0 && !active}
-            >
-              <span>{division.label}</span>
-              <span className="vd-tennis-division-count">{count} 场</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-// =============================================================
-// Hero Card (大卡片)
-// =============================================================
-function HeroCard({ event, onClick }) {
-  const sport = SPORTS[event.sport];
-  const color = getSportColor(event);
   return (
     <article
-      className="vd-hero"
-      onClick={onClick}
-      style={{
-        '--accent': color,
-        '--accent-soft': hexToRgba(color, 0.18),
-        '--accent-faint': hexToRgba(color, 0.08),
-      }}
+      className="sb-hero"
+      onClick={onSelect}
+      style={{ '--hero-accent': sportColor }}
     >
-      <div className="vd-hero-bg" />
-      <div className="vd-hero-content">
-        <div className="vd-hero-head">
-          <div className="vd-hero-kicker">
-            <span className="vd-hero-kicker-dot" />
-            <span>{getEventKicker(event)}</span>
-            {event.sport === 'tennis' && (
-              <span className="vd-hero-kicker-badge">
-                {formatTennisDivision(getTennisDivision(event))}
-              </span>
-            )}
+      <div className="sb-hero-glow" />
+      <div className="sb-hero-inner">
+        {/* Top Header */}
+        <div className="sb-hero-head">
+          <div className="sb-hero-badge-group">
+            <span className="sb-hero-sport-badge">
+              <span className="sb-card-badge-dot" style={{ background: sportColor }} />
+              <span>{getSportName(event)}</span>
+            </span>
+            <span className="sb-hero-stage-badge">
+              {getEventKicker(event)} {event.stage ? `· ${event.stage}` : ''}
+            </span>
           </div>
-          <div className="vd-hero-right">
-            {event.status === 'live' && (
-              <div className="vd-hero-live">
-                <span className="vd-live-dot" />
-                <span className="vd-hero-clock">{event.clock}</span>
-                <span className="vd-hero-live-text">直播</span>
-              </div>
+
+          <div>
+            {isLive && (
+              <span className="sb-hero-status-pill sb-hero-status-live">
+                <span className="sb-live-dot" />
+                <span>LIVE {event.clock ? `· ${event.clock}` : '进行中'}</span>
+              </span>
             )}
             {event.status === 'upcoming' && (
-              <div className="vd-hero-time">
-                <span className="vd-eyebrow vd-eyebrow-on-accent">开赛</span>
-                <span className="vd-hero-time-val">{event.time}</span>
-              </div>
+              <span className="sb-hero-status-pill sb-hero-status-upcoming">
+                ⏳ {event.time ? `今日 ${event.time} 开赛` : '即将开赛'}
+              </span>
             )}
-            {event.status === 'final' && (
-              <div className="vd-hero-final">
-                <span className="vd-eyebrow vd-eyebrow-on-accent">终场</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="vd-hero-body">
-          {event.sport === 'f1' ? (
-            <F1HeroBody event={event} color={color} />
-          ) : event.sport === 'tennis' ? (
-            <TennisHeroBody event={event} color={color} />
-          ) : (
-            <MatchupHeroBody event={event} color={color} />
-          )}
-        </div>
-
-        {getEventStory(event) && event.sport !== 'tennis' && (
-          <p className="vd-hero-story">{getEventStory(event)}</p>
-        )}
-
-
-        <div className="vd-hero-foot">
-          <div className="vd-hero-meta">
-            <span className="vd-hero-venue">
-              <PinIcon />
-              {displayVenue(event.venue || event.circuit)}
-            </span>
-            {event.broadcast && event.broadcast.length > 0 && (
-              <span className="vd-hero-broadcast">
-                <TvIcon />
-                {event.broadcast.slice(0, 3).join(' · ')}
+            {isFinal && (
+              <span className="sb-hero-status-pill sb-hero-status-final">
+                ✓ 比赛已结束
               </span>
             )}
           </div>
-          <button className="vd-hero-cta">
-            详情
+        </div>
+
+        {/* Center Matchup */}
+        {event.sport === 'f1' ? (
+          <F1HeroBody event={event} color={sportColor} />
+        ) : (
+          <div className="sb-hero-matchup">
+            {/* Participant 1 */}
+            <div className="sb-hero-participant away">
+              <ParticipantAvatar participant={event.away} sport={event.sport} size={56} />
+              <div className="sb-hero-name-block">
+                <div className="sb-hero-name">
+                  <span>{displayEntityName(event.away, event.sport)}</span>
+                  {renderSeedBadge(event.away, event.sport)}
+                </div>
+                <div className="sb-hero-sub">
+                  {isTennis ? formatTennisPlayerSub(event.away) : formatTeamSub(event.away)}
+                </div>
+              </div>
+            </div>
+
+            {/* Center Score / Time */}
+            <div className="sb-hero-center">
+              {isTennis ? (
+                <TennisHeroScoreboard event={event} />
+              ) : (
+                <TeamHeroScoreboard event={event} />
+              )}
+            </div>
+
+            {/* Participant 2 */}
+            <div className="sb-hero-participant home">
+              <ParticipantAvatar participant={event.home} sport={event.sport} size={56} />
+              <div className="sb-hero-name-block">
+                <div className="sb-hero-name">
+                  <span>{displayEntityName(event.home, event.sport)}</span>
+                  {renderSeedBadge(event.home, event.sport)}
+                </div>
+                <div className="sb-hero-sub">
+                  {isTennis ? formatTennisPlayerSub(event.home) : formatTeamSub(event.home)}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Footer info */}
+        <div className="sb-hero-foot">
+          <div className="sb-hero-meta-items">
+            <span className="sb-hero-meta-item">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+              <span>{displayVenue(event.venue || event.circuit)}</span>
+            </span>
+            {event.broadcast && event.broadcast.length > 0 && (
+              <span className="sb-hero-meta-item">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="2" y="7" width="20" height="15" rx="2" ry="2" />
+                  <polyline points="17 2 12 7 7 2" />
+                </svg>
+                <span>{event.broadcast.join(' · ')}</span>
+              </span>
+            )}
+          </div>
+          <span className="sb-hero-btn">
+            <span>赛事技术统计与对阵详情</span>
             <ArrowIcon />
-          </button>
+          </span>
         </div>
       </div>
     </article>
   );
 }
 
-function MatchupHeroBody({ event, color }) {
-  const live = event.status === 'live';
-  const isFinal = event.status === 'final';
-  const hasScore = event.away.score !== undefined && event.away.score !== null
-    && event.home.score !== undefined && event.home.score !== null;
-  const showLines = (live || isFinal) && event.linescores && event.linescores.away && event.linescores.away.length > 0;
-  return (
-    <div className="vd-hero-matchup-wrap">
-      <div className="vd-hero-matchup">
-        <HeroTeam team={event.away} score={event.away.score} color={color} live={live} position="away" />
-        <div className="vd-hero-matchup-center">
-          {hasScore ? (
-            <div className="vd-hero-matchup-score">
-              <span className={'vd-hero-matchup-num' + (live ? ' vd-hero-matchup-num-live' : '')}>{event.away.score}</span>
-              <span className="vd-hero-matchup-sep">–</span>
-              <span className={'vd-hero-matchup-num' + (live ? ' vd-hero-matchup-num-live' : '')}>{event.home.score}</span>
-            </div>
-          ) : (
-            <div className="vd-hero-vs vd-hero-vs-main">
-              <span className="vd-hero-vs-line" />
-              <span className="vd-hero-vs-text">VS</span>
-              <span className="vd-hero-vs-line" />
-            </div>
-          )}
-          {showLines && (
-            <div className="vd-hero-matchup-lines">
-              {event.linescores.away.map((v, i) => (
-                <span key={`away-${i}`} className="vd-hero-matchup-line-cell">{v}</span>
-              ))}
-              <span className="vd-hero-matchup-line-sep" />
-              {event.linescores.home.map((v, i) => (
-                <span key={`home-${i}`} className="vd-hero-matchup-line-cell">{v}</span>
-              ))}
-            </div>
-          )}
-          {live && event.clock && (
-            <div className="vd-hero-matchup-clock">{event.clock}</div>
-          )}
-        </div>
-        <HeroTeam team={event.home} score={event.home.score} color={color} live={live} position="home" />
-      </div>
-
-      <div className="vd-hero-matchup-mobile">
-        <HeroMobileTeamRow team={event.away} score={event.away.score} color={color} live={live} />
-        <HeroMobileTeamRow team={event.home} score={event.home.score} color={color} live={live} />
-        {!hasScore && (
-          <div className="vd-hero-mobile-vs">
-            <span className="vd-hero-vs-line" />
-            <span className="vd-hero-vs-text">VS</span>
-            <span className="vd-hero-vs-line" />
-          </div>
-        )}
-        {showLines && (
-          <div className="vd-hero-mobile-lines">
-            <div className="vd-hero-mobile-line-row">
-              <span>{displayTeamCode(event.away.code) || '客'}</span>
-              {event.linescores.away.map((v, i) => <span key={`ma${i}`}>{v}</span>)}
-            </div>
-            <div className="vd-hero-mobile-line-row">
-              <span>{displayTeamCode(event.home.code) || '主'}</span>
-              {event.linescores.home.map((v, i) => <span key={`mh${i}`}>{v}</span>)}
-            </div>
-          </div>
-        )}
-        {live && event.clock && (
-          <div className="vd-hero-matchup-clock">{event.clock}</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function HeroTeam({ team, score, color, live, position }) {
-  return (
-    <div className={'vd-hero-team vd-hero-team-' + position}>
-      <TeamLogo team={team} className="vd-hero-team-mark" color={color} />
-      <div className="vd-hero-team-info">
-        <div className="vd-hero-team-name">{displayTeamName(team)}</div>
-        <div className="vd-hero-team-sub">
-          {displayTeamCity(team) && <span>{displayTeamCity(team)}</span>}
-          {team.record && <><span className="vd-hero-team-dot">·</span><span>{team.record}</span></>}
-          {team.rank && <><span className="vd-hero-team-dot">·</span><span>第 {team.rank}</span></>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function HeroMobileTeamRow({ team, score, color, live }) {
-  return (
-    <div className="vd-hero-mobile-row">
-      <TeamLogo team={team} className="vd-hero-mobile-mark" color={color} />
-      <div className="vd-hero-mobile-info">
-        <div className="vd-hero-mobile-name">{displayTeamName(team)}</div>
-        <div className="vd-hero-mobile-sub">{formatTeamSub(team)}</div>
-      </div>
-      <div className={'vd-hero-mobile-score' + (live ? ' vd-hero-mobile-score-live' : '')}>
-        {score !== undefined && score !== null ? score : '待定'}
-      </div>
-    </div>
-  );
-}
-
-function TennisHeroBody({ event, color }) {
+function TennisHeroScoreboard({ event }) {
   const sets = event.sets;
   const setsWon = event.setsWon || { away: 0, home: 0 };
-  const currentSet = event.currentSet;
-  if (!sets || !sets.away || sets.away.length === 0) {
+  const hasScores = Boolean(sets && sets.away && sets.away.length > 0);
+
+  if (!hasScores) {
     return (
-      <div className="vd-hero-tennis">
-        <TennisHeroPlayer player={event.away} color={color} />
-        <div className="vd-hero-vs vd-hero-vs-small">
-          <span className="vd-hero-vs-line" />
-          <span className="vd-hero-vs-text">VS</span>
-          <span className="vd-hero-vs-line" />
-        </div>
-        <TennisHeroPlayer player={event.home} color={color} />
-      </div>
+      <>
+        <div className="sb-hero-time-badge">{event.time}</div>
+        <div className="sb-hero-vs-badge">VS</div>
+      </>
     );
   }
-  return (
-    <div className="vd-hero-tennis">
-      <div className="vd-hero-tennis-side">
-        <TennisHeroPlayer player={event.away} color={color} />
-      </div>
-      <TennisScoreboard
-        sets={sets}
-        setsWon={setsWon}
-        currentSet={currentSet}
-        live={event.status === 'live'}
-        color={color}
-        compact
-      />
-      <div className="vd-hero-tennis-side">
-        <TennisHeroPlayer player={event.home} color={color} />
-      </div>
-    </div>
-  );
-}
 
-function TennisHeroPlayer({ player }) {
-  const pair = tennisPlayerNamePair(player);
-  return (
-    <div className="vd-hero-tennis-player">
-      <div className="vd-hero-team-name vd-entity-name" style={{ fontSize: 20 }}>
-        <span className="vd-entity-name-primary">{pair.primary}</span>
-        {pair.secondary ? <span className="vd-entity-name-secondary">{pair.secondary}</span> : null}
-      </div>
-      <div className="vd-hero-team-sub">{formatTennisPlayerSub(player)}</div>
-    </div>
-  );
-}
-
-// ----- Tennis set scoreboard -----
-// Used by hero, card and detail panel. The `currentSet` object indicates which
-// set is in progress (used for highlighting + showing the running score big).
-function TennisScoreboard({ sets, setsWon, currentSet, live, color, compact, dense }) {
   const setCount = Math.max(sets.away.length, sets.home.length);
-  const cells = [];
-  for (let i = 0; i < setCount; i++) {
-    const a = sets.away[i] || { value: 0, winner: null };
-    const h = sets.home[i] || { value: 0, winner: null };
-    const isCurrent = currentSet && currentSet.setNumber === i + 1;
-    const awayWon = a.winner === true;
-    const homeWon = h.winner === true;
-    cells.push(
-      <div
-        key={`set-${i}`}
-        className={
-          'vd-ts-cell' + (isCurrent ? ' vd-ts-current' : '') +
-          (isCurrent ? ' vd-ts-pulse' : '')
-        }
-      >
-        <div className={'vd-ts-cell-row vd-ts-cell-away' + (awayWon ? ' vd-ts-won' : '') + (homeWon ? ' vd-ts-lost' : '')}>
-          <span className="vd-ts-num">{a.value}</span>
-          {a.tiebreak != null && <span className="vd-ts-tb">{a.tiebreak}</span>}
-        </div>
-        <div className={'vd-ts-cell-row vd-ts-cell-home' + (homeWon ? ' vd-ts-won' : '') + (awayWon ? ' vd-ts-lost' : '')}>
-          <span className="vd-ts-num">{h.value}</span>
-          {h.tiebreak != null && <span className="vd-ts-tb">{h.tiebreak}</span>}
-        </div>
+
+  return (
+    <>
+      <div className="sb-hero-score-main">
+        <span>{setsWon.away}</span>
+        <span className="sb-hero-score-sep">–</span>
+        <span>{setsWon.home}</span>
       </div>
+      <div className="sb-hero-sets-row">
+        {Array.from({ length: setCount }, (_, i) => {
+          const a = sets.away[i] || { value: 0 };
+          const h = sets.home[i] || { value: 0 };
+          const isCurrent = event.currentSet && event.currentSet.setNumber === i + 1;
+          return (
+            <div key={i} className={`sb-hero-set-box ${isCurrent ? 'current' : ''}`}>
+              <span>{a.value}</span>
+              <span style={{ opacity: 0.4 }}>-</span>
+              <span>{h.value}</span>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function TeamHeroScoreboard({ event }) {
+  const hasScore = event.away?.score != null && event.home?.score != null;
+  if (!hasScore) {
+    return (
+      <>
+        <div className="sb-hero-time-badge">{event.time}</div>
+        <div className="sb-hero-vs-badge">VS</div>
+      </>
     );
   }
-  const total = `盘分 ${setsWon.away} – ${setsWon.home}`;
   return (
-    <div
-      className={'vd-ts ' + (compact ? 'vd-ts-compact' : '') + (dense ? ' vd-ts-dense' : '')}
-      style={{ '--vd-ts-cols': setCount }}
-    >
-      <div className="vd-ts-head">
-        <span className="vd-ts-head-num">盘分</span>
-        <span className="vd-ts-head-total">{total}</span>
-      </div>
-      <div className="vd-ts-row vd-ts-row-labels">
-        {cells.map((_, i) => <span key={i} className="vd-ts-label">{i + 1}</span>)}
-      </div>
-      <div className="vd-ts-board">
-        <div className="vd-ts-cols">{cells}</div>
-      </div>
-      {live && currentSet && (
-        <div className="vd-ts-current-line">
-          <span className="vd-ts-live-dot" />
-          <span className="vd-ts-current-text">第 {currentSet.setNumber} 盘 · {currentSet.away}–{currentSet.home}</span>
-        </div>
-      )}
-      {live && !currentSet && (
-        <div className="vd-ts-current-line">
-          <span className="vd-ts-live-dot" />
-          <span className="vd-ts-current-text">即将进入下一盘</span>
-        </div>
-      )}
+    <div className="sb-hero-score-main">
+      <span>{event.away.score}</span>
+      <span className="sb-hero-score-sep">–</span>
+      <span>{event.home.score}</span>
     </div>
   );
 }
 
+// F1 Components
 function F1HeroBody({ event, color }) {
   return (
-    <div className="vd-hero-f1">
-      <div className="vd-hero-f1-left">
-        <div className="vd-hero-f1-round">{event.stage}</div>
-        <div className="vd-hero-f1-name">{event.circuit}</div>
-        <div className="vd-hero-f1-meta">
-          <span>{event.circuitLen}</span>
-          <span className="vd-hero-team-dot">·</span>
-          <span>{event.laps || 66} 圈</span>
+    <div className="sb-hero-f1">
+      <div className="sb-hero-f1-info">
+        <div className="sb-hero-f1-stage">{event.stage || '一级方程式'}</div>
+        <div className="sb-hero-f1-circuit">{event.circuit || event.headline}</div>
+        <div className="sb-hero-f1-meta">
+          {event.circuitLen && <span>赛道长度 {event.circuitLen}</span>}
+          {event.circuitLen && event.laps && <span>·</span>}
+          {event.laps && <span>正赛 {event.laps} 圈</span>}
         </div>
       </div>
-      <div className="vd-hero-f1-right" aria-hidden="true">
-        <F1TrackVisual color={color} />
+      <div className="sb-hero-f1-visual">
+        <F1TrackVisual color={color || '#E10600'} />
       </div>
     </div>
   );
 }
 
-// =============================================================
-// Event Card (列表项)
-// =============================================================
-function EventCard({ event, onClick }) {
-  const color = getSportColor(event);
+function F1CardBody({ event }) {
+  return (
+    <div className="sb-card-f1">
+      <div className="sb-card-f1-title">{event.circuit || event.headline}</div>
+      <div className="sb-card-f1-sub">{event.stage || '排位 / 正赛'}</div>
+      <div className="sb-card-f1-meta">
+        {event.circuitLen && <span>{event.circuitLen}</span>}
+        {event.circuitLen && event.laps && <span>·</span>}
+        {event.laps && <span>{event.laps} 圈</span>}
+      </div>
+    </div>
+  );
+}
+
+// -------------------------------------------------------------
+// Modern Match Card (The Golden Two-Row Standard)
+// -------------------------------------------------------------
+function MatchCard({ event, onSelect }) {
+  const sportColor = getSportColor(event);
+  const isTennis = event.sport === 'tennis';
   const isLive = event.status === 'live';
   const isFinal = event.status === 'final';
-  const isTennis = event.sport === 'tennis';
-  const roundLabel = isTennis ? formatTennisRound(event.stage) : '';
+  const stage = isTennis ? formatTennisRound(event.stage) : event.stage || event.kicker;
+
   return (
-    <button
-      className="vd-card"
-      onClick={onClick}
-      style={{ '--accent': color, '--sport-color': color }}
+    <article
+      className="sb-card"
+      onClick={onSelect}
+      style={{ '--card-accent': sportColor }}
     >
-      <span className="vd-card-stripe" style={{ background: color }} />
-      <div className="vd-card-head">
-        <span className="vd-card-sport">
-          <span className="vd-card-sport-icon">{SPORTS[event.sport].icon}</span>
-          <span className="vd-card-sport-name">{getSportName(event)}</span>
-        </span>
-        <div className="vd-card-head-meta">
-          {roundLabel && <span className="vd-card-round">{roundLabel}</span>}
+      <div className="sb-card-stripe" />
+
+      {/* Top Header */}
+      <div className="sb-card-head">
+        <div className="sb-card-badge">
+          <span className="sb-card-badge-dot" />
+          <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{getSportName(event)}</span>
+          {stage && <span className="sb-card-stage">· {stage}</span>}
+        </div>
+
+        <div>
           {isLive && (
-            <span className="vd-card-live">
-              <span className="vd-live-dot" />
-              {event.clock}
+            <span className="sb-card-status sb-card-status-live">
+              <span className="sb-live-dot" />
+              <span>{event.clock || 'LIVE'}</span>
+            </span>
+          )}
+          {event.status === 'upcoming' && (
+            <span className="sb-card-status sb-card-status-upcoming">
+              {event.time}
+            </span>
+          )}
+          {isFinal && (
+            <span className="sb-card-status sb-card-status-final">
+              终场
             </span>
           )}
         </div>
       </div>
-      <div className="vd-card-mid">
+
+      {/* Two-Row Standard Matchup */}
+      <div className="sb-card-body">
         {event.sport === 'f1' ? (
-          <F1CardMid event={event} />
+          <F1CardBody event={event} />
         ) : isTennis ? (
-          <TennisCardMid event={event} />
+          <TennisTwoRowBody event={event} />
         ) : (
-          <MatchupCardMid event={event} />
+          <TeamTwoRowBody event={event} />
         )}
       </div>
-      <div className="vd-card-foot">
-        <span className="vd-card-venue">
+
+      {/* Card Footer */}
+      <div className="sb-card-foot">
+        <span className="sb-card-venue" title={displayVenue(event.venue || event.circuit)}>
           {displayVenue(event.venue || event.circuit)}
         </span>
-        <div className="vd-card-right">
-          {isFinal && <span className="vd-card-final">终场</span>}
-          <span className="vd-card-time">{event.time}</span>
-        </div>
+        <span className="sb-card-action">
+          <span>详情</span>
+          <ArrowIcon />
+        </span>
       </div>
-    </button>
+    </article>
   );
 }
 
-
-function MatchupCardMid({ event }) {
-  const isLive = event.status === 'live';
-  const hasScore = event.away.score !== undefined && event.away.score !== null
-    && event.home.score !== undefined && event.home.score !== null;
-  const showLines = (isLive || event.status === 'final') && event.linescores
-    && event.linescores.away && event.linescores.away.length > 0;
-  // Prefer the city for compact cards, falling back to the full participant name.
-  const awayLabel = displayTeamLabel(event.away);
-  const homeLabel = displayTeamLabel(event.home);
-  return (
-    <div className="vd-card-matchup">
-      <div className="vd-card-team">
-        <TeamLogo team={event.away} className="vd-card-team-mark" />
-        <span className="vd-card-team-name">{awayLabel}</span>
-      </div>
-      <div className="vd-card-score">
-        {hasScore ? (
-          <>
-            <span className={'vd-card-score-num' + (isLive ? ' vd-card-score-num-live' : '')}>{event.away.score}</span>
-            <span className="vd-card-score-sep">–</span>
-            <span className={'vd-card-score-num' + (isLive ? ' vd-card-score-num-live' : '')}>{event.home.score}</span>
-          </>
-        ) : (
-          <span className="vd-card-vs">VS</span>
-        )}
-      </div>
-      <div className="vd-card-team vd-card-team-right">
-        <span className="vd-card-team-name">{homeLabel}</span>
-        <TeamLogo team={event.home} className="vd-card-team-mark vd-card-team-mark-home" />
-      </div>
-      {showLines && (
-        <div
-          className="vd-card-matchup-lines"
-          style={{ '--vd-line-cols': event.linescores.away.length }}
-        >
-          <div className="vd-card-matchup-line-row">
-            <span>{displayTeamCode(event.away.code) || '客'}</span>
-            {event.linescores.away.map((v, i) => <span key={`a${i}`}>{v}</span>)}
-          </div>
-          <div className="vd-card-matchup-line-row">
-            <span>{displayTeamCode(event.home.code) || '主'}</span>
-            {event.linescores.home.map((v, i) => <span key={`h${i}`}>{v}</span>)}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function renderTennisNameBlock(player, extraClass) {
-  const pair = tennisPlayerNamePair(player);
-  return (
-    <span className={'vd-card-tennis-name vd-entity-name' + (extraClass ? ' ' + extraClass : '')}>
-      <span className="vd-entity-name-primary">{pair.primary}</span>
-      {pair.secondary ? <span className="vd-entity-name-secondary">{pair.secondary}</span> : null}
-    </span>
-  );
-}
-
-function TennisCardMid({ event }) {
+// Golden Two-Row Tennis Scoreboard (SofaScore/Flashscore style)
+function TennisTwoRowBody({ event }) {
   const sets = event.sets;
   const setsWon = event.setsWon || { away: 0, home: 0 };
-  const currentSet = event.currentSet;
   const hasScores = Boolean(sets && sets.away && sets.away.length > 0);
+  const setCount = hasScores ? Math.max(sets.away.length, sets.home.length) : 0;
+  const isFinal = event.status === 'final';
 
-  // Unified 3-row structure so every tennis card has the same shape:
-  // row 1 = away player + away sets-won, row 2 = set scores (or "VS" for
-  // upcoming), row 3 = home sets-won + home player. This keeps cards visually
-  // aligned regardless of score state.
-  let middle;
-  if (hasScores) {
-    const setCount = Math.max(sets.away.length, sets.home.length);
-    const cells = [];
-    for (let i = 0; i < setCount; i++) {
-      const a = sets.away[i] || { value: 0, winner: null };
-      const h = sets.home[i] || { value: 0, winner: null };
-      const isCurrent = currentSet && currentSet.setNumber === i + 1;
-      cells.push(
-        <span
-          key={i}
-          className={
-            'vd-card-tennis-set' +
-            (isCurrent ? ' vd-card-tennis-set-current' : '') +
-            (a.winner === true ? ' vd-card-tennis-set-away-win' : '') +
-            (h.winner === true ? ' vd-card-tennis-set-home-win' : '')
-          }
-        >
-          <span className="vd-card-tennis-set-num vd-card-tennis-set-away">{a.value}</span>
-          <span className="vd-card-tennis-set-dash">-</span>
-          <span className="vd-card-tennis-set-num vd-card-tennis-set-home">{h.value}</span>
-        </span>
-      );
-    }
-    middle = (
-      <div className="vd-card-tennis-sets" aria-label="盘分">
-        {cells.map((c, i) => <span key={i} className="vd-card-tennis-set-wrap">{c}</span>)}
-      </div>
-    );
-  } else {
-    middle = (
-      <div className="vd-card-tennis-sets vd-card-tennis-sets-empty" aria-label="尚未开赛">
-        <span className="vd-card-vs">VS</span>
-      </div>
-    );
-  }
+  const awayWonMatch = isFinal && setsWon.away > setsWon.home;
+  const homeWonMatch = isFinal && setsWon.home > setsWon.away;
 
   return (
-    <div className="vd-card-tennis">
-      <div className="vd-card-tennis-head">
-        {renderTennisNameBlock(event.away)}
-        <span className="vd-card-tennis-sets-won">{setsWon.away}</span>
-      </div>
-      {middle}
-      <div className="vd-card-tennis-head">
-        {renderTennisNameBlock(event.home)}
-        <span className="vd-card-tennis-sets-won">{setsWon.home}</span>
-      </div>
-    </div>
-  );
-}
-
-function F1CardMid({ event }) {
-  return (
-    <div className="vd-card-f1">
-      <div className="vd-card-f1-circuit">{event.circuit}</div>
-      <div className="vd-card-f1-stage">{event.stage}</div>
-    </div>
-  );
-}
-
-// =============================================================
-// Empty State
-// =============================================================
-function EmptyState({ onClear }) {
-  return (
-    <div className="vd-empty">
-      <div className="vd-empty-icon">∅</div>
-      <div className="vd-empty-title">该日期暂无符合筛选的赛事</div>
-      <div className="vd-empty-sub">试试清除筛选条件,或切换到其他日期</div>
-      <button className="vd-empty-cta" onClick={onClear}>清除筛选</button>
-    </div>
-  );
-}
-
-// =============================================================
-// Footer
-// =============================================================
-function Footer({ scheduleData, lastFetchAt }) {
-  return (
-    <footer className="vd-foot">
-      <div className="vd-foot-inner">
-        <div className="vd-foot-brand">看球啦</div>
-        <div className="vd-foot-meta">
-          <div className="vd-foot-mute">
-            {scheduleData ? `实时数据 · ${formatTime(scheduleData.generatedAt)} · ${formatTimezone(scheduleData.timezone)}` : '实时数据'}
-            {lastFetchAt ? ` · 本地刷新 ${formatTime(lastFetchAt)}` : ''}
+    <>
+      {/* Row 1: Away Player */}
+      <div className="sb-card-row">
+        <div className="sb-card-entity">
+          <ParticipantAvatar participant={event.away} sport="tennis" size={22} />
+          <div className={`sb-card-entity-name ${awayWonMatch ? 'winner' : homeWonMatch ? 'loser' : ''}`}>
+            <span>{displayEntityName(event.away, 'tennis')}</span>
+            {renderSeedBadge(event.away, 'tennis')}
           </div>
         </div>
+
+        {hasScores ? (
+          <div className="sb-card-score-group">
+            <span className={`sb-card-total-score ${awayWonMatch ? 'winner' : homeWonMatch ? 'loser' : ''}`}>
+              {setsWon.away}
+            </span>
+            {Array.from({ length: setCount }, (_, i) => {
+              const cell = sets.away[i];
+              const opp = sets.home[i];
+              const isWon = cell?.winner === true || (cell?.value != null && opp?.value != null && cell.value > opp.value);
+              const isCurrent = event.currentSet && event.currentSet.setNumber === i + 1;
+              return (
+                <span key={i} className={`sb-card-set-cell ${isWon ? 'won' : ''} ${isCurrent ? 'current' : ''}`}>
+                  {cell?.value ?? '-'}
+                  {cell?.tiebreak != null && <span className="sb-card-tiebreak">{cell.tiebreak}</span>}
+                </span>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="sb-card-country-badge">{formatTennisCountry(event.away?.country) || '单打'}</span>
+        )}
       </div>
-    </footer>
+
+      {/* Row 2: Home Player */}
+      <div className="sb-card-row">
+        <div className="sb-card-entity">
+          <ParticipantAvatar participant={event.home} sport="tennis" size={22} />
+          <div className={`sb-card-entity-name ${homeWonMatch ? 'winner' : awayWonMatch ? 'loser' : ''}`}>
+            <span>{displayEntityName(event.home, 'tennis')}</span>
+            {renderSeedBadge(event.home, 'tennis')}
+          </div>
+        </div>
+
+        {hasScores ? (
+          <div className="sb-card-score-group">
+            <span className={`sb-card-total-score ${homeWonMatch ? 'winner' : awayWonMatch ? 'loser' : ''}`}>
+              {setsWon.home}
+            </span>
+            {Array.from({ length: setCount }, (_, i) => {
+              const cell = sets.home[i];
+              const opp = sets.away[i];
+              const isWon = cell?.winner === true || (cell?.value != null && opp?.value != null && cell.value > opp.value);
+              const isCurrent = event.currentSet && event.currentSet.setNumber === i + 1;
+              return (
+                <span key={i} className={`sb-card-set-cell ${isWon ? 'won' : ''} ${isCurrent ? 'current' : ''}`}>
+                  {cell?.value ?? '-'}
+                  {cell?.tiebreak != null && <span className="sb-card-tiebreak">{cell.tiebreak}</span>}
+                </span>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="sb-card-country-badge">{formatTennisCountry(event.home?.country) || '单打'}</span>
+        )}
+      </div>
+    </>
   );
 }
 
-// =============================================================
-// Detail Panel
-// =============================================================
+// Golden Two-Row Team Sports Scoreboard (NBA / MLB)
+function TeamTwoRowBody({ event }) {
+  const hasScores = event.away?.score != null && event.home?.score != null;
+  const isFinal = event.status === 'final';
+  const awayScore = Number(event.away?.score);
+  const homeScore = Number(event.home?.score);
 
-// =============================================================
-// Icons
-// =============================================================
-function PinIcon() {
+  const awayWon = isFinal && awayScore > homeScore;
+  const homeWon = isFinal && homeScore > awayScore;
+
   return (
-    <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
-      <path d="M5.5 9.5C7.7 7 9 5.2 9 4a3.5 3.5 0 10-7 0c0 1.2 1.3 3 3.5 5.5z" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="5.5" cy="4" r="1.2" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
+    <>
+      {/* Row 1: Away Team */}
+      <div className="sb-card-row">
+        <div className="sb-card-entity">
+          <ParticipantAvatar participant={event.away} sport={event.sport} size={22} />
+          <div className={`sb-card-entity-name ${awayWon ? 'winner' : homeWon ? 'loser' : ''}`}>
+            <span>{displayEntityName(event.away, event.sport)}</span>
+            {event.away?.record && <span className="sb-card-seed">({event.away.record})</span>}
+          </div>
+        </div>
+        {hasScores ? (
+          <span className={`sb-card-total-score ${awayWon ? 'winner' : homeWon ? 'loser' : ''}`}>
+            {event.away.score}
+          </span>
+        ) : (
+          <span className="sb-card-country-badge">客队</span>
+        )}
+      </div>
+
+      {/* Row 2: Home Team */}
+      <div className="sb-card-row">
+        <div className="sb-card-entity">
+          <ParticipantAvatar participant={event.home} sport={event.sport} size={22} />
+          <div className={`sb-card-entity-name ${homeWon ? 'winner' : awayWon ? 'loser' : ''}`}>
+            <span>{displayEntityName(event.home, event.sport)}</span>
+            {event.home?.record && <span className="sb-card-seed">({event.home.record})</span>}
+          </div>
+        </div>
+        {hasScores ? (
+          <span className={`sb-card-total-score ${homeWon ? 'winner' : awayWon ? 'loser' : ''}`}>
+            {event.home.score}
+          </span>
+        ) : (
+          <span className="sb-card-country-badge">主队</span>
+        )}
+      </div>
+    </>
   );
 }
-function TvIcon() {
+
+// -------------------------------------------------------------
+// Compact Table Row (≡ 紧凑列表视图)
+// -------------------------------------------------------------
+function MatchRow({ event, onSelect }) {
+  const sportColor = getSportColor(event);
+  const isTennis = event.sport === 'tennis';
+  const isLive = event.status === 'live';
+
+  const scoreText = useMemo(() => {
+    if (event.status === 'upcoming') {
+      return <span style={{ color: 'var(--text-quaternary)', fontSize: 13 }}>VS</span>;
+    }
+    if (isTennis && event.setsWon) {
+      return `${event.setsWon.away} - ${event.setsWon.home}`;
+    }
+    if (event.away?.score != null && event.home?.score != null) {
+      return `${event.away.score} - ${event.home.score}`;
+    }
+    return 'VS';
+  }, [event, isTennis]);
+
   return (
-    <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
-      <rect x="1" y="2" width="9" height="6" rx="0.8" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M3.5 10h4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
+    <div className="sb-row" onClick={onSelect}>
+      {/* Time / Status */}
+      <div className="sb-row-time">
+        {isLive ? (
+          <span style={{ color: 'var(--live)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="sb-live-dot" />
+            <span>LIVE</span>
+          </span>
+        ) : event.status === 'final' ? (
+          <span style={{ color: 'var(--text-tertiary)' }}>终场</span>
+        ) : (
+          event.time
+        )}
+      </div>
+
+      {/* Stage */}
+      <div className="sb-row-stage" style={{ color: sportColor }}>
+        {isTennis ? formatTennisRound(event.stage) : event.stage || getSportName(event)}
+      </div>
+
+      {/* Matchup */}
+      <div className="sb-row-matchup">
+        {event.sport === 'f1' ? (
+          <span className="sb-row-team">🏎 {event.circuit || event.headline}</span>
+        ) : (
+          <>
+            <span className="sb-row-team">
+              {displayEntityName(event.away, event.sport)} {renderSeedBadge(event.away, event.sport)}
+            </span>
+            <span className="sb-row-vs">vs</span>
+            <span className="sb-row-team">
+              {displayEntityName(event.home, event.sport)} {renderSeedBadge(event.home, event.sport)}
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Score */}
+      <div className="sb-row-score">
+        {scoreText}
+      </div>
+
+      {/* Venue */}
+      <div className="sb-row-venue">
+        {displayVenue(event.venue || event.circuit)}
+      </div>
+
+      {/* Action */}
+      <div style={{ textAlign: 'right', color: 'var(--text-tertiary)' }}>
+        <ArrowIcon />
+      </div>
+    </div>
   );
 }
 
-// =============================================================
-// Theme Toggle
-// =============================================================
-const THEME_COOKIE = 'sk-theme-d';
-
-function readThemeCookie() {
-  try {
-    const value = document.cookie
-      .split('; ')
-      .find((item) => item.startsWith(`${THEME_COOKIE}=`))
-      ?.split('=')
-      .slice(1)
-      .join('=');
-    const theme = value ? decodeURIComponent(value) : '';
-    return theme === 'dark' || theme === 'light' ? theme : 'light';
-  } catch {
-    return 'light';
+// -------------------------------------------------------------
+// Helper UI Components
+// -------------------------------------------------------------
+function displayEntityName(participant, sport) {
+  if (!participant) return '待定';
+  if (sport === 'tennis') {
+    const pair = tennisPlayerNamePair(participant);
+    return pair.primary;
   }
+  return displayTeamName(participant) || participant.name || '待定';
 }
 
-function writeThemeCookie(theme) {
-  document.cookie = `${THEME_COOKIE}=${encodeURIComponent(theme)}; Max-Age=31536000; Path=/; SameSite=Lax`;
+function renderSeedBadge(participant, sport) {
+  if (sport !== 'tennis') return null;
+  const seed = tennisPlayerSeed(participant);
+  if (seed == null) return null;
+  return <span className="sb-card-seed">[{seed}]</span>;
 }
 
-function ThemeToggle() {
-  const [theme, setTheme] = React.useState(readThemeCookie);
-  React.useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    writeThemeCookie(theme);
-  }, [theme]);
+function ParticipantAvatar({ participant, sport, size = 24 }) {
+  if (!participant) {
+    return <span className="sb-card-avatar" style={{ width: size, height: size, fontSize: size > 30 ? 15 : 9.5 }}>?</span>;
+  }
+
+  if (sport === 'tennis') {
+    const country = formatTennisCountry(participant.country);
+    const shortCode = country ? country.slice(0, 2) : (participant.code || '网');
+    return (
+      <span className="sb-card-avatar" style={{ width: size, height: size, fontSize: size > 30 ? 15 : 9.5 }}>
+        {shortCode}
+      </span>
+    );
+  }
+
   return (
-    <button
-      className="vd-theme-toggle"
-      onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-      aria-label="切换主题"
-    >
-      {theme === 'dark' ? '☾' : '☀'}
+    <TeamLogo
+      team={participant}
+      className="sb-card-avatar"
+      style={{ width: size, height: size, fontSize: size > 30 ? 15 : 9.5 }}
+    />
+  );
+}
+
+function ThemeSwitcher() {
+  const [theme, setTheme] = useState(() => {
+    return document.documentElement.getAttribute('data-theme') || 'dark';
+  });
+
+  const toggle = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    document.cookie = `sk-theme-d=${next}; Max-Age=31536000; Path=/; SameSite=Lax`;
+  };
+
+  return (
+    <button className="sb-icon-btn" onClick={toggle} title="切换浅色 / 深色模式" aria-label="切换主题">
+      {theme === 'dark' ? '☀' : '☾'}
     </button>
+  );
+}
+
+function LoadingSkeleton() {
+  return (
+    <div className="sb-app-root">
+      <div className="sb-container" style={{ padding: '32px 24px' }}>
+        <div className="sb-skeleton" style={{ height: 60, marginBottom: 24 }} />
+        <div className="sb-skeleton" style={{ height: 220, marginBottom: 32, borderRadius: 16 }} />
+        <div className="sb-grid">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="sb-skeleton" style={{ height: 180, borderRadius: 12 }} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ErrorView({ error, onRetry }) {
+  return (
+    <div className="sb-empty">
+      <div className="sb-empty-icon">⚠</div>
+      <div className="sb-empty-title">无法加载赛事数据</div>
+      <div className="sb-empty-sub">{error.message}</div>
+      <button className="sb-empty-btn" onClick={() => onRetry()}>
+        重新加载
+      </button>
+    </div>
+  );
+}
+
+function EmptyView({ onReset }) {
+  return (
+    <div className="sb-empty">
+      <div className="sb-empty-icon">🎾</div>
+      <div className="sb-empty-title">暂无符合当前筛选条件的赛事</div>
+      <div className="sb-empty-sub">可以尝试清除搜索关键词或调整运动筛选选项</div>
+      <button className="sb-empty-btn" onClick={onReset}>
+        清除全部筛选
+      </button>
+    </div>
   );
 }

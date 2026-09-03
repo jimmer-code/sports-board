@@ -11,6 +11,11 @@ const THEME_COOKIE = 'sk-theme-d';
 
 function readThemeCookie() {
   try {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const paramTheme = params.get('theme');
+      if (paramTheme === 'dark' || paramTheme === 'light') return paramTheme;
+    }
     const value = document.cookie
       .split('; ')
       .find((item) => item.startsWith(`${THEME_COOKIE}=`))
@@ -18,9 +23,9 @@ function readThemeCookie() {
       .slice(1)
       .join('=');
     const theme = value ? decodeURIComponent(value) : '';
-    return theme === 'dark' || theme === 'light' ? theme : 'light';
+    return theme === 'dark' || theme === 'light' ? theme : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
