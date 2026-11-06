@@ -3630,3 +3630,509 @@
     padding: 5px 12px;
   }
 }
+
+/* ================================================================
+   12. Match detail stat blocks (round 2 · F5)
+   NBA box score + leaders, tennis player profile / career.
+   像素风：1–2px 描边、紧凑表格、等宽数字、无渐变/模糊/圆角。
+   ================================================================ */
+
+/* widen the detail dialog on desktop so the box score breathes */
+@media (min-width: 1000px) {
+  .vd-dp.vd-dp-wide {
+    max-width: 940px;
+  }
+}
+
+.vd-dp-stats {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 2px solid var(--border-subtle);
+}
+
+.vd-dp-stats-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.vd-dp-stats-head .vd-eyebrow {
+  margin: 0;
+}
+
+.vd-dp-stats-note {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--text-quaternary);
+  white-space: nowrap;
+}
+
+/* loading / error lines — pixel text, no big spinner */
+.vd-dp-stats-loading,
+.vd-dp-stats-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 2px dashed var(--border-default);
+  background: var(--bg-base);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+}
+
+.vd-dp-stats-loading::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  background: var(--accent);
+  animation: sb-pixel-blink 1.05s steps(1, end) infinite;
+}
+
+.vd-dp-stats-error {
+  border-style: solid;
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+/* ----- NBA: team panels (stacked so the 12-column box score fits) ----- */
+.vd-dp-stats-teams {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.vd-dp-stats-team {
+  min-width: 0;
+  padding: 10px 10px 8px;
+  border: 2px solid var(--border-default);
+  background: var(--bg-base);
+}
+
+.vd-dp-stats-team-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.vd-dp-stats-team-logo {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid var(--pf-edge);
+}
+
+.vd-dp-stats-team-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.vd-dp-stats-team-side {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+}
+
+.vd-dp-stats-team-score {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* team total stat chips */
+.vd-dp-stats-team-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.vd-dp-stat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.vd-dp-stat-chip-label {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.vd-dp-stat-chip-value {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ----- NBA: box score table ----- */
+.vd-dp-stats-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-surface);
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--bg-base);
+}
+
+.vd-dp-stats-table-wrap::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.vd-dp-stats-table-wrap::-webkit-scrollbar-track {
+  background: var(--bg-base);
+  border-left: none;
+}
+
+.vd-dp-stats-table-wrap::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 1px solid var(--bg-base);
+}
+
+.vd-dp-stats-table {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.vd-dp-stats-table th {
+  padding: 4px 6px;
+  border-bottom: 2px solid var(--border-default);
+  background: var(--bg-surface-hover);
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.vd-dp-stats-table th:first-child {
+  text-align: left;
+}
+
+.vd-dp-stats-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.vd-dp-stats-table td:first-child {
+  text-align: left;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.vd-dp-stats-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.vd-dp-stats-table tbody tr:nth-child(even) {
+  background: var(--bg-base);
+}
+
+.vd-dp-stats-table tbody tr:hover {
+  background: var(--accent-soft);
+}
+
+.vd-dp-stats-table .vd-dp-stat-pts {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+/* player cell: name + jersey / position / starter / DNP markers */
+.vd-dp-stat-name {
+  font-weight: 600;
+}
+
+.vd-dp-stat-jersey,
+.vd-dp-stat-pos {
+  margin-left: 3px;
+  color: var(--text-quaternary);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.vd-dp-stat-starter,
+.vd-dp-stat-dnp {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  vertical-align: 1px;
+  letter-spacing: 0.02em;
+}
+
+.vd-dp-stat-starter {
+  color: var(--success);
+}
+
+.vd-dp-stat-dnp {
+  color: var(--warning);
+}
+
+.vd-dp-stats-table tbody tr[data-starter='true'] td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 8px;
+}
+
+.vd-dp-stats-table tbody tr.dnp td {
+  color: var(--text-quaternary);
+  font-weight: 400;
+  background: transparent;
+}
+
+.vd-dp-stats-table tbody tr.dnp td:first-child {
+  box-shadow: none;
+  padding-left: 6px;
+}
+
+.vd-dp-stats-table tbody tr.dnp .vd-dp-stat-name {
+  font-weight: 400;
+}
+
+/* ----- NBA: leaders ----- */
+.vd-dp-leaders {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.vd-dp-leaders-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.vd-dp-leaders-team {
+  min-width: 38px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.vd-dp-leader-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  white-space: nowrap;
+}
+
+.vd-dp-leader-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+
+.vd-dp-leader-value {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ----- Tennis: player profile / career cards ----- */
+.vd-dp-tennis-profiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.vd-dp-profile {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 2px solid var(--border-default);
+  background: var(--bg-base);
+}
+
+.vd-dp-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.vd-dp-profile-photo {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  background: #ffffff;
+  border: 1px solid var(--pf-edge);
+}
+
+.vd-dp-profile-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.vd-dp-profile-winner {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 4px;
+  border: 1px solid var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+}
+
+.vd-dp-profile[data-winner='true'] {
+  border-color: var(--success);
+  box-shadow: 3px 3px 0 var(--pf-shadow-soft);
+}
+
+.vd-dp-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin: 0;
+}
+
+.vd-dp-profile-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding-left: 6px;
+  border-left: 2px solid var(--border-subtle);
+}
+
+.vd-dp-profile-grid dt {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-quaternary);
+}
+
+.vd-dp-profile-grid dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ----- responsive ----- */
+@media (max-width: 900px) {
+  .vd-dp-tennis-profiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .vd-dp-stats {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+
+  /* keep team totals to one swipeable rail on phones */
+  .vd-dp-stats-team-totals {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding-bottom: 2px;
+  }
+
+  .vd-dp-stats-team-totals::-webkit-scrollbar {
+    display: none;
+  }
+
+  .vd-dp-stats-team-totals .vd-dp-stat-chip {
+    flex: 0 0 auto;
+  }
+
+  .vd-dp-stats-team,
+  .vd-dp-profile {
+    padding: 8px 8px 6px;
+  }
+
+  .vd-dp-stats-table {
+    font-size: 11px;
+  }
+
+  .vd-dp-stats-table th,
+  .vd-dp-stats-table td {
+    padding: 3px 5px;
+  }
+
+  .vd-dp-profile-grid {
+    gap: 5px 8px;
+  }
+}

@@ -65,6 +65,25 @@ Walkover/retired matches keep empty or partial set scores; consumers should use
 `outcome` + `winner` rather than inferring a result from `setsWon` (which stays
 `0-0` for a walkover).
 
+### Match detail
+
+```bash
+curl "http://127.0.0.1:4311/api/match-detail?sport=nba&id=nba-401909936"
+curl "http://127.0.0.1:4311/api/match-detail?sport=tennis&id=tennis-13-2026-186480&league=atp"
+```
+
+- `sport`: `nba` or `tennis` (MLB/F1 detail data is not implemented yet)
+- `id`: the normalized event id from `/api/schedule`
+- `league`: tennis only, `atp` or `wta`
+
+NBA responses contain both teams with a per-player box score (`min`, `pts`,
+`reb`, `ast`, `stl`, `blk`, `to`, `fg`, `threePt`, `ft`, `plusMinus`, starter /
+DNP flags), team stat totals and game leaders. Tennis responses contain both
+players' profile (age, hand, height/weight, birthplace, debut year) and career
+singles W-L / titles. Errors are `400` for bad parameters and `502` when the
+upstream provider fails. Responses are cached: live 20s, final 6h, upcoming
+10min.
+
 ## Data Sources
 
 - NBA, MLB, NHL, tennis, and F1 use ESPN JSON scoreboard endpoints.

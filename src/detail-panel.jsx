@@ -33,6 +33,63 @@ function DetailPanel({ event, onClose }) {
       ? formatUpcomingLabel(event)
       : event.time;
   const timeEyebrow = isLive ? '当前' : isFinal ? '完赛时间' : '开赛';
+
+  // Match detail (NBA box score / tennis player profiles) is only available
+  // for these sports; MLB & F1 keep the modal exactly as before.
+  const supportsMatchDetail = event.sport === 'nba' || event.sport === 'tennis';
+  const [matchDetail, setMatchDetail] = React.useState(null);
+  const [matchDetailState, setMatchDetailState] = React.useState('idle');
+
+  React.useEffect(() => {
+    if (!supportsMatchDetail) {
+      setMatchDetail(null);
+      setMatchDetailState('idle');
+      return undefined;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    let timer = null;
+    setMatchDetail(null);
+    setMatchDetailState('loading');
+
+    const load = async (silent) => {
+      if (!silent) setMatchDetailState('loading');
+      try {
+        const params = new URLSearchParams({
+          sport: event.sport,
+          id: event.id,
+          // Backend accepts only atp|wta; event.tour carries categories such as
+          // "atp1000"/"wta1000", so map that to the league param.
+          league: event.sport === 'tennis' ? tennisLeagueParam(event) : '',
+        });
+        const resp = await fetch(`/api/match-detail?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!resp.ok || data.error) {
+          throw new Error(data.message || `HTTP ${resp.status}`);
+        }
+        setMatchDetail(data);
+        setMatchDetailState('success');
+      } catch (err) {
+        if (cancelled || err.name === 'AbortError') return;
+        // Keep already-rendered data on a failed live refresh.
+        setMatchDetailState((prev) => (prev === 'success' ? prev : 'error'));
+      }
+    };
+
+    load(false);
+    if (event.status === 'live') {
+      timer = setInterval(() => load(true), 20000);
+    }
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer !== null) clearInterval(timer);
+    };
+  }, [event.id, event.sport, event.tour, event.status, supportsMatchDetail]);
+
   React.useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', h);
@@ -47,7 +104,7 @@ function DetailPanel({ event, onClose }) {
   return (
     <div className="vd-dp-overlay" onClick={onClose}>
       <div
-        className="vd-dp"
+        className={`vd-dp${supportsMatchDetail ? ' vd-dp-wide' : ''}`}
         onClick={(e) => e.stopPropagation()}
         style={{ '--accent': color }}
       >
@@ -110,6 +167,13 @@ function DetailPanel({ event, onClose }) {
             : <DetailMatchup event={event} color={color} />}
         </div>
 
+        <MatchDetailBlock
+          event={event}
+          supportsDetail={supportsMatchDetail}
+          state={matchDetailState}
+          detail={matchDetail}
+        />
+
         <div className="vd-dp-info">
           <DetailRow label="场馆" value={displayVenue(event.venue || event.circuit)} />
           {event.attendance && <DetailRow label="观众" value={event.attendance} />}
@@ -128,6 +192,290 @@ function DetailRow({ label, value }) {
       <span className="vd-eyebrow">{label}</span>
       <span className="vd-dp-row-val">{value}</span>
     </div>
+  );
+}
+
+// -------------------------------------------------------------
+// Match detail blocks: NBA player box score / tennis player profile
+// (CONTRACT F4)
+// -------------------------------------------------------------
+const DASH = '—';
+
+function tennisLeagueParam(event) {
+  const tour = String(event?.tour || '').toLowerCase();
+  if (tour.includes('wta')) return 'wta';
+  if (tour.includes('atp')) return 'atp';
+  const division = String(event?.tennisDivision || event?.division || '').toLowerCase();
+  if (division === 'women' || division === 'wta') return 'wta';
+  if (division === 'men' || division === 'atp') return 'atp';
+  return '';
+}
+
+function formatStatValue(value) {
+  if (value === null || value === undefined || value === '') return DASH;
+  return String(value);
+}
+
+function MatchDetailBlock({ event, supportsDetail, state, detail }) {
+  if (!supportsDetail) return null;
+
+  if (state === 'error') {
+    return (
+      <section className="vd-dp-stats">
+        <div className="vd-dp-stats-error">详细数据暂不可用</div>
+      </section>
+    );
+  }
+
+  if (state === 'loading' || state === 'idle') {
+    return (
+      <section className="vd-dp-stats">
+        <div className="vd-dp-stats-loading">正在调取详细数据…</div>
+      </section>
+    );
+  }
+
+  if (!detail) {
+    return (
+      <section className="vd-dp-stats">
+        <div className="vd-dp-stats-error">详细数据暂不可用</div>
+      </section>
+    );
+  }
+
+  const data = detail.data || {};
+  if (event.sport === 'nba') {
+    const teams = Array.isArray(data.teams) ? data.teams : [];
+    const leaders = Array.isArray(data.leaders) ? data.leaders : [];
+    const detailStatus = detail.status || data.status || null;
+    const hasPlayers = teams.some((team) => Array.isArray(team?.players) && team.players.length > 0);
+    // Before tip-off ESPN only returns season averages (no box score); show a
+    // hint instead of an empty table with misleading "本场" totals.
+    if (detailStatus === 'upcoming' || (teams.length > 0 && !hasPlayers)) {
+      return (
+        <section className="vd-dp-stats">
+          <div className="vd-dp-stats-error">赛前暂无球员数据，开赛后自动更新</div>
+        </section>
+      );
+    }
+    if (teams.length === 0) {
+      return (
+        <section className="vd-dp-stats">
+          <div className="vd-dp-stats-error">详细数据暂不可用</div>
+        </section>
+      );
+    }
+    return <NbaDetailStats teams={teams} leaders={leaders} />;
+  }
+  const players = Array.isArray(data.players) ? data.players : [];
+  if (players.length === 0) {
+    return (
+      <section className="vd-dp-stats">
+        <div className="vd-dp-stats-error">详细数据暂不可用</div>
+      </section>
+    );
+  }
+  return <TennisDetailStats players={players} event={event} />;
+}
+
+const NBA_STAT_COLUMNS = [
+  { key: 'min', label: 'MIN' },
+  { key: 'pts', label: 'PTS', className: 'vd-dp-stat-pts' },
+  { key: 'reb', label: 'REB' },
+  { key: 'ast', label: 'AST' },
+  { key: 'stl', label: 'STL' },
+  { key: 'blk', label: 'BLK' },
+  { key: 'to', label: 'TO' },
+  { key: 'fg', label: 'FG' },
+  { key: 'threePt', label: '3PT' },
+  { key: 'ft', label: 'FT' },
+  { key: 'plusMinus', label: '±' },
+];
+
+function NbaDetailStats({ teams, leaders }) {
+  return (
+    <section className="vd-dp-stats">
+      <div className="vd-dp-stats-head">
+        <span className="vd-eyebrow">球员数据</span>
+        <span className="vd-dp-stats-note">本场 · ESPN</span>
+      </div>
+      <div className="vd-dp-stats-teams">
+        {teams.map((team, teamIndex) => {
+          const players = Array.isArray(team?.players) ? team.players : [];
+          const teamStats = Array.isArray(team?.teamStats) ? team.teamStats : [];
+          return (
+            <div
+              className="vd-dp-stats-team"
+              key={team?.abbreviation || team?.name || teamIndex}
+            >
+              <div className="vd-dp-stats-team-head">
+                {team?.logo && (
+                  <img
+                    className="vd-dp-stats-team-logo"
+                    src={team.logo}
+                    alt=""
+                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                  />
+                )}
+                <span className="vd-dp-stats-team-name">{team?.name || DASH}</span>
+                {team?.homeAway && (
+                  <span className="vd-dp-stats-team-side">
+                    {team.homeAway === 'home' ? '主' : team.homeAway === 'away' ? '客' : team.homeAway}
+                  </span>
+                )}
+                {team?.score !== null && team?.score !== undefined && (
+                  <span className="vd-dp-stats-team-score">{team.score}</span>
+                )}
+              </div>
+              {teamStats.length > 0 && (
+                <div className="vd-dp-stats-team-totals">
+                  {teamStats.map((stat, statIndex) => (
+                    <span className="vd-dp-stat-chip" key={`${stat?.label}-${statIndex}`}>
+                      <span className="vd-dp-stat-chip-label">{stat?.label || ''}</span>
+                      <span className="vd-dp-stat-chip-value">{formatStatValue(stat?.displayValue)}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="vd-dp-stats-table-wrap">
+                <table className="vd-dp-stats-table">
+                  <thead>
+                    <tr>
+                      <th>球员</th>
+                      {NBA_STAT_COLUMNS.map((col) => (
+                        <th key={col.key}>{col.label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {players.map((player, playerIndex) => {
+                      const isDnp = player?.didNotPlay === true;
+                      return (
+                        <tr
+                          key={`${player?.name || player?.shortName || 'player'}-${playerIndex}`}
+                          data-starter={player?.starter ? 'true' : undefined}
+                          className={isDnp ? 'dnp' : undefined}
+                        >
+                          <td className="vd-dp-stat-player">
+                            <span className="vd-dp-stat-name">
+                              {player?.name || player?.shortName || DASH}
+                            </span>
+                            {player?.jersey && (
+                              <span className="vd-dp-stat-jersey">#{player.jersey}</span>
+                            )}
+                            {player?.position && (
+                              <span className="vd-dp-stat-pos">{player.position}</span>
+                            )}
+                            {player?.starter === true && (
+                              <span className="vd-dp-stat-starter">先发</span>
+                            )}
+                            {isDnp && (
+                              <span className="vd-dp-stat-dnp">未出战</span>
+                            )}
+                          </td>
+                          {NBA_STAT_COLUMNS.map((col) => (
+                            <td key={col.key} className={col.className}>
+                              {isDnp ? DASH : formatStatValue(player?.[col.key])}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {leaders.length > 0 && (
+        <div className="vd-dp-leaders">
+          {leaders.map((team, teamIndex) => {
+            const categories = Array.isArray(team?.categories) ? team.categories : [];
+            return (
+              <div className="vd-dp-leaders-row" key={team?.team || team?.teamAbbreviation || teamIndex}>
+                <span className="vd-dp-leaders-team">
+                  {team?.teamAbbreviation || team?.team || DASH}
+                </span>
+                {categories.map((category, categoryIndex) => {
+                  const top = Array.isArray(category?.players) ? category.players[0] : null;
+                  return (
+                    <span
+                      className="vd-dp-leader-chip"
+                      key={`${category?.name}-${categoryIndex}`}
+                      title={top?.name || ''}
+                    >
+                      <span className="vd-dp-leader-label">{category?.name || ''}</span>
+                      <strong className="vd-dp-leader-value">{formatStatValue(top?.value)}</strong>
+                    </span>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function TennisDetailStats({ players, event }) {
+  const winnerSide = eventWinnerSide(event);
+  return (
+    <section className="vd-dp-stats">
+      <div className="vd-dp-stats-head">
+        <span className="vd-eyebrow">球员资料 · 生涯数据</span>
+      </div>
+      <div className="vd-dp-tennis-profiles">
+        {players.map((player, index) => {
+          const profile = player?.profile || {};
+          const career = player?.career || {};
+          const fallbackName = player?.side
+            ? displayTeamName(player.side === 'away' ? event.away : event.home)
+            : '';
+          const name = player?.name || fallbackName || DASH;
+          const side = player?.side || null;
+          const isWinner = player?.winner === true
+            || (player?.winner == null && side !== null && winnerSide === side);
+          const singles = (career.singlesWon !== null && career.singlesWon !== undefined)
+            || (career.singlesLost !== null && career.singlesLost !== undefined)
+            ? `${career.singlesWon ?? 0} 胜 ${career.singlesLost ?? 0} 负`
+            : DASH;
+          return (
+            <div
+              className="vd-dp-profile"
+              key={`${side || 'player'}-${index}`}
+              data-winner={isWinner ? 'true' : undefined}
+            >
+              <div className="vd-dp-profile-head">
+                {profile.headshot ? (
+                  <img
+                    className="vd-dp-profile-photo"
+                    src={profile.headshot}
+                    alt=""
+                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                  />
+                ) : (
+                  <FlagIcon country={profile.country} size={18} />
+                )}
+                <span className="vd-dp-profile-name">{name}</span>
+                {isWinner && <span className="vd-dp-profile-winner">胜</span>}
+              </div>
+              <dl className="vd-dp-profile-grid">
+                <div><dt>年龄</dt><dd>{formatStatValue(profile.age)}</dd></div>
+                <div><dt>持拍手</dt><dd>{formatStatValue(profile.hand)}</dd></div>
+                <div><dt>身高</dt><dd>{formatStatValue(profile.height)}</dd></div>
+                <div><dt>体重</dt><dd>{formatStatValue(profile.weight)}</dd></div>
+                <div><dt>出生地</dt><dd>{formatStatValue(profile.birthPlace)}</dd></div>
+                <div><dt>转职业</dt><dd>{formatStatValue(profile.debutYear)}</dd></div>
+                <div><dt>生涯单打</dt><dd>{singles}</dd></div>
+                <div><dt>单打冠军</dt><dd>{formatStatValue(career.singlesTitles)}</dd></div>
+              </dl>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -355,9 +703,6 @@ function DetailTennis({ event, color }) {
           <span className="vd-dp-tennis-live-dot" />
           第 {currentSet.setNumber} 盘进行中 · {currentSet.away} – {currentSet.home}
         </div>
-      )}
-      {getEventStory(event) && (
-        <div className="vd-dp-tennis-story">{getEventStory(event)}</div>
       )}
     </div>
   );

@@ -106,6 +106,23 @@ def api_schedule():
     return jsonify(result)
 
 
+@app.route("/api/match-detail")
+def api_match_detail():
+    from match_details import MatchDetailError, get_match_detail
+
+    try:
+        result = get_match_detail(
+            sport=request.args.get("sport", ""),
+            event_id=request.args.get("id", ""),
+            league=request.args.get("league", "atp"),
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except MatchDetailError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
+
+
 @app.route("/<path:filename>")
 def static_files(filename):
     response = send_from_directory(DIST_DIR, filename)
