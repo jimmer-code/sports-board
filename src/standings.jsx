@@ -11,6 +11,17 @@ const ZONE_LABELS = {
   lottery: '乐透区',
 };
 
+// Display order: Western Conference on the left, Eastern on the right.
+const CONFERENCE_DISPLAY_ORDER = ['West', 'East'];
+
+function orderConferences(conferences) {
+  const rank = (conference) => {
+    const index = CONFERENCE_DISPLAY_ORDER.indexOf(String(conference?.abbreviation || ''));
+    return index === -1 ? CONFERENCE_DISPLAY_ORDER.length : index;
+  };
+  return [...conferences].sort((a, b) => rank(a) - rank(b));
+}
+
 function getZone(rank) {
   if (rank <= 6) return 'playoff';
   if (rank <= 10) return 'playin';
@@ -239,7 +250,9 @@ export default function StandingsPage() {
     document.title = 'NBA 东西部排名 · 看球啦';
   }, []);
 
-  const conferences = Array.isArray(standings?.conferences) ? standings.conferences : [];
+  const conferences = orderConferences(
+    Array.isArray(standings?.conferences) ? standings.conferences : []
+  );
   const seasonLabel = standings?.season?.label || standings?.season?.displayName || '';
   const hasData = conferences.length > 0;
 
