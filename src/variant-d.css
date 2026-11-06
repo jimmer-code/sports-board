@@ -4136,3 +4136,624 @@
     gap: 5px 8px;
   }
 }
+
+/* ================================================================
+   13. NBA standings page (round 3 · G4)
+   像素工坊：纸面底、2px 描边、硬阴影、紧凑等宽数字表格。
+   ================================================================ */
+
+.sb-standings-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  position: relative;
+  overflow-x: hidden;
+}
+
+.sb-standings-page::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(to right, var(--pf-grid) 0, var(--pf-grid) 1px, transparent 1px, transparent 32px),
+    repeating-linear-gradient(to bottom, var(--pf-grid) 0, var(--pf-grid) 1px, transparent 1px, transparent 32px);
+}
+
+.sb-standings-page > main {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+}
+
+/* header: works stand-alone or together with .sb-header-wrap */
+.sb-standings-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--bg-glass);
+  border-bottom: 2px solid var(--pf-edge);
+  box-shadow: 0 3px 0 var(--pf-shadow-soft);
+}
+
+.sb-standings-header.sb-header-wrap {
+  border-bottom: 2px solid var(--pf-edge);
+}
+
+/* standings header has no date strip: keep brand left, actions hard right */
+.sb-standings-header .sb-header {
+  justify-content: space-between;
+}
+
+.sb-standings-header .sb-header-controls {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+/* trophy / schedule icon link in the header */
+.sb-page-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 2px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--accent-ink);
+  box-shadow: 2px 2px 0 var(--pf-shadow-soft);
+  text-decoration: none;
+}
+
+.sb-page-link svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sb-page-link:hover {
+  color: var(--text-inverse);
+  background: var(--accent);
+  border-color: var(--pf-edge);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--pf-shadow-color);
+}
+
+.sb-page-link:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--pf-shadow-color);
+}
+
+.sb-brand-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sb-brand-link:hover .sb-brand-name {
+  color: var(--accent-ink);
+}
+
+/* ----- hero / page title ----- */
+.sb-standings-hero {
+  position: relative;
+  margin: 24px 0 20px;
+  padding: 22px 24px 18px;
+  border: 2px solid var(--pf-edge);
+  background: var(--bg-surface);
+  box-shadow: 5px 5px 0 var(--pf-shadow-color);
+  overflow: hidden;
+}
+
+.sb-standings-hero::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: var(--accent);
+}
+
+.sb-standings-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.sb-standings-eyebrow::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  background: var(--accent);
+  border: 1px solid var(--pf-edge);
+}
+
+.sb-standings-title {
+  margin: 8px 0 8px;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+
+.sb-standings-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-standings-meta > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sb-standings-meta strong,
+.sb-standings-meta b {
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+/* ----- two conference panels ----- */
+.sb-standings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin: 0 0 40px;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .sb-standings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sb-standings-conf {
+  min-width: 0;
+  border: 2px solid var(--pf-edge);
+  background: var(--bg-surface);
+  box-shadow: 4px 4px 0 var(--pf-shadow-color);
+  overflow: hidden;
+}
+
+.sb-standings-conf-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 2px solid var(--border-strong);
+  background: var(--bg-base);
+}
+
+.sb-standings-conf-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.sb-standings-conf-name::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex: 0 0 auto;
+  background: var(--accent);
+  border: 1px solid var(--pf-edge);
+}
+
+.sb-standings-conf-sub {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-quaternary);
+  white-space: nowrap;
+}
+
+/* ----- standings table ----- */
+.sb-standings-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--bg-base);
+}
+
+.sb-standings-table-wrap::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.sb-standings-table-wrap::-webkit-scrollbar-track {
+  background: var(--bg-base);
+}
+
+.sb-standings-table-wrap::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 1px solid var(--bg-base);
+}
+
+.sb-standings-table {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-standings-table thead th {
+  padding: 5px 8px;
+  border-bottom: 2px solid var(--border-default);
+  background: var(--bg-surface-hover);
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sb-standings-table thead th:first-child,
+.sb-standings-table thead th:nth-child(2) {
+  text-align: left;
+}
+
+.sb-standings-table tbody td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sb-standings-table tbody td:first-child,
+.sb-standings-table tbody td:nth-child(2) {
+  text-align: left;
+}
+
+.sb-standings-table tbody td.sb-standings-rank {
+  text-align: center;
+}
+
+.sb-standings-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* zone rows: 3px coloured bar + a whisper of tint */
+.sb-standings-row {
+  --zone-color: var(--border-strong);
+}
+
+.sb-standings-row[data-zone='playoff'] {
+  --zone-color: var(--success);
+}
+
+.sb-standings-row[data-zone='playin'] {
+  --zone-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.sb-standings-row[data-zone='lottery'] {
+  --zone-color: var(--text-quaternary);
+}
+
+.sb-standings-row td:first-child {
+  box-shadow: inset 3px 0 0 var(--zone-color);
+}
+
+.sb-standings-row:hover {
+  background: var(--bg-surface-hover);
+}
+
+.sb-standings-row:hover td {
+  background: transparent;
+}
+
+.sb-standings-rank {
+  width: 30px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sb-standings-table tbody td.sb-standings-team {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.sb-standings-team-logo {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  vertical-align: -4px;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid var(--pf-edge);
+}
+
+.sb-standings-team-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sb-standings-team-code {
+  margin-left: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-quaternary);
+}
+
+.sb-standings-wl {
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.sb-standings-pct {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.sb-standings-gb {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.sb-standings-l10 {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.sb-standings-table tbody td.sb-standings-streak {
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+}
+
+.sb-standings-table tbody td.sb-standings-streak::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  background: currentColor;
+  vertical-align: 1px;
+}
+
+.sb-standings-streak[data-result='W'] {
+  color: var(--success);
+}
+
+.sb-standings-streak[data-result='L'] {
+  color: var(--live);
+}
+
+.sb-standings-diff {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.sb-standings-diff.positive,
+.sb-standings-diff[data-sign='positive'],
+.sb-standings-diff[data-sign='+'],
+.sb-standings-diff[data-positive='true'] {
+  color: var(--success);
+}
+
+.sb-standings-diff.negative,
+.sb-standings-diff[data-sign='negative'],
+.sb-standings-diff[data-sign='-'],
+.sb-standings-diff[data-positive='false'] {
+  color: var(--live);
+}
+
+.sb-standings-diff.neutral,
+.sb-standings-diff[data-sign='neutral'] {
+  color: var(--text-tertiary);
+}
+
+/* zone separators between rank 6/7 and 10/11 */
+.sb-standings-divider td {
+  padding: 0;
+  height: 5px;
+  background: var(--bg-base);
+  border-top: 2px dashed var(--border-strong);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sb-standings-divider {
+  height: 5px;
+}
+
+/* bottom legend */
+.sb-standings-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin: 0 0 34px;
+  padding: 9px 14px;
+  border: 2px solid var(--border-default);
+  background: var(--bg-surface);
+  box-shadow: 3px 3px 0 var(--pf-shadow-soft);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+}
+
+.sb-standings-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sb-standings-legend-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border: 1px solid var(--pf-edge);
+  background: var(--text-quaternary);
+}
+
+.sb-standings-legend-item[data-zone='playoff'] .sb-standings-legend-dot {
+  background: var(--success);
+}
+
+.sb-standings-legend-item[data-zone='playin'] .sb-standings-legend-dot {
+  background: var(--warning);
+}
+
+.sb-standings-legend-item[data-zone='lottery'] .sb-standings-legend-dot {
+  background: var(--text-quaternary);
+}
+
+/* ----- loading / error / empty ----- */
+.sb-standings-loading {
+  display: block;
+  margin: 22px 0;
+}
+
+.sb-standings-error {
+  margin: 22px 0;
+  padding: 18px 20px;
+  border: 2px solid var(--warning);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  box-shadow: 4px 4px 0 var(--pf-shadow-color);
+}
+
+.sb-standings-error-title {
+  margin-bottom: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--warning);
+}
+
+.sb-standings-error-sub {
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.sb-standings-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 22px 0;
+  padding: 40px 16px;
+  border: 2px solid var(--border-default);
+  background: var(--bg-surface);
+  box-shadow: 3px 3px 0 var(--pf-shadow-soft);
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+
+/* ----- responsive ----- */
+@media (max-width: 640px) {
+  .sb-standings-hero {
+    margin: 16px 0 14px;
+    padding: 18px 14px 14px;
+    box-shadow: 4px 4px 0 var(--pf-shadow-color);
+  }
+
+  .sb-standings-title {
+    font-size: 24px;
+  }
+
+  .sb-standings-meta {
+    gap: 4px 10px;
+    font-size: 11px;
+  }
+
+  .sb-standings-grid {
+    gap: 14px;
+    margin-bottom: 28px;
+  }
+
+  .sb-standings-conf-head {
+    padding: 9px 10px;
+  }
+
+  .sb-standings-conf-name {
+    font-size: 15px;
+  }
+
+  .sb-standings-table {
+    font-size: 11px;
+  }
+
+  .sb-standings-table thead th {
+    padding: 4px 3px;
+    font-size: 9px;
+  }
+
+  .sb-standings-table tbody td {
+    padding: 4px 3px;
+  }
+
+  .sb-standings-team-logo {
+    width: 16px;
+    height: 16px;
+    margin-right: 4px;
+    vertical-align: -3px;
+  }
+
+  .sb-standings-team-name {
+    font-size: 11.5px;
+  }
+
+  .sb-standings-team-code {
+    margin-left: 4px;
+    font-size: 8.5px;
+  }
+
+  .sb-standings-table tbody td.sb-standings-rank {
+    width: 22px;
+    font-size: 12px;
+  }
+
+  .sb-standings-table tbody td.sb-standings-streak::before {
+    margin-right: 3px;
+  }
+
+  .sb-standings-legend {
+    gap: 6px 12px;
+    padding: 8px 10px;
+    font-size: 10px;
+  }
+
+  /* keep the table inside the page on phones: drop the last-ten column */
+  .sb-standings-l10,
+  .sb-standings-l10-head,
+  .sb-standings-table thead th.sb-standings-l10,
+  .sb-standings-table thead th.sb-standings-l10-head {
+    display: none;
+  }
+}

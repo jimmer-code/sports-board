@@ -43,6 +43,11 @@ def index():
     return send_from_directory(DIST_DIR, "index.html")
 
 
+@app.route("/standings", strict_slashes=False)
+def standings_page():
+    return send_from_directory(DIST_DIR, "index.html")
+
+
 @app.route("/sports-kanban/")
 def legacy_redirect():
     return redirect("/", code=302)
@@ -119,6 +124,19 @@ def api_match_detail():
     except ValueError as exc:
         return _error(str(exc), 400)
     except MatchDetailError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
+
+
+@app.route("/api/standings")
+def api_standings():
+    from standings import StandingsError, get_standings
+
+    try:
+        result = get_standings(request.args.get("sport", "nba"))
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except StandingsError as exc:
         return _error(str(exc), 502)
     return jsonify(result)
 

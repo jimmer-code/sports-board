@@ -70,7 +70,7 @@ const PIXEL_TENNIS_BALL = [
   '................',
 ];
 
-function PixelTennisBallIcon() {
+export function PixelTennisBallIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
       {PIXEL_TENNIS_BALL.flatMap((row, y) =>
@@ -480,6 +480,27 @@ export default function VariantD() {
                 </svg>
               </button>
             </div>
+
+            {/* Standings Page Link */}
+            <a
+              className="sb-icon-btn sb-page-link"
+              href="/standings"
+              title="东西部排名"
+              aria-label="东西部排名"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
+                <rect x="4" y="1" width="8" height="2" />
+                <rect x="2" y="3" width="12" height="2" />
+                <rect x="2" y="5" width="2" height="2" />
+                <rect x="12" y="5" width="2" height="2" />
+                <rect x="4" y="5" width="8" height="2" />
+                <rect x="5" y="7" width="6" height="1" />
+                <rect x="6" y="8" width="4" height="2" />
+                <rect x="7" y="10" width="2" height="2" />
+                <rect x="4" y="12" width="8" height="2" />
+                <rect x="3" y="14" width="10" height="1" />
+              </svg>
+            </a>
 
             {/* Theme Switcher */}
             <ThemeSwitcher />
@@ -1371,7 +1392,7 @@ function ParticipantAvatar({ participant, sport, size = 24 }) {
   );
 }
 
-function ThemeSwitcher() {
+export function ThemeSwitcher() {
   const [theme, setTheme] = useState(() => {
     return document.documentElement.getAttribute('data-theme') || 'dark';
   });

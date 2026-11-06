@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './theme.css';
 import './variant-d.css';
 import VariantD from './variant-d.jsx';
+import StandingsPage from './standings.jsx';
 
 
 const THEME_COOKIE = 'sk-theme-d';
@@ -35,8 +36,14 @@ function initTheme() {
 }
 
 
+function getRoute() {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  return path === '/standings' ? 'standings' : 'schedule';
+}
+
+
 initTheme();
 
 const rootEl = document.getElementById('root');
 const root = createRoot(rootEl);
-root.render(<VariantD />);
+root.render(getRoute() === 'standings' ? <StandingsPage /> : <VariantD />);

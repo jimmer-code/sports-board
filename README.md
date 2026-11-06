@@ -84,6 +84,18 @@ singles W-L / titles. Errors are `400` for bad parameters and `502` when the
 upstream provider fails. Responses are cached: live 20s, final 6h, upcoming
 10min.
 
+### NBA standings
+
+```bash
+curl "http://127.0.0.1:4311/api/standings?sport=nba"
+```
+
+Returns the current NBA regular-season Eastern and Western conference tables
+(one row per team: seed, W-L, win %, games behind, last 10, streak, point
+differential and more), with the season detected automatically (e.g.
+`2026-27`) and a 10-minute cache. The frontend page lives at `/standings`
+(linked from the trophy icon in the schedule header).
+
 ## Data Sources
 
 - NBA, MLB, NHL, tennis, and F1 use ESPN JSON scoreboard endpoints.
@@ -121,6 +133,7 @@ curl "http://127.0.0.1:4311/api/schedule?days=7&past=3&view=dashboard"
 curl "http://127.0.0.1:4311/api/schedule?start=2026-11-05&days=1"
 ```
 
-The legacy route `/sports-kanban/` redirects to `/`. The maintained frontend
-source lives under `src/`; production and direct Flask runs require `npm run
-build` first.
+Pages: `/` is the live/upcoming/recent schedule board and `/standings` is the
+NBA Eastern/Western conference table. The legacy route `/sports-kanban/`
+redirects to `/`. The maintained frontend source lives under `src/`;
+production and direct Flask runs require `npm run build` first.
