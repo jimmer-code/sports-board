@@ -132,6 +132,18 @@ differential and more), with the season detected automatically (e.g.
 `2026-27`, falling back to the previous season when the new one has no games
 yet) and a 10-minute cache. Only `sport=nba` is supported for now.
 
+### `GET /api/f1/circuit/<circuitId>.svg`
+
+```bash
+curl -I "http://127.0.0.1:4311/api/f1/circuit/601.svg"
+```
+
+F1 circuit layout diagrams (SVG) from the ESPN core circuit feed, cached on disk
+under `cache/f1_circuits/{circuitId}.svg` and served with a one-year immutable
+cache + ETag/304. The F1 session detail response includes `event.circuitId`,
+`circuitLength`, `circuitTurns`, `circuitLaps`, `circuitDirection`,
+`circuitType` and `circuitMapUrl` so the modal can show the track map.
+
 ### `GET /api/logo/<sport>/<abbr>.png`
 
 ```bash
@@ -146,6 +158,10 @@ downloads missing files, so browsers load logos from this origin instead of the
 slow ESPN CDN.
 
 ## Data sources & caching
+
+All schedule, detail, standings, F1 results and logo data comes from public ESPN
+**JSON APIs** (scoreboard / summary / core / standings). Nothing is scraped from
+HTML pages; JSON payloads are normalized server-side and cached.
 
 - NBA, NHL and tennis use ESPN JSON scoreboard endpoints; F1 uses the ESPN
   season scoreboard (`racing/f1/scoreboard?dates=<year>`) plus the F1 core event

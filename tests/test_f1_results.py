@@ -326,9 +326,26 @@ DRIVER_STATS = {
     "5752": _driver_statistics(3, 0, None, None, 0),
 }
 DRIVER_STATUS = {"5503": _driver_status("Classified"), "5829": _driver_status("Classified"), "5752": _driver_status("Retired")}
+SVG_BYTES = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 96"><path d="M10 10 L150 10"/></svg>'
+)
 CIRCUIT_FIXTURE = {
+    "id": "601",
     "fullName": "Melbourne Grand Prix Circuit",
+    "length": "5.303 km",
+    "distance": "307.574 km",
+    "laps": 58,
+    "turns": 16,
+    "direction": "Clockwise",
+    "type": "Street",
     "address": {"city": "Melbourne", "country": "Australia"},
+    "diagrams": [
+        {"href": "https://a.espncdn.com/i/venues/f1/circuit/241.svg", "rel": ["full", "circuit"]},
+        {"href": "https://a.espncdn.com/i/venues/f1/circuit/241.jpg", "rel": ["full", "circuit"]},
+        {"href": "https://a.espncdn.com/i/venues/f1/circuit-info/241.svg", "rel": ["full", "circuit-info"]},
+        {"href": "https://a.espncdn.com/i/venues/f1/day/241.svg", "rel": ["full", "day"]},
+    ],
 }
 COMPETITION_STATS_FIXTURE = {"stats": [{"name": "laps", "value": 58.0}, {"name": "length", "value": 306.0}]}
 
@@ -384,6 +401,14 @@ class F1DetailTests(unittest.TestCase):
             "circuit": "Melbourne Grand Prix Circuit",
             "city": "Melbourne",
             "country": "Australia",
+            "circuitId": "601",
+            "circuitLength": "5.303 km",
+            "circuitDistance": "307.574 km",
+            "circuitLaps": 58,
+            "circuitTurns": 16,
+            "circuitDirection": "Clockwise",
+            "circuitType": "Street",
+            "circuitMapUrl": "/api/f1/circuit/601.svg",
         })
         self.assertEqual(detail["summary"], {
             "laps": 58, "length": 306, "classified": 2,
@@ -596,6 +621,154 @@ class F1ServerRouteTests(unittest.TestCase):
     def test_match_detail_f1_bad_id_returns_400(self) -> None:
         response = self.client.get("/api/match-detail?sport=f1&id=f1-600057427-warmup")
         self.assertEqual(response.status_code, 400)
+
+
+# ------------------------------------------------------------- circuit maps
+
+
+class CircuitMetadataTests(unittest.TestCase):
+    def test_derives_k1_fields(self) -> None:
+        metadata = f1_results.circuit_metadata(CIRCUIT_FIXTURE)
+        self.assertEqual(metadata, {
+            "circuitId": "601",
+            "circuitLength": "5.303 km",
+            "circuitDistance": "307.574 km",
+            "circuitLaps": 58,
+            "circuitTurns": 16,
+            "circuitDirection": "Clockwise",
+            "circuitType": "Street",
+            "circuitMapUrl": "/api/f1/circuit/601.svg",
+        })
+
+    def test_missing_fields_are_null(self) -> None:
+        metadata = f1_results.circuit_metadata({"fullName": "Somewhere"})
+        self.assertEqual(metadata, {
+            "circuitId": None,
+            "circuitLength": None,
+            "circuitDistance": None,
+            "circuitLaps": None,
+            "circuitTurns": None,
+            "circuitDirection": None,
+            "circuitType": None,
+            "circuitMapUrl": None,
+        })
+        self.assertEqual(f1_results.circuit_metadata(None)["circuitId"], None)
+
+
+class CircuitSvgTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self._root = Path(self._temp_dir.name)
+        self._cache_patch = patch.object(cache_store, "CACHE_DIR", self._root)
+        self._cache_patch.start()
+        self._client_patch = patch.object(f1_results, "_http_client", _stub_http_client)
+        self._client_patch.start()
+        self.client = server.app.test_client()
+
+    def tearDown(self) -> None:
+        self._client_patch.stop()
+        self._cache_patch.stop()
+        self._temp_dir.cleanup()
+
+    def _svg_path(self) -> Path:
+        return self._root / "f1_circuits" / "601.svg"
+
+    def test_svg_downloaded_validated_and_cached(self) -> None:
+        calls: list[str] = []
+
+        def fake_fetch(client, url):  # type: ignore[no-untyped-def]
+            calls.append(url)
+            return SVG_BYTES
+
+        with patch.object(f1_results, "_load_circuit_by_id", return_value=CIRCUIT_FIXTURE), \
+             patch.object(f1_results, "_fetch_circuit_svg", side_effect=fake_fetch):
+            response = self.client.get("/api/f1/circuit/601.svg")
+        try:
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.headers["Content-Type"].startswith("image/svg+xml"))
+            self.assertEqual(response.headers["Cache-Control"], "public, max-age=31536000, immutable")
+            self.assertEqual(response.data, SVG_BYTES)
+        finally:
+            response.close()
+        self.assertEqual(calls, ["https://a.espncdn.com/i/venues/f1/circuit/241.svg"])
+        self.assertTrue(self._svg_path().is_file())
+        self.assertEqual(self._svg_path().read_bytes(), SVG_BYTES)
+
+    def test_second_request_hits_disk_and_supports_304(self) -> None:
+        with patch.object(f1_results, "_load_circuit_by_id", return_value=CIRCUIT_FIXTURE), \
+             patch.object(f1_results, "_fetch_circuit_svg", return_value=SVG_BYTES):
+            first = self.client.get("/api/f1/circuit/601.svg")
+        try:
+            etag = first.headers["ETag"]
+        finally:
+            first.close()
+        with patch.object(f1_results, "_load_circuit_by_id", side_effect=AssertionError("must not refetch")), \
+             patch.object(f1_results, "_fetch_circuit_svg", side_effect=AssertionError("must not refetch")):
+            second = self.client.get("/api/f1/circuit/601.svg", headers={"If-None-Match": etag})
+        try:
+            self.assertEqual(second.status_code, 304)
+        finally:
+            second.close()
+
+    def test_invalid_circuit_id_400_no_store(self) -> None:
+        for circuit_id in ("abc", "12x", "1234567", ""):
+            with self.subTest(circuit_id=circuit_id):
+                response = self.client.get(f"/api/f1/circuit/{circuit_id or 'x'}.svg")
+                try:
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                finally:
+                    response.close()
+
+    def test_missing_diagram_returns_404_no_store(self) -> None:
+        circuit = dict(CIRCUIT_FIXTURE, diagrams=[])
+        with patch.object(f1_results, "_load_circuit_by_id", return_value=circuit), \
+             patch.object(f1_results, "_fetch_circuit_svg", side_effect=AssertionError("must not download")):
+            response = self.client.get("/api/f1/circuit/601.svg")
+        try:
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        finally:
+            response.close()
+        self.assertFalse(self._svg_path().exists())
+
+    def test_upstream_failure_returns_404_no_store(self) -> None:
+        with patch.object(f1_results, "_load_circuit_by_id", side_effect=f1_results.F1ResultsError("espn down")):
+            response = self.client.get("/api/f1/circuit/999.svg")
+        try:
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        finally:
+            response.close()
+
+    def test_non_svg_payload_rejected(self) -> None:
+        class FakeResponse:
+            content = b"<html>not svg</html>"
+
+            def raise_for_status(self) -> None:
+                return None
+
+        class FakeClient:
+            def get(self, url: str) -> FakeResponse:  # noqa: ARG002
+                return FakeResponse()
+
+        with self.assertRaises(f1_results.F1ResultsError):
+            f1_results._fetch_circuit_svg(FakeClient(), "https://example.test/x.svg")
+        self.assertFalse(self._svg_path().exists())
+
+    def test_get_circuit_svg_uses_cache_without_network(self) -> None:
+        path = self._svg_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(SVG_BYTES)
+        with patch.object(f1_results, "_http_client", side_effect=AssertionError("must not construct client")):
+            self.assertEqual(f1_results.get_circuit_svg("601"), path)
+
+    def test_validate_circuit_id(self) -> None:
+        self.assertEqual(f1_results.validate_circuit_id("601"), "601")
+        for value in ("abc", "12x", "", "1234567"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    f1_results.validate_circuit_id(value)
 
 
 # ---------------------------------------------------------------- MLB removal

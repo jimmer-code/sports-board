@@ -171,6 +171,8 @@ function DetailPanel({ event, onClose }) {
               summaryLaps={matchDetail?.summary?.laps}
               summary={matchDetail?.summary}
               results={matchDetail?.results}
+              detailEvent={matchDetail?.event}
+              detailStatus={matchDetail?.status}
             />
           )
             : event.sport === 'tennis' ? <DetailTennis event={event} color={color} />
@@ -370,6 +372,9 @@ function MatchDetailBlock({ event, supportsDetail, state, detail }) {
   }
 
   if (isF1) {
+    const f1Status = detail.status || event.status || null;
+    // The circuit block already shows "比赛尚未开始/进行中"; avoid a duplicate note.
+    if (f1Status === 'upcoming' || f1Status === 'live') return null;
     return <F1DetailResults detail={detail} event={event} />;
   }
 
@@ -838,7 +843,35 @@ function DetailTennis({ event, color }) {
   );
 }
 
-function DetailF1({ event, color, summaryLaps, summary, results }) {
+const CIRCUIT_TYPE_LABELS = {
+  street: '街道赛',
+  race: '永久赛道',
+  permanent: '永久赛道',
+  road: '永久赛道',
+  track: '永久赛道',
+};
+const CIRCUIT_DIRECTION_LABELS = {
+  clockwise: '顺时针',
+  'anti-clockwise': '逆时针',
+  anticlockwise: '逆时针',
+  counterclockwise: '逆时针',
+};
+
+function circuitStatBits(circuit, fallbackLaps) {
+  if (!circuit) return [];
+  const type = String(circuit.circuitType || '').toLowerCase();
+  const direction = String(circuit.circuitDirection || '').toLowerCase();
+  const laps = circuit.circuitLaps ?? fallbackLaps;
+  return [
+    circuit.circuitLength || null,
+    circuit.circuitTurns ? `${circuit.circuitTurns} 弯` : null,
+    laps ? `${laps} 圈` : null,
+    CIRCUIT_TYPE_LABELS[type] || circuit.circuitType || null,
+    CIRCUIT_DIRECTION_LABELS[direction] || circuit.circuitDirection || null,
+  ].filter(Boolean);
+}
+
+function DetailF1({ event, color, summaryLaps, summary, results, detailEvent, detailStatus }) {
   // Prefer the live session summary from /api/match-detail; fall back to the
   // schedule event. Never invent a lap count when neither is known.
   const laps = Number(summaryLaps) || Number(event.laps) || null;
@@ -846,31 +879,76 @@ function DetailF1({ event, color, summaryLaps, summary, results }) {
   const roundLabel = String(event.stage || '').split('·')[0].trim();
   const winner = summary?.winner || null;
   const winnerTeam = summary?.winnerTeam || null;
-  const metaBits = (
+  const status = detailStatus || event.status || null;
+  const circuit = detailEvent || null;
+  const circuitName = circuit?.circuit || event.circuit || null;
+  const circuitMapUrl = circuit?.circuitMapUrl || null;
+  const statBits = circuitStatBits(circuit, laps);
+
+  const statusText = status === 'upcoming'
+    ? `比赛尚未开始 · ${formatUpcomingLabel(event)}`
+    : status === 'live' ? '进行中' : null;
+  const sessionBits = [
+    event.stage,
+    hasResults ? (winner ? `冠军 ${winner}` : null) : null,
+    hasResults ? winnerTeam : null,
+    statusText,
+  ].filter(Boolean);
+
+  // Compact fallback for the brief window before /api/match-detail resolves.
+  const fallbackMetaBits = (
     hasResults
-      ? [
-        event.circuit,
-        roundLabel || event.stage,
-        laps ? `${laps} 圈` : null,
-        winner ? `冠军 ${winner}` : null,
-        winnerTeam,
-      ]
+      ? [event.circuit, roundLabel || event.stage, laps ? `${laps} 圈` : null]
       : [event.circuit, event.stage, laps ? `${laps} 圈` : null]
   ).filter(Boolean);
+
   return (
     <div className="vd-dp-f1">
-      {/* Keep the modal compact: the big track artwork is dropped once results
-          exist (and for pre-race/live states) so the classification table fits
-          in the first screen. */}
-      {metaBits.length > 0 && (
-        <div className="vd-dp-f1-meta">
-          {metaBits.map((bit, index) => (
-            <React.Fragment key={`${index}-${bit}`}>
-              {index > 0 && <span>·</span>}
-              <span>{bit}</span>
-            </React.Fragment>
-          ))}
+      {circuit ? (
+        <div className="vd-dp-f1-circuit">
+          {circuitMapUrl && (
+            <span className="vd-dp-f1-circuit-map">
+              <img
+                src={circuitMapUrl}
+                alt={`${circuitName || 'F1'} 赛道图`}
+                width={280}
+                height={160}
+                loading="lazy"
+                onError={(e) => {
+                  const map = e.currentTarget.closest('.vd-dp-f1-circuit-map');
+                  if (map) map.style.display = 'none';
+                }}
+              />
+            </span>
+          )}
+          <div className="vd-dp-f1-circuit-info">
+            {circuitName && <div className="vd-dp-f1-circuit-title">{circuitName}</div>}
+            {statBits.length > 0 && (
+              <div className="vd-dp-f1-circuit-stats">{statBits.join(' · ')}</div>
+            )}
+            {sessionBits.length > 0 && (
+              <div className="vd-dp-f1-meta">
+                {sessionBits.map((bit, index) => (
+                  <React.Fragment key={`${index}-${bit}`}>
+                    {index > 0 && <span>·</span>}
+                    <span>{bit}</span>
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
+      ) : (
+        fallbackMetaBits.length > 0 && (
+          <div className="vd-dp-f1-meta">
+            {fallbackMetaBits.map((bit, index) => (
+              <React.Fragment key={`${index}-${bit}`}>
+                {index > 0 && <span>·</span>}
+                <span>{bit}</span>
+              </React.Fragment>
+            ))}
+          </div>
+        )
       )}
     </div>
   );

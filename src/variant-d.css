@@ -5563,3 +5563,116 @@
     padding-top: 12px;
   }
 }
+
+/* ================================================================
+   15. F1 detail: circuit map (round 6 · K3)
+   浅色线稿赛道 SVG 必须放在深色画布上；直角、2px 描边、4px 硬阴影。
+   ================================================================ */
+
+.vd-dp-f1-circuit {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  min-width: 0;
+  margin: 2px 0 16px;
+}
+
+.vd-dp-f1-circuit-map {
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: #241d12;
+  border: 2px solid #241d12;
+  box-shadow: 4px 4px 0 var(--pf-shadow-color);
+  overflow: hidden;
+}
+
+[data-theme='dark'] .vd-dp-f1-circuit-map {
+  background: #0b0804;
+  border-color: rgba(247, 241, 222, 0.42);
+}
+
+.vd-dp-f1-circuit-map img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 160px;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.vd-dp-f1-circuit-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+
+.vd-dp-f1-circuit-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.vd-dp-f1-circuit-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.vd-dp-f1-circuit-stats > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vd-dp-f1-circuit-info > *:not(.vd-dp-f1-circuit-title):not(.vd-dp-f1-circuit-stats) {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.vd-dp-f1-circuit-info .vd-dp-f1-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 1px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .vd-dp-f1-circuit {
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .vd-dp-f1-circuit-map {
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 6px;
+  }
+
+  .vd-dp-f1-circuit-map img {
+    width: 100%;
+    height: 150px;
+  }
+
+  .vd-dp-f1-circuit-title {
+    font-size: 15px;
+  }
+}

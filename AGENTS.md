@@ -24,6 +24,8 @@
   每车 statistics/status；final 结果落盘 `cache/f1_results/` 30 天）。
 - `logo_cache.py` — 队标同源代理：磁盘缓存、原子写、并发锁、启动预热
   （nba/nhl）。
+- F1 赛道图：`/api/f1/circuit/<circuitId>.svg`（ESPN core circuit diagrams 的
+  SVG，落盘 `cache/f1_circuits/`，一年 immutable）。
 - `cache_store.py` / `cache_maintenance.py` — JSON 缓存读写与 7 天清理（只扫
   `cache/` 根目录文件，不递归，因此 `cache/logos/` 不受影响）。
 - `src/` — Vite + React 前端：
@@ -42,6 +44,8 @@
 
 ## 开发约定
 
+- 所有外部数据只走公开 JSON API（ESPN scoreboard/summary/core/standings），
+  不做 HTML 页面抓取；新增数据需求先找官方/公开 JSON 接口。
 - 前端路由只按 pathname 分发，新增页面在 `main.jsx` 加分支；页面样式只改 CSS
   （`theme.css` / `variant-d.css`），JSX 里避免写死颜色。
 - 主题 / 视觉：像素工坊令牌集中在 `theme.css`，默认浅色（`data-theme="light"`）；

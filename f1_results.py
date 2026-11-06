@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -24,7 +27,7 @@ from sports_sources import (
 
 
 F1_SEASON_CACHE_VERSION = "f1_season_response_v1"
-F1_DETAIL_CACHE_VERSION = "f1_detail_v1"
+F1_DETAIL_CACHE_VERSION = "f1_detail_v2"
 SEASON_TTL = 1800
 FINAL_TTL = 30 * 24 * 60 * 60
 LIVE_TTL = 30
@@ -39,6 +42,10 @@ STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/racing/f1/standings"
 F1_DETAIL_ID_PATTERN = re.compile(
     r"^f1-(\d+)-(fp1|fp2|fp3|sprintQualy|sprintRace|qualy|race)$"
 )
+CIRCUIT_ID_PATTERN = re.compile(r"^[0-9]{1,6}$")
+CIRCUIT_SVG_DIR = "f1_circuits"
+CIRCUIT_SVG_MAX_AGE = 31536000
+CIRCUIT_SVG_CACHE_CONTROL = f"public, max-age={CIRCUIT_SVG_MAX_AGE}, immutable"
 SESSION_ABBR_TO_KEY = {
     "FP1": "fp1",
     "FP2": "fp2",
@@ -319,6 +326,7 @@ def get_f1_detail(event_id: str) -> dict[str, Any]:
             "circuit": circuit.get("fullName") if circuit else None,
             "city": (circuit.get("address") or {}).get("city") if circuit else None,
             "country": (circuit.get("address") or {}).get("country") if circuit else None,
+            **circuit_metadata(circuit),
         },
         "summary": summary,
         "results": results,
@@ -535,7 +543,117 @@ def _load_circuit(client: httpx.Client, core_event: dict[str, Any]) -> dict[str,
     if not circuit_ref:
         circuit = core_event.get("circuit")
         return circuit if isinstance(circuit, dict) else {}
-    return _load_ref_json(client, circuit_ref, f"circuit:{_ref_id(circuit_ref)}", FINAL_TTL)
+    return _load_circuit_by_id(client, _ref_id(circuit_ref))
+
+
+def _load_circuit_by_id(client: httpx.Client, circuit_id: str) -> dict[str, Any]:
+    """Load the ESPN core circuit JSON (30d cache, stale fallback on failure)."""
+    cache_path = _json_cache_path("f1_results", f"circuit:{circuit_id}")
+    payload = cache_store.read(cache_path)
+    stale_data: dict[str, Any] | None = None
+    if payload:
+        data = payload.get("data")
+        if isinstance(data, dict):
+            age = cache_store.age_seconds(payload)
+            if age <= float(payload.get("ttl", FINAL_TTL)):
+                return data
+            stale_data = data
+    url = f"{CORE_F1_BASE}/circuits/{circuit_id}"
+    try:
+        circuit = _get_json(client, url)
+    except httpx.HTTPError as exc:
+        if stale_data is not None:
+            return stale_data
+        raise F1ResultsError(f"upstream F1 circuit request failed: {exc}") from exc
+    if not isinstance(circuit, dict):
+        raise F1ResultsError(f"invalid F1 circuit payload for {circuit_id}")
+    _write_cache(cache_path, circuit, FINAL_TTL)
+    return circuit
+
+
+def circuit_metadata(circuit: dict[str, Any] | None) -> dict[str, Any]:
+    """Derive the K1 circuit fields from an already-cached circuit payload."""
+    circuit = circuit if isinstance(circuit, dict) else {}
+    circuit_id = str(circuit.get("id") or "")
+    return {
+        "circuitId": circuit_id or None,
+        "circuitLength": circuit.get("length"),
+        "circuitDistance": circuit.get("distance"),
+        "circuitLaps": _int_or_none(circuit.get("laps")),
+        "circuitTurns": _int_or_none(circuit.get("turns")),
+        "circuitDirection": circuit.get("direction"),
+        "circuitType": circuit.get("type"),
+        "circuitMapUrl": f"/api/f1/circuit/{circuit_id}.svg" if CIRCUIT_ID_PATTERN.match(circuit_id) else None,
+    }
+
+
+def validate_circuit_id(circuit_id: str) -> str:
+    value = str(circuit_id or "").strip()
+    if not CIRCUIT_ID_PATTERN.match(value):
+        raise ValueError("circuitId must be 1-6 digits")
+    return value
+
+
+def get_circuit_svg(circuit_id: str) -> Path:
+    """Return the cached circuit SVG, downloading it once from the ESPN diagram."""
+    value = validate_circuit_id(circuit_id)
+    path = circuit_svg_path(value)
+    if path.is_file() and path.stat().st_size > 0:
+        return path
+    with _http_client() as client:
+        circuit = _load_circuit_by_id(client, value)
+        svg_url = _circuit_svg_href(circuit)
+        if not svg_url:
+            raise F1ResultsError(f"no circuit diagram available for circuit {value}")
+        content = _fetch_circuit_svg(client, svg_url)
+    _write_atomic(path, content)
+    return path
+
+
+def circuit_svg_path(circuit_id: str) -> Path:
+    directory = cache_store.CACHE_DIR / CIRCUIT_SVG_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"{circuit_id}.svg"
+
+
+def _circuit_svg_href(circuit: dict[str, Any]) -> str | None:
+    candidates: list[str] = []
+    for diagram in circuit.get("diagrams") or []:
+        if not isinstance(diagram, dict):
+            continue
+        href = str(diagram.get("href") or "").strip()
+        if not href:
+            continue
+        rel = {str(item).lower() for item in diagram.get("rel") or []}
+        if "circuit" not in rel or "circuit-info" in rel or "day" in rel:
+            continue
+        candidates.append(href)
+    for href in candidates:
+        if href.split("?")[0].lower().endswith(".svg"):
+            return href
+    return candidates[0] if candidates else None
+
+
+def _fetch_circuit_svg(client: httpx.Client, url: str) -> bytes:
+    try:
+        response = client.get(url)
+        response.raise_for_status()
+        content = response.content
+    except httpx.HTTPError as exc:
+        raise F1ResultsError(f"upstream circuit map request failed: {exc}") from exc
+    if not content:
+        raise F1ResultsError("upstream circuit map is empty")
+    head = content.lstrip(b"\xef\xbb\xbf \t\r\n")[:1024].decode("utf-8", "ignore").lower()
+    if not (head.startswith("<?xml") or head.startswith("<svg") or "<svg" in head):
+        raise F1ResultsError("upstream circuit map is not an SVG")
+    return content
+
+
+def _write_atomic(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(content)
+    os.replace(tmp, path)
 
 
 def _load_competition_statistics(client: httpx.Client, competition: dict[str, Any]) -> dict[str, Any]:

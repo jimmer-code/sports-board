@@ -200,6 +200,21 @@ def api_f1_season():
     return jsonify(result)
 
 
+@app.route("/api/f1/circuit/<circuit_id>.svg")
+def api_f1_circuit(circuit_id: str):
+    from f1_results import CIRCUIT_SVG_CACHE_CONTROL, CIRCUIT_SVG_MAX_AGE, F1ResultsError, get_circuit_svg
+
+    try:
+        path = get_circuit_svg(circuit_id)
+    except ValueError as exc:
+        return _no_store_error(str(exc), 400)
+    except F1ResultsError as exc:
+        return _no_store_error(str(exc), 404)
+    response = send_file(str(path), mimetype="image/svg+xml", conditional=True, max_age=CIRCUIT_SVG_MAX_AGE)
+    response.headers["Cache-Control"] = CIRCUIT_SVG_CACHE_CONTROL
+    return response
+
+
 @app.route("/<path:filename>")
 def static_files(filename):
     response = send_from_directory(DIST_DIR, filename)
