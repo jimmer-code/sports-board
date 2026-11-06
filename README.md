@@ -1,10 +1,24 @@
 # SportsBoard
 
-SportsBoard is a Flask + React dashboard for live, upcoming, and recent NBA,
-MLB, tennis, and F1 schedules. Flask exposes normalized provider data through
-`/api/schedule`; the production frontend is built with Vite and served from
-`dist/`. The UI uses a hand-built "Pixel Forge" (像素工坊) 8-bit visual style with
-a local Fusion Pixel font.
+SportsBoard is a Flask + React dashboard for live, upcoming and recent NBA, MLB,
+tennis and F1 schedules. It also shows per-game detail stats and an NBA
+conference standings page. Production: <https://sport.lemonation.cloud>.
+
+Flask exposes normalized provider data through the API and serves the Vite
+build from `dist/`. The UI uses a hand-built "Pixel Forge" (像素工坊) 8-bit style
+with a bundled Fusion Pixel font.
+
+## Pages
+
+- `/` — schedule board. Seven-day window (today−3 … today+3) with date tabs
+  (前天/昨天/今天/明天/后天/MM-DD), live/upcoming/final states,
+  walkover/retired/postponed outcomes, sport/status/division filters, search,
+  grid/list views and a detail modal (NBA box score, tennis profile/career,
+  F1 session info). Deep links: `?start=YYYY-MM-DD`, `?detail=<event-id>`,
+  `?sport=`, `?q=`, `?mode=list`, `?theme=dark`.
+- `/standings` — NBA Eastern/Western conference tables for the current season
+  (seed, W-L, win %, games behind, last 10, streak, point differential) with
+  playoff / play-in / lottery zones. Refreshes every five minutes.
 
 ## Setup
 
@@ -32,6 +46,8 @@ second terminal (`npm run dev` proxies `/api` and `/health` to
 
 ## API
 
+### `GET /api/schedule`
+
 ```bash
 curl "http://127.0.0.1:4311/api/schedule?days=3"
 ```
@@ -39,9 +55,8 @@ curl "http://127.0.0.1:4311/api/schedule?days=3"
 Supported query parameters:
 
 - `start`: optional `YYYY-MM-DD`; defaults to today in the requested timezone
-- `past`: `0` to `6`; number of days before today included in the window when
-  `start` is omitted (`days=7&past=3` → today-3 … today+3). `start` wins if both
-  are given.
+- `past`: `0` to `6`; days before today included in the window when `start` is
+  omitted (`days=7&past=3` → today−3 … today+3). `start` wins if both are given.
 - `days`: total window length, `1` to `7`; defaults to `3`
 - `tz`: IANA timezone; defaults to `Asia/Shanghai`
 - `sports`: comma-separated list; defaults to `nba,mlb,tennis,f1`
@@ -65,7 +80,7 @@ Walkover/retired matches keep empty or partial set scores; consumers should use
 `outcome` + `winner` rather than inferring a result from `setsWon` (which stays
 `0-0` for a walkover).
 
-### Match detail
+### `GET /api/match-detail`
 
 ```bash
 curl "http://127.0.0.1:4311/api/match-detail?sport=nba&id=nba-401909936"
@@ -84,7 +99,7 @@ singles W-L / titles. Errors are `400` for bad parameters and `502` when the
 upstream provider fails. Responses are cached: live 20s, final 6h, upcoming
 10min.
 
-### NBA standings
+### `GET /api/standings`
 
 ```bash
 curl "http://127.0.0.1:4311/api/standings?sport=nba"
@@ -93,38 +108,52 @@ curl "http://127.0.0.1:4311/api/standings?sport=nba"
 Returns the current NBA regular-season Eastern and Western conference tables
 (one row per team: seed, W-L, win %, games behind, last 10, streak, point
 differential and more), with the season detected automatically (e.g.
-`2026-27`) and a 10-minute cache. The frontend page lives at `/standings`
-(linked from the trophy icon in the schedule header).
+`2026-27`, falling back to the previous season when the new one has no games
+yet) and a 10-minute cache. Only `sport=nba` is supported for now.
 
-### Team logos
+### `GET /api/logo/<sport>/<abbr>.png`
 
 ```bash
 curl -I "http://127.0.0.1:4311/api/logo/nba/phi.png"
 ```
 
-Team logos are proxied through the app and disk-cached under
-`cache/logos/{sport}/{abbr}.png` (NBA/MLB/NHL), served with
-`Cache-Control: public, max-age=31536000, immutable`. On startup a background
-thread warms the full logo set from ESPN and only downloads missing files, so
-the browser loads logos from the same origin instead of the (slow) ESPN CDN.
+Team logos (`nba`, `mlb`, `nhl`) are proxied through the app and disk-cached
+under `cache/logos/{sport}/{abbr}.png`, served with
+`Cache-Control: public, max-age=31536000, immutable` and ETag/304 support. On
+startup a background thread warms the full ~92-logo set from ESPN and only
+downloads missing files, so browsers load logos from this origin instead of the
+slow ESPN CDN.
 
-## Data Sources
+## Data sources & caching
 
-- NBA, MLB, NHL, tennis, and F1 use ESPN JSON scoreboard endpoints.
+- NBA, MLB, NHL and tennis use ESPN JSON scoreboard endpoints; F1 uses the ESPN
+  season scoreboard (`racing/f1/scoreboard?dates=<year>`); match detail uses the
+  ESPN summary/core APIs; NBA standings use the ESPN standings feed.
 - Tennis is limited to Grand Slam singles and ATP 1000 singles matches. ATP and
   WTA scoreboards ignore `dates`, so each refresh fetches one snapshot per tour
   and filters it by the requested window; TBD-vs-TBD bracket placeholders are
   skipped.
-- F1 uses the ESPN season scoreboard (`racing/f1/scoreboard?dates=<year>`, one
-  fetch per year, six-hour cache) and maps its session competitions to
-  FP1/FP2/FP3/Qual/Race/Sprint events. The legacy `f1api.dev` calendar chain is
-  kept only as a fallback (the public endpoints are currently unavailable).
-- Cache TTLs: live day 30s, upcoming/today 300s, historical day 1800s, finished
-  all-final response window 1800s, F1 season calendar 6h. Provider and
-  whole-response caches live under ignored `cache/` storage and are pruned
-  after seven days.
+- F1 maps ESPN session competitions to FP1/FP2/FP3/Qual/Race/Sprint events. The
+  legacy `f1api.dev` calendar chain is kept only as a fallback (public endpoints
+  are currently unavailable).
+- Caches live under ignored `cache/` storage (production:
+  `/var/lib/sports-board/cache`, symlinked as `cache/`) and are pruned after
+  seven days, except `cache/logos/` which is treated as static:
 
-## Visual Style
+  | Data | TTL |
+  | --- | --- |
+  | Provider day cache | live 30s / today+future 300s / past 1800s |
+  | `/api/schedule` response | live 30s / upcoming 300s / all-final 1800s |
+  | `/api/match-detail` | live 20s / final 6h / upcoming 10min |
+  | `/api/standings` | 10min |
+  | F1 season calendar | 6h |
+  | Team logos | disk cache + browser immutable 1 year |
+
+- Cache versions (`ESPN_CACHE_VERSION`, `SCHEDULE_CACHE_VERSION`,
+  `MATCH_DETAIL_CACHE_VERSION`, …) must be bumped when cached payload shapes
+  change.
+
+## Visual style
 
 - "Pixel Forge / 像素工坊": paper/ink palette, orange accent, square corners,
   hard offset shadows, CRT scanlines, and the bundled
@@ -137,15 +166,26 @@ the browser loads logos from the same origin instead of the (slow) ESPN CDN.
 ## Verification
 
 ```bash
-python3 -m py_compile server.py sports_sources.py schedule_response_cache.py cache_maintenance.py cache_store.py
-python3 -m unittest discover -s tests
+python3 -m py_compile server.py sports_sources.py schedule_response_cache.py \
+  cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py
+python3 -m unittest discover -s tests    # 110 offline tests (synthetic payloads)
 npm run build
 curl http://127.0.0.1:4311/health
 curl "http://127.0.0.1:4311/api/schedule?days=7&past=3&view=dashboard"
 curl "http://127.0.0.1:4311/api/schedule?start=2026-11-05&days=1"
+curl "http://127.0.0.1:4311/api/standings?sport=nba"
+curl -I "http://127.0.0.1:4311/api/logo/nba/phi.png"
 ```
 
-Pages: `/` is the live/upcoming/recent schedule board and `/standings` is the
-NBA Eastern/Western conference table. The legacy route `/sports-kanban/`
-redirects to `/`. The maintained frontend source lives under `src/`;
-production and direct Flask runs require `npm run build` first.
+The legacy route `/sports-kanban/` redirects to `/`. The maintained frontend
+source lives under `src/`; production and direct Flask runs require
+`npm run build` first.
+
+## Deployment
+
+Deploy assets (systemd unit, Caddyfile, `deploy.sh`) and credentials live in the
+private `ops-hub` repository. Run
+`bash ~/ops-hub/deploy/sports-board/deploy.sh`; after the service restarts the
+logo warmer logs `[logo-cache] warmed 92/92 ...` within a few seconds. See
+`AGENTS.md` for repository rules and `~/ops-hub/deploy/sports-board/SOURCE.md`
+for the operational details.
