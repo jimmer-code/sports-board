@@ -1,8 +1,9 @@
 # SportsBoard
 
-SportsBoard is a Flask + React dashboard for live, upcoming and recent NBA, MLB,
-tennis and F1 schedules. It also shows per-game detail stats and an NBA
-conference standings page. Production: <https://sport.lemonation.cloud>.
+SportsBoard is a Flask + React dashboard for live, upcoming and recent NBA,
+tennis and F1 schedules. It also shows per-game detail stats (NBA box scores,
+tennis profiles, F1 session results), an NBA conference standings page, and a
+full F1 season results archive. Production: <https://sport.lemonation.cloud>.
 
 Flask exposes normalized provider data through the API and serves the Vite
 build from `dist/`. The UI uses a hand-built "Pixel Forge" (像素工坊) 8-bit style
@@ -19,6 +20,11 @@ with a bundled Fusion Pixel font.
 - `/standings` — NBA Eastern/Western conference tables for the current season
   (seed, W-L, win %, games behind, last 10, streak, point differential) with
   playoff / play-in / lottery zones. Refreshes every five minutes.
+- `/f1` — F1 season archive: all race weekends with session chips (FP1/FP2/FP3/
+  Sprint Quali/Sprint/Quali/Race), winners and podiums, plus driver and
+  constructor championship standings. Every completed session's classification
+  is kept readable anytime (results are cached on disk for 30 days); clicking a
+  session opens the same detail modal as the schedule page.
 
 ## Setup
 
@@ -59,7 +65,7 @@ Supported query parameters:
   omitted (`days=7&past=3` → today−3 … today+3). `start` wins if both are given.
 - `days`: total window length, `1` to `7`; defaults to `3`
 - `tz`: IANA timezone; defaults to `Asia/Shanghai`
-- `sports`: comma-separated list; defaults to `nba,mlb,tennis,f1`
+- `sports`: comma-separated list; defaults to `nba,tennis,f1`
 - `view=dashboard`: trim per-day payload for the frontend (keeps
   `eventsByDay`, drops the top-level `events` array)
 
@@ -80,6 +86,18 @@ Walkover/retired matches keep empty or partial set scores; consumers should use
 `outcome` + `winner` rather than inferring a result from `setsWon` (which stays
 `0-0` for a walkover).
 
+### `GET /api/f1/season`
+
+```bash
+curl "http://127.0.0.1:4311/api/f1/season?year=2026"
+```
+
+Returns all race weekends for the season (round, event id, name, circuit,
+venue, weekend + per-session status), race winners and podiums, and the current
+driver/constructor championship standings (top 10 each). Season data comes
+from the ESPN season scoreboard; the response is cached for 30 minutes and the
+underlying results survive restarts because they are stored in the cache dir.
+
 ### `GET /api/match-detail`
 
 ```bash
@@ -87,17 +105,20 @@ curl "http://127.0.0.1:4311/api/match-detail?sport=nba&id=nba-401909936"
 curl "http://127.0.0.1:4311/api/match-detail?sport=tennis&id=tennis-13-2026-186480&league=atp"
 ```
 
-- `sport`: `nba` or `tennis` (MLB/F1 detail data is not implemented yet)
-- `id`: the normalized event id from `/api/schedule`
+- `sport`: `nba`, `tennis` or `f1`
+- `id`: the normalized event id from `/api/schedule` (F1 ids look like
+  `f1-<eventId>-<sessionKey>`)
 - `league`: tennis only, `atp` or `wta`
 
 NBA responses contain both teams with a per-player box score (`min`, `pts`,
 `reb`, `ast`, `stl`, `blk`, `to`, `fg`, `threePt`, `ft`, `plusMinus`, starter /
 DNP flags), team stat totals and game leaders. Tennis responses contain both
 players' profile (age, hand, height/weight, birthplace, debut year) and career
-singles W-L / titles. Errors are `400` for bad parameters and `502` when the
-upstream provider fails. Responses are cached: live 20s, final 6h, upcoming
-10min.
+singles W-L / titles. F1 responses contain the session classification
+(position, grid, driver, team, laps, time/gap, points, status) plus circuit and
+race summary for practice, qualifying, sprint and race sessions. Errors are
+`400` for bad parameters and `502` when the upstream provider fails. Responses
+are cached: live 20s, final 6h (F1 final sessions 30 days), upcoming 10min.
 
 ### `GET /api/standings`
 
@@ -117,7 +138,7 @@ yet) and a 10-minute cache. Only `sport=nba` is supported for now.
 curl -I "http://127.0.0.1:4311/api/logo/nba/phi.png"
 ```
 
-Team logos (`nba`, `mlb`, `nhl`) are proxied through the app and disk-cached
+Team logos (`nba`, `nhl`) are proxied through the app and disk-cached
 under `cache/logos/{sport}/{abbr}.png`, served with
 `Cache-Control: public, max-age=31536000, immutable` and ETag/304 support. On
 startup a background thread warms the full ~92-logo set from ESPN and only
@@ -126,9 +147,11 @@ slow ESPN CDN.
 
 ## Data sources & caching
 
-- NBA, MLB, NHL and tennis use ESPN JSON scoreboard endpoints; F1 uses the ESPN
-  season scoreboard (`racing/f1/scoreboard?dates=<year>`); match detail uses the
-  ESPN summary/core APIs; NBA standings use the ESPN standings feed.
+- NBA, NHL and tennis use ESPN JSON scoreboard endpoints; F1 uses the ESPN
+  season scoreboard (`racing/f1/scoreboard?dates=<year>`) plus the F1 core event
+  API for session classifications and the F1 standings feed for championships;
+  match detail uses the ESPN summary/core APIs; NBA standings use the ESPN
+  standings feed.
 - Tennis is limited to Grand Slam singles and ATP 1000 singles matches. ATP and
   WTA scoreboards ignore `dates`, so each refresh fetches one snapshot per tour
   and filters it by the requested window; TBD-vs-TBD bracket placeholders are
@@ -147,6 +170,8 @@ slow ESPN CDN.
   | `/api/match-detail` | live 20s / final 6h / upcoming 10min |
   | `/api/standings` | 10min |
   | F1 season calendar | 6h |
+  | `/api/f1/season` view | 30min |
+  | F1 session results | final 30 days / live 30s / upcoming 10min |
   | Team logos | disk cache + browser immutable 1 year |
 
 - Cache versions (`ESPN_CACHE_VERSION`, `SCHEDULE_CACHE_VERSION`,
@@ -174,6 +199,8 @@ curl http://127.0.0.1:4311/health
 curl "http://127.0.0.1:4311/api/schedule?days=7&past=3&view=dashboard"
 curl "http://127.0.0.1:4311/api/schedule?start=2026-11-05&days=1"
 curl "http://127.0.0.1:4311/api/standings?sport=nba"
+curl "http://127.0.0.1:4311/api/f1/season?year=2026"
+curl "http://127.0.0.1:4311/api/match-detail?sport=f1&id=f1-600057427-race"
 curl -I "http://127.0.0.1:4311/api/logo/nba/phi.png"
 ```
 

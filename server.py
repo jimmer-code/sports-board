@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Flask, jsonify, redirect, request, send_file, send_from_directory
 
 
-DEFAULT_SPORTS = ("nba", "mlb", "tennis", "f1")
+DEFAULT_SPORTS = ("nba", "tennis", "f1")
 MAX_DAYS = 7
 MAX_PAST_DAYS = 6
 ROOT_DIR = Path(__file__).resolve().parent
@@ -68,6 +68,11 @@ def index():
 
 @app.route("/standings", strict_slashes=False)
 def standings_page():
+    return send_from_directory(DIST_DIR, "index.html")
+
+
+@app.route("/f1", strict_slashes=False)
+def f1_page():
     return send_from_directory(DIST_DIR, "index.html")
 
 
@@ -177,6 +182,22 @@ def api_logo(sport: str, abbr: str):
     response = send_file(str(path), mimetype="image/png", conditional=True, max_age=LOGO_MAX_AGE)
     response.headers["Cache-Control"] = LOGO_CACHE_CONTROL
     return response
+
+
+@app.route("/api/f1/season")
+def api_f1_season():
+    from f1_results import F1ResultsError, get_f1_season
+
+    try:
+        result = get_f1_season(
+            year=request.args.get("year"),
+            timezone_name=request.args.get("tz", "Asia/Shanghai"),
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except F1ResultsError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
 
 
 @app.route("/<path:filename>")

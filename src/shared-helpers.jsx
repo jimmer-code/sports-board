@@ -225,7 +225,7 @@ function FlagIcon({ country, size = 14, className = '', style = {} }) {
 // cache proxy so pages don't re-download 20-30 icons per visit.
 // Matches /i/teamlogos/{sport}/500/{abbr}.png and the /500/scoreboard/{abbr}.png
 // variant used by the ESPN scoreboard feeds. Anything else is returned as-is.
-const ESPN_TEAM_LOGO_PATTERN = /^https?:\/\/a\.espncdn\.com\/i\/teamlogos\/(nba|mlb|nhl)\/500\/(?:scoreboard\/)?([a-z0-9]{2,5})\.png(?:\?.*)?$/i;
+const ESPN_TEAM_LOGO_PATTERN = /^https?:\/\/a\.espncdn\.com\/i\/teamlogos\/(nba|nhl)\/500\/(?:scoreboard\/)?([a-z0-9]{2,5})\.png(?:\?.*)?$/i;
 
 function cachedLogoUrl(url) {
   if (!url) return url;
@@ -293,13 +293,10 @@ const WEEKDAY_SHORT_LABELS = {
 };
 
 const TEAM_NAME_ZH = {
-  'Atlanta Braves': '亚特兰大勇士',
   'Boston Celtics': '波士顿凯尔特人',
-  'Boston Red Sox': '波士顿红袜',
   'Brooklyn Nets': '布鲁克林篮网',
   'Canada': '加拿大',
   'Chicago Bulls': '芝加哥公牛',
-  'Chicago Cubs': '芝加哥小熊',
   'Cleveland Cavaliers': '克利夫兰骑士',
   'Dallas Mavericks': '达拉斯独行侠',
   'Denver Nuggets': '丹佛掘金',
@@ -308,11 +305,9 @@ const TEAM_NAME_ZH = {
   'Florida Panthers': '佛罗里达美洲豹',
   'France': '法国',
   'Golden State Warriors': '金州勇士',
-  'Houston Astros': '休斯敦太空人',
   'Houston Rockets': '休斯敦火箭',
   'Indiana Pacers': '印第安纳步行者',
   'Los Angeles Clippers': '洛杉矶快船',
-  'Los Angeles Dodgers': '洛杉矶道奇',
   'Los Angeles Lakers': '洛杉矶湖人',
   'Memphis Grizzlies': '孟菲斯灰熊',
   'Miami Heat': '迈阿密热火',
@@ -320,52 +315,34 @@ const TEAM_NAME_ZH = {
   'Minnesota Timberwolves': '明尼苏达森林狼',
   'New Orleans Pelicans': '新奥尔良鹈鹕',
   'New York Knicks': '纽约尼克斯',
-  'New York Mets': '纽约大都会',
-  'New York Yankees': '纽约扬基',
   'Oklahoma City Thunder': '俄克拉荷马城雷霆',
   'Philadelphia 76ers': '费城76人',
-  'Philadelphia Phillies': '费城费城人',
   'Phoenix Suns': '菲尼克斯太阳',
   'Portland Trail Blazers': '波特兰开拓者',
   'San Antonio Spurs': '圣安东尼奥马刺',
-  'San Francisco Giants': '旧金山巨人',
   'Senegal': '塞内加尔',
   'South Africa': '南非',
-  'St. Louis Cardinals': '圣路易斯红雀',
-  'Tampa Bay Rays': '坦帕湾光芒',
   'Toronto Raptors': '多伦多猛龙',
   'Utah Jazz': '犹他爵士',
-  'Washington Nationals': '华盛顿国民',
   'Washington Wizards': '华盛顿奇才',
   Argentina: '阿根廷',
-  Astros: '太空人',
-  Braves: '勇士',
   Brazil: '巴西',
-  Cardinals: '红雀',
   Celtics: '凯尔特人',
-  Cubs: '小熊',
   'Czech Republic': '捷克',
   Czechia: '捷克',
-  Dodgers: '道奇',
   Japan: '日本',
   'Korea Republic': '韩国',
   'South Korea': '韩国',
   Korea: '韩国',
   Mexico: '墨西哥',
-  Mets: '大都会',
   Morocco: '摩洛哥',
   Knicks: '尼克斯',
   Oilers: '油人',
   Panthers: '美洲豹',
-  Phillies: '费城人',
-  Rays: '光芒',
-  Nationals: '国民',
-  Giants: '巨人',
   Spain: '西班牙',
   Spurs: '马刺',
   Thunder: '雷霆',
   USA: '美国',
-  Yankees: '扬基',
 };
 
 const TENNIS_PLAYER_NAME_ZH = {
@@ -759,7 +736,6 @@ const CITY_NAME_ZH = {
 const VENUE_TEXT_ZH = [
   ['Estadio Banorte', '巴诺特体育场'],
   ['Madison Square Garden', '麦迪逊广场花园'],
-  ['Tropicana Field', '纯品康纳球场'],
   ['Cleveland, Ohio', '克利夫兰'],
   ['Mexico City, Mexico', '墨西哥城'],
   ['New York, NY', '纽约'],

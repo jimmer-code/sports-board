@@ -62,12 +62,12 @@ class _LogoTestCase(unittest.TestCase):
 class ValidationTests(unittest.TestCase):
     def test_validates_and_normalizes(self) -> None:
         self.assertEqual(logo_cache.validate_logo_request("NBA", "PHI"), ("nba", "phi"))
-        self.assertEqual(logo_cache.validate_logo_request("mlb", "nyy.png"), ("mlb", "nyy"))
+        self.assertEqual(logo_cache.validate_logo_request("nhl", "tor.png"), ("nhl", "tor"))
         self.assertEqual(logo_cache.validate_logo_request("nhl", "UTAH"), ("nhl", "utah"))
         self.assertEqual(logo_cache.validate_logo_request("nba", "76ers"), ("nba", "76ers"))
 
     def test_invalid_sport(self) -> None:
-        for sport in ("tennis", "f1", "", "nba2"):
+        for sport in ("tennis", "mlb", "f1", "", "nba2"):
             with self.subTest(sport=sport):
                 with self.assertRaises(ValueError):
                     logo_cache.validate_logo_request(sport, "phi")
@@ -149,10 +149,10 @@ class CacheMissTests(_LogoTestCase):
     def test_second_request_hits_disk(self) -> None:
         client = server.app.test_client()
         with patch.object(logo_cache, "_fetch_logo_bytes", return_value=PNG_BYTES):
-            first = client.get("/api/logo/mlb/nyy.png")
+            first = client.get("/api/logo/nba/bos.png")
             first.close()
         with patch.object(logo_cache, "_fetch_logo_bytes", side_effect=AssertionError("must not fetch")):
-            second = client.get("/api/logo/mlb/nyy.png")
+            second = client.get("/api/logo/nba/bos.png")
         try:
             self.assertEqual(second.status_code, 200)
             self.assertEqual(second.data, PNG_BYTES)
@@ -302,7 +302,7 @@ class WarmTests(_LogoTestCase):
         self.assertFalse(self.logo_path("nba", "bos").exists())
 
     def test_warm_skips_sport_when_teams_list_fails(self) -> None:
-        payloads = {"/mlb/teams": _teams_payload("mlb", [("NYY", "Yankees")])}
+        payloads = {"/nhl/teams": _teams_payload("nhl", [("TOR", "Maple Leafs")])}
 
         def fake_get_json(client, url, params=None):  # type: ignore[no-untyped-def]
             if "/nba/teams" in url:
@@ -313,7 +313,7 @@ class WarmTests(_LogoTestCase):
         with patch.object(logo_cache, "_get_json", side_effect=fake_get_json), \
              patch.object(logo_cache, "_fetch_logo_bytes", return_value=PNG_BYTES), \
              patch("builtins.print", side_effect=lambda *args, **kwargs: printed.append(" ".join(str(a) for a in args))):
-            stats = logo_cache.warm_logo_cache(("nba", "mlb"))
+            stats = logo_cache.warm_logo_cache(("nba", "nhl"))
         self.assertEqual(stats["total"], 1)
         self.assertEqual(stats["downloaded"], 1)
         self.assertTrue(any("nba teams list failed" in line for line in printed))

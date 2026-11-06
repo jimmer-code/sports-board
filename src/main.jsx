@@ -5,6 +5,7 @@ import './theme.css';
 import './variant-d.css';
 import VariantD from './variant-d.jsx';
 import StandingsPage from './standings.jsx';
+import F1Page from './f1.jsx';
 
 
 const THEME_COOKIE = 'sk-theme-d';
@@ -38,7 +39,9 @@ function initTheme() {
 
 function getRoute() {
   const path = window.location.pathname.replace(/\/+$/, '');
-  return path === '/standings' ? 'standings' : 'schedule';
+  if (path === '/standings') return 'standings';
+  if (path === '/f1') return 'f1';
+  return 'schedule';
 }
 
 
@@ -46,4 +49,9 @@ initTheme();
 
 const rootEl = document.getElementById('root');
 const root = createRoot(rootEl);
-root.render(getRoute() === 'standings' ? <StandingsPage /> : <VariantD />);
+const route = getRoute();
+root.render(
+  route === 'standings' ? <StandingsPage />
+    : route === 'f1' ? <F1Page />
+      : <VariantD />
+);

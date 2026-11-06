@@ -5,10 +5,6 @@ export const SPORTS = {
     key: 'nba', name: 'NBA 篮球', fullName: 'NBA 职业篮球',
     color: '#C8102E', accent: '#1D428A', icon: '🏀', surface: '硬木',
   },
-  mlb: {
-    key: 'mlb', name: 'MLB 棒球', fullName: '美国职业棒球大联盟',
-    color: '#002D72', accent: '#BF0D3E', icon: '⚾', surface: '草地',
-  },
   tennis: {
     key: 'tennis', name: '网球', fullName: '网球巡回赛',
     color: '#2A7F62', accent: '#D4AF37', icon: '🎾', surface: '草地',
@@ -36,17 +32,6 @@ export const TEAMS = {
   nba: {
     BOS: { code: 'BOS', name: '凯尔特人', city: '波士顿', record: '58-24' },
     OKC: { code: 'OKC', name: '雷霆', city: '俄克拉荷马城', record: '61-21' },
-  },
-  mlb: {
-    NYY: { code: 'NYY', name: '扬基', city: '纽约', record: '38-22' },
-    LAD: { code: 'LAD', name: '道奇', city: '洛杉矶', record: '41-19' },
-    HOU: { code: 'HOU', name: '太空人', city: '休斯敦', record: '36-24' },
-    NYM: { code: 'NYM', name: '大都会', city: '纽约', record: '34-26' },
-    PHI: { code: 'PHI', name: '费城人', city: '费城', record: '37-23' },
-    ATL: { code: 'ATL', name: '勇士', city: '亚特兰大', record: '32-28' },
-    BOS: { code: 'BOS', name: '红袜', city: '波士顿', record: '30-30' },
-    STL: { code: 'STL', name: '红雀', city: '圣路易斯', record: '29-31' },
-    CHC: { code: 'CHC', name: '小熊', city: '芝加哥', record: '33-27' },
   },
   tennis: {
     SIN: { code: 'SIN', name: '辛纳', country: '🇮🇹', rank: 1, tour: 'atp' },

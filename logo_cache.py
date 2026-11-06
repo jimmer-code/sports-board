@@ -19,10 +19,9 @@ except ImportError:  # pragma: no cover - Windows fallback
     fcntl = None  # type: ignore[assignment]
 
 
-SUPPORTED_SPORTS = ("nba", "mlb", "nhl")
+SUPPORTED_SPORTS = ("nba", "nhl")
 SPORT_ENDPOINTS = {
     "nba": "basketball/nba",
-    "mlb": "baseball/mlb",
     "nhl": "hockey/nhl",
 }
 ESPN_TEAMS_URL = "https://site.api.espn.com/apis/site/v2/sports/{endpoint}/teams"
@@ -64,7 +63,7 @@ def get_logo_file(sport: str, abbr: str) -> Path:
 def validate_logo_request(sport: str, abbr: str) -> tuple[str, str]:
     normalized_sport = str(sport or "").strip().lower()
     if normalized_sport not in SUPPORTED_SPORTS:
-        raise ValueError("sport must be one of: nba, mlb, nhl")
+        raise ValueError("sport must be one of: nba, nhl")
     candidate = str(abbr or "").strip()
     if candidate.lower().endswith(".png"):
         candidate = candidate[:-4]

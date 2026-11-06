@@ -26,7 +26,7 @@ CACHE_TTL = {
     "tennis_snapshot": 600,
     "f1_calendar": 3600 * 6,
 }
-ESPN_CACHE_VERSION = "espn_v11"
+ESPN_CACHE_VERSION = "espn_v12"
 ESPN_TIMEZONE = "America/New_York"
 MAX_PAST_DAYS = 6
 RETRY_SLEEP_SECONDS = 0.35
@@ -35,12 +35,11 @@ HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "SportsBoard/1.0 (+local dashboard)"
 SOURCE_FETCH_WORKERS = 6
 ESPN_DAY_FETCH_WORKERS = 8
-DEFAULT_SPORTS = ("nba", "mlb", "tennis", "f1")
+DEFAULT_SPORTS = ("nba", "tennis", "f1")
 
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
 ESPN_ENDPOINTS = {
     "nba": [("basketball", "nba")],
-    "mlb": [("baseball", "mlb")],
     "nhl": [("hockey", "nhl")],
     "tennis": [("tennis", "atp"), ("tennis", "wta")],
 }
@@ -688,10 +687,15 @@ def _normalize_espn_f1_events(raw: dict[str, Any], tz: ZoneInfo) -> list[dict[st
         circuit = race.get("circuit") or {}
         circuit_name = circuit.get("fullName") or "Formula 1 Circuit"
         address = circuit.get("address") or {}
-        venue_parts = [item for item in (circuit_name, address.get("city") or address.get("country")) if item]
+        circuit_city = address.get("city")
+        circuit_country = address.get("country")
+        venue_parts = [item for item in (circuit_name, circuit_city or circuit_country) if item]
         venue = " · ".join(venue_parts)
         round_number = index + 1
         competitions = race.get("competitions") or []
+        event_name = race.get("name") or "Formula 1"
+        event_short_name = race.get("shortName") or event_name
+        event_end_time = race.get("endDate")
         winner_name = _espn_f1_race_winner(competitions)
         for competition in competitions:
             abbreviation = str((competition.get("type") or {}).get("abbreviation") or "").strip()
@@ -701,6 +705,12 @@ def _normalize_espn_f1_events(raw: dict[str, Any], tz: ZoneInfo) -> list[dict[st
             session_key, label = session
             status_source = competition.get("status") or race.get("status")
             status = _normalize_status(status_source)
+            competitors = competition.get("competitors") or []
+            results_available = status == "final" and bool(competitors)
+            if results_available:
+                winner, podium = _espn_f1_result_summary(competitors)
+            else:
+                winner, podium = None, []
             start_dt = _parse_espn_datetime(
                 competition.get("date") or competition.get("startDate") or race.get("date"),
                 tz,
@@ -708,6 +718,18 @@ def _normalize_espn_f1_events(raw: dict[str, Any], tz: ZoneInfo) -> list[dict[st
             events.append({
                 "id": f"f1-{race.get('id')}-{session_key}",
                 "sport": "f1",
+                "f1EventId": str(race.get("id") or ""),
+                "sessionKey": session_key,
+                "sessionAbbr": abbreviation,
+                "round": round_number,
+                "winner": winner,
+                "podium": podium,
+                "resultsAvailable": results_available,
+                "f1EventName": event_name,
+                "f1EventShortName": event_short_name,
+                "f1EventEndTime": event_end_time,
+                "f1CircuitCity": circuit_city,
+                "f1CircuitCountry": circuit_country,
                 "dateKey": start_dt.date().isoformat(),
                 "stage": f"Round {round_number} · {label}",
                 "status": status,
@@ -722,8 +744,8 @@ def _normalize_espn_f1_events(raw: dict[str, Any], tz: ZoneInfo) -> list[dict[st
                 "broadcast": _extract_broadcasts(competition) or ["F1 TV"],
                 "clock": "LIVE" if status == "live" else None,
                 "period": None,
-                "kicker": race.get("shortName") or race.get("name") or "Formula 1",
-                "headline": f"{race.get('name') or 'Formula 1'} · {label}",
+                "kicker": event_short_name,
+                "headline": f"{event_name} · {label}",
                 "byline": "ESPN F1",
                 "story": _espn_f1_story(winner_name, label, round_number),
                 "importance": _f1_importance(session_key),
@@ -741,6 +763,34 @@ def _espn_f1_race_winner(competitions: list[dict[str, Any]]) -> str | None:
                 if name:
                     return str(name)
     return None
+
+
+def _espn_f1_result_summary(
+    competitors: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Order a finished session's competitors into winner/podium summaries."""
+    rows: list[tuple[int, dict[str, Any]]] = []
+    for competitor in competitors:
+        order = competitor.get("order")
+        if order is None:
+            continue
+        try:
+            position = int(order)
+        except (TypeError, ValueError):
+            continue
+        athlete = competitor.get("athlete") or {}
+        flag = athlete.get("flag") or {}
+        rows.append((position, {
+            "position": position,
+            "name": athlete.get("displayName"),
+            "shortName": athlete.get("shortName"),
+            "country": flag.get("alt"),
+        }))
+    rows.sort(key=lambda item: item[0])
+    if not rows:
+        return None, []
+    winner = {key: rows[0][1][key] for key in ("name", "shortName", "country")}
+    return winner, [entry for _, entry in rows[:3]]
 
 
 def _espn_f1_story(winner_name: str | None, label: str, round_number: int) -> str:
@@ -1491,7 +1541,7 @@ def _display_clock(status: dict[str, Any] | None, sport: str) -> str | None:
     if display and display not in {"0:00", "0'"}:
         return display
     detail = (status.get("type") or {}).get("shortDetail")
-    if sport in {"mlb", "tennis"} and detail:
+    if sport == "tennis" and detail:
         return detail
     return display
 
@@ -1521,7 +1571,6 @@ def _format_venue(venue: Any) -> str | None:
 def _event_kicker(sport: str, stage: str | None) -> str:
     names = {
         "nba": "NBA",
-        "mlb": "MLB",
         "nhl": "NHL",
     }
     base = names.get(sport, sport.upper())
@@ -1555,12 +1604,6 @@ def _match_importance(event: dict[str, Any], raw: dict[str, Any], competition: d
         if "post" in text or "playoff" in text or "play-in" in text:
             return 85
         return 35
-    if sport == "mlb":
-        if "world series" in text:
-            return 100
-        if "post" in text or "playoff" in text:
-            return 80
-        return 25
     if sport == "nhl":
         if "stanley cup" in text or "final" in text:
             return 95

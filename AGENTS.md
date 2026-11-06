@@ -7,9 +7,10 @@
 ## 架构 / 文件地图
 
 - `server.py` — Flask 入口与全部路由：`/`（赛程页）、`/standings`（排名页）、
-  `/sports-kanban/`（302 → `/`）、`/health`、`/api/schedule`、
-  `/api/match-detail`、`/api/standings`、`/api/logo/<sport>/<abbr>.png`、`dist/`
-  静态文件。启动时拉起队标预热线程（测试进程自动跳过）。
+  `/f1`（F1 赛季页）、`/sports-kanban/`（302 → `/`）、`/health`、
+  `/api/schedule`、`/api/match-detail`、`/api/standings`、`/api/f1/season`、
+  `/api/logo/<sport>/<abbr>.png`、`dist/` 静态文件。启动时拉起队标预热线程
+  （测试进程自动跳过）。
 - `sports_sources.py` — ESPN/F1 赛程抓取与归一化（`outcome`/`winner`/`past`/
   `today`）、按天缓存、查询日期窗口、重试等。
 - `schedule_response_cache.py` — `/api/schedule` 整包响应缓存（stale-while-
@@ -18,8 +19,11 @@
   leaders（ESPN summary），网球球员资料与生涯数据（ESPN core）。
 - `standings.py` — `/api/standings`：NBA 东西部排名，赛季年份自动判定 + 上赛季
   回退，按 `playoffSeed` 排序。
+- `f1_results.py` — `/api/f1/season`（赛季周末/赛果概览 + 车手/车队积分榜）与
+  `match-detail?sport=f1`（练习/排位/冲刺/正赛完整分类：ESPN core event +
+  每车 statistics/status；final 结果落盘 `cache/f1_results/` 30 天）。
 - `logo_cache.py` — 队标同源代理：磁盘缓存、原子写、并发锁、启动预热
-  （nba/mlb/nhl）。
+  （nba/nhl）。
 - `cache_store.py` / `cache_maintenance.py` — JSON 缓存读写与 7 天清理（只扫
   `cache/` 根目录文件，不递归，因此 `cache/logos/` 不受影响）。
 - `src/` — Vite + React 前端：
@@ -27,12 +31,13 @@
     其余 → `variant-d.jsx`。
   - `variant-d.jsx` 赛程看板（日期条/筛选/hero/卡片/列表/详情弹窗触发）。
   - `standings.jsx` 排名页（300s 轮询）。
-  - `detail-panel.jsx` 详情弹窗（NBA 球员数据、网球资料、F1 信息）。
+  - `f1.jsx` F1 赛季页（25 站列表 / session chips / 冠军领奖台 / 积分榜，600s 轮询）。
+  - `detail-panel.jsx` 详情弹窗（NBA 球员数据、网球资料、F1 赛果表与赛前/进行中状态）。
   - `shared-helpers.jsx` 展示/格式化 helper 与 `cachedLogoUrl`（队标转
     `/api/logo/...`）。
   - `theme.css` / `variant-d.css` 像素工坊设计令牌与全部组件样式。
   - `assets/fonts/` Fusion Pixel 字体（含 OFL 许可证，必须随仓库保留）。
-- `tests/` — 离线 unittest（110 个，合成 payload，不触网）。
+- `tests/` — 离线 unittest（140+ 个，合成 payload，不触网）。
 - `data/`、`cache/`、`instance/`、`dist/`、`.venv/` 等均在 `.gitignore`。
 
 ## 开发约定
@@ -54,8 +59,8 @@
 ```bash
 cd ~/workspace/sports-board
 .venv/bin/python -m py_compile server.py sports_sources.py schedule_response_cache.py \
-  cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py
-.venv/bin/python -m unittest discover -s tests   # 110 tests
+  cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py f1_results.py
+.venv/bin/python -m unittest discover -s tests   # 140+ tests
 npm run build
 
 env -u no_proxy -u NO_PROXY PORT=4321 .venv/bin/python server.py &
@@ -63,13 +68,16 @@ curl -s http://127.0.0.1:4321/health
 curl -s "http://127.0.0.1:4321/api/schedule?days=7&past=3&view=dashboard" | head -c 300
 curl -s "http://127.0.0.1:4321/api/schedule?start=2026-11-05&days=1" | head -c 300
 curl -s "http://127.0.0.1:4321/api/standings?sport=nba" | head -c 300
+curl -s "http://127.0.0.1:4321/api/f1/season?year=2026" | head -c 300
+curl -s "http://127.0.0.1:4321/api/match-detail?sport=f1&id=f1-600057427-race" | head -c 300
 curl -sI "http://127.0.0.1:4321/api/logo/nba/phi.png"
 ```
 
 手工/截图验收要点：`/` 7 个日期 tab 默认今天、昨天能看赛果、walkover 显示
-「不战而胜/W/O」；`/standings` 两联盟 30 行、分区线与图例；详情弹窗 NBA 球员
-表/网球资料；队标请求全部走 `/api/logo`；浅深主题、390px 无横向溢出；控制台
-无报错。
+「不战而胜/W/O」；`/standings` 西部左/东部右、两联盟各 15 行、分区线与图例；
+`/f1` 25 站、session chips 可打开赛果、积分榜；详情弹窗 NBA 球员表/网球资料/
+F1 分类表；队标请求全部走 `/api/logo`；浅深主题、390px 无横向溢出；控制台无
+报错。运动列表只有 NBA / 网球 / F1（MLB 已移除，不要再加回来）。
 
 ## Production Deploy
 

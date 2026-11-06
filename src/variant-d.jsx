@@ -45,7 +45,7 @@ import {
 
 const DetailPanel = React.lazy(() => import('./detail-panel.jsx'));
 
-const SPORT_KEYS = ['nba', 'mlb', 'tennis', 'f1'];
+const SPORT_KEYS = ['nba', 'tennis', 'f1'];
 const VIEW_STATE_KEY = 'sportsBoard.viewState.v2';
 const WINDOW_DAYS = 7;
 const PAST_DAYS = 3;
@@ -118,7 +118,9 @@ export default function VariantD() {
   const [lastFetchAt, setLastFetchAt] = useState(null);
 
   const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const initialSport = urlParams?.get('sport') || initial.sport || (initial.sports?.[0] || 'all');
+  const requestedSport = urlParams?.get('sport') || initial.sport || (initial.sports?.[0] || 'all');
+  // Unknown/stale sport values (e.g. a sport removed from the catalog) fall back to "all".
+  const initialSport = requestedSport === 'all' || SPORT_KEYS.includes(requestedSport) ? requestedSport : 'all';
   const initialStatus = urlParams?.get('status') || initial.status || (initial.statuses?.[0] || 'all');
   const initialMode = urlParams?.get('mode') || initial.viewMode || 'grid';
   const initialQuery = urlParams?.get('q') || '';
@@ -524,6 +526,25 @@ export default function VariantD() {
                 <rect x="7" y="10" width="2" height="2" />
                 <rect x="4" y="12" width="8" height="2" />
                 <rect x="3" y="14" width="10" height="1" />
+              </svg>
+            </a>
+
+            {/* F1 Season Page Link */}
+            <a
+              className="sb-icon-btn sb-page-link"
+              href="/f1"
+              title="F1 赛季"
+              aria-label="F1 赛季"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
+                <rect x="1" y="2" width="4" height="4" />
+                <rect x="7" y="2" width="4" height="4" />
+                <rect x="13" y="2" width="2" height="2" />
+                <rect x="4" y="6" width="4" height="4" />
+                <rect x="10" y="6" width="4" height="4" />
+                <rect x="1" y="10" width="4" height="4" />
+                <rect x="7" y="10" width="4" height="4" />
+                <rect x="13" y="10" width="2" height="4" />
               </svg>
             </a>
 
@@ -1148,7 +1169,7 @@ function TennisTwoRowBody({ event }) {
   );
 }
 
-// Golden Two-Row Team Sports Scoreboard (NBA / MLB)
+// Golden Two-Row Team Sports Scoreboard (NBA)
 function TeamTwoRowBody({ event }) {
   const hasScores = eventHasScore(event);
   const isFinal = event.status === 'final';

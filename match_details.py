@@ -20,7 +20,7 @@ DETAIL_TTL = {
     "final": 21600,
     "upcoming": 600,
 }
-SUPPORTED_SPORTS = ("nba", "tennis")
+SUPPORTED_SPORTS = ("nba", "tennis", "f1")
 TENNIS_LEAGUES = ("atp", "wta")
 INCH_TO_CM = 2.54
 LB_TO_KG = 0.45359237
@@ -70,6 +70,8 @@ class MatchDetailError(Exception):
 
 def get_match_detail(*, sport: str, event_id: str, league: str = "atp") -> dict[str, Any]:
     sport, event_id, league, tournament_id, competition_id = _validate_request(sport, event_id, league)
+    if sport == "f1":
+        return _delegate_f1_detail(event_id)
     cache_key = _cache_key(sport, event_id, league)
     cached = _cache_get(cache_key)
     if cached:
@@ -133,13 +135,19 @@ def _validate_request(
     event_id = str(event_id or "").strip()
     league = str(league or "atp").strip().lower()
     if sport not in SUPPORTED_SPORTS:
-        raise ValueError("sport must be one of: nba, tennis")
+        raise ValueError("sport must be one of: nba, tennis, f1")
     if not event_id:
         raise ValueError("id is required")
     if sport == "nba":
         raw_id = event_id[len("nba-"):] if event_id.startswith("nba-") else ""
         if not raw_id:
             raise ValueError("id must look like nba-<eventId>")
+        return sport, event_id, league, None, None
+
+    if sport == "f1":
+        from f1_results import parse_f1_detail_id
+
+        parse_f1_detail_id(event_id)
         return sport, event_id, league, None, None
 
     if not event_id.startswith("tennis-"):
@@ -150,6 +158,15 @@ def _validate_request(
     if league not in TENNIS_LEAGUES:
         raise ValueError("league must be one of: atp, wta")
     return sport, event_id, league, tournament_id, competition_id
+
+
+def _delegate_f1_detail(event_id: str) -> dict[str, Any]:
+    from f1_results import F1ResultsError, get_f1_detail
+
+    try:
+        return get_f1_detail(event_id)
+    except F1ResultsError as exc:
+        raise MatchDetailError(str(exc)) from exc
 
 
 def _http_client() -> httpx.Client:

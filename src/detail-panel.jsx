@@ -35,9 +35,11 @@ function DetailPanel({ event, onClose }) {
       : event.time;
   const timeEyebrow = isLive ? '当前' : isFinal ? '完赛时间' : '开赛';
 
-  // Match detail (NBA box score / tennis player profiles) is only available
-  // for these sports; MLB & F1 keep the modal exactly as before.
-  const supportsMatchDetail = event.sport === 'nba' || event.sport === 'tennis';
+  // Match detail is available for NBA box scores, tennis player profiles and
+  // F1 session results (only when the event id is a f1 session id).
+  const f1SessionIdPattern = /^f1-\d+-(fp1|fp2|fp3|sprintQualy|sprintRace|qualy|race)$/;
+  const isF1Detail = event.sport === 'f1' && f1SessionIdPattern.test(String(event.id || ''));
+  const supportsMatchDetail = event.sport === 'nba' || event.sport === 'tennis' || isF1Detail;
   const [matchDetail, setMatchDetail] = React.useState(null);
   const [matchDetailState, setMatchDetailState] = React.useState('idle');
 
@@ -81,7 +83,7 @@ function DetailPanel({ event, onClose }) {
     };
 
     load(false);
-    if (event.status === 'live') {
+    if (event.sport === 'nba' && event.status === 'live') {
       timer = setInterval(() => load(true), 20000);
     }
     return () => {
@@ -163,7 +165,13 @@ function DetailPanel({ event, onClose }) {
         </div>
 
         <div className="vd-dp-body">
-          {event.sport === 'f1' ? <DetailF1 event={event} color={color} />
+          {event.sport === 'f1' ? (
+            <DetailF1
+              event={event}
+              color={color}
+              summaryLaps={matchDetail?.summary?.laps}
+            />
+          )
             : event.sport === 'tennis' ? <DetailTennis event={event} color={color} />
             : <DetailMatchup event={event} color={color} />}
         </div>
@@ -200,6 +208,120 @@ function DetailRow({ label, value }) {
 // Match detail blocks: NBA player box score / tennis player profile
 // (CONTRACT F4)
 // -------------------------------------------------------------
+const F1_RACE_SESSIONS = new Set(['race', 'sprintRace']);
+
+function f1TimeOrGap(row, isRaceLike, raceLaps, isRetired) {
+  // "时间或差距": race winner shows total time, the rest their gap; practice /
+  // qualifying sessions show the fastest lap (or gap when the time is missing).
+  if (!isRaceLike) return row?.time || row?.gap || '—';
+  if (isRetired) return '—';
+  if (Number(row?.position) === 1) return row?.time || row?.gap || '—';
+  if (row?.gap) return row.gap;
+  // Classified drivers that finished laps down have no gap from ESPN; show the
+  // lap difference against the winner instead of a misleading "—".
+  const laps = Number(row?.laps);
+  const winnerLaps = Number(raceLaps);
+  if (Number.isFinite(laps) && Number.isFinite(winnerLaps) && laps < winnerLaps) {
+    return `+${winnerLaps - laps} 圈`;
+  }
+  return row?.time || '—';
+}
+
+const F1_RETIRED_PATTERN = /retir|dnf|accident|collision|withdrawn|disqualif/i;
+
+function F1DetailResults({ detail, event }) {
+  const session = detail.session || {};
+  const summary = detail.summary || {};
+  const results = Array.isArray(detail.results) ? detail.results : [];
+  const status = detail.status || session.status || event?.status || null;
+
+  if (status === 'upcoming') {
+    return (
+      <section className="vd-dp-f1-results">
+        <div className="vd-dp-f1-results-note">
+          比赛尚未开始 · {formatUpcomingLabel(event)}
+        </div>
+      </section>
+    );
+  }
+  if (status === 'live') {
+    return (
+      <section className="vd-dp-f1-results">
+        <div className="vd-dp-f1-results-note">
+          进行中{session.label ? ` · ${session.label}` : ''}
+        </div>
+      </section>
+    );
+  }
+  if (results.length === 0) {
+    return (
+      <section className="vd-dp-f1-results">
+        <div className="vd-dp-stats-error">暂无赛果数据</div>
+      </section>
+    );
+  }
+
+  const isRaceLike = F1_RACE_SESSIONS.has(session.key);
+  const winnerLaps = Number(summary.laps)
+    || (results.find((row) => Number(row?.position) === 1)?.laps)
+    || null;
+  const summaryBits = [
+    session.label,
+    summary.laps ? `${summary.laps} 圈` : null,
+    summary.winner ? `冠军 ${summary.winner}` : null,
+    summary.winnerTeam || null,
+  ].filter(Boolean);
+
+  return (
+    <section className="vd-dp-f1-results">
+      <div className="vd-dp-f1-results-head">
+        <span className="vd-eyebrow">{session.label || '比赛结果'}</span>
+        {summaryBits.length > 0 && (
+          <span className="vd-dp-f1-results-summary">{summaryBits.join(' · ')}</span>
+        )}
+      </div>
+      <table className="vd-dp-f1-result-table">
+        <thead>
+          <tr>
+            <th>名次</th>
+            <th>车手</th>
+            <th>车队</th>
+            <th>圈数</th>
+            <th>{isRaceLike ? '时间/差距' : '最快圈/差距'}</th>
+            {isRaceLike && <th>积分</th>}
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          {results.map((row, index) => {
+            const position = Number(row?.position);
+            const isPodium = Number.isFinite(position) && position >= 1 && position <= 3;
+            const isRetired = F1_RETIRED_PATTERN.test(String(row?.status || ''));
+            return (
+              <tr
+                key={`${position || index}-${row?.driver || row?.shortName || ''}`}
+                data-podium={isPodium ? 'true' : undefined}
+                data-retired={isRetired ? 'true' : undefined}
+              >
+                <td>{Number.isFinite(position) && position > 0 ? position : '—'}</td>
+                <td>
+                  <span className="vd-dp-f1-result-driver">{row?.driver || row?.shortName || '待定'}</span>
+                  {row?.number && <span className="vd-dp-f1-result-number">#{row.number}</span>}
+                </td>
+                <td>{row?.team || '—'}</td>
+                <td>{row?.laps ?? '—'}</td>
+                <td>{f1TimeOrGap(row, isRaceLike, winnerLaps, isRetired)}</td>
+                {isRaceLike && <td>{row?.points ?? '—'}</td>}
+                <td>{row?.status || '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 const DASH = '—';
 
 function tennisLeagueParam(event) {
@@ -219,10 +341,12 @@ function formatStatValue(value) {
 
 function MatchDetailBlock({ event, supportsDetail, state, detail }) {
   if (!supportsDetail) return null;
+  const isF1 = event.sport === 'f1';
+  const sectionClass = isF1 ? 'vd-dp-f1-results' : 'vd-dp-stats';
 
-  if (state === 'error') {
+  if (state === 'error' || (state === 'success' && !detail)) {
     return (
-      <section className="vd-dp-stats">
+      <section className={sectionClass}>
         <div className="vd-dp-stats-error">详细数据暂不可用</div>
       </section>
     );
@@ -230,7 +354,7 @@ function MatchDetailBlock({ event, supportsDetail, state, detail }) {
 
   if (state === 'loading' || state === 'idle') {
     return (
-      <section className="vd-dp-stats">
+      <section className={sectionClass}>
         <div className="vd-dp-stats-loading">正在调取详细数据…</div>
       </section>
     );
@@ -238,10 +362,14 @@ function MatchDetailBlock({ event, supportsDetail, state, detail }) {
 
   if (!detail) {
     return (
-      <section className="vd-dp-stats">
+      <section className={sectionClass}>
         <div className="vd-dp-stats-error">详细数据暂不可用</div>
       </section>
     );
+  }
+
+  if (isF1) {
+    return <F1DetailResults detail={detail} event={event} />;
   }
 
   const data = detail.data || {};
@@ -709,7 +837,11 @@ function DetailTennis({ event, color }) {
   );
 }
 
-function DetailF1({ event, color }) {
+function DetailF1({ event, color, summaryLaps }) {
+  // Prefer the live session summary from /api/match-detail; fall back to the
+  // schedule event. Never invent a lap count when neither is known.
+  const laps = Number(summaryLaps) || Number(event.laps) || null;
+  const metaBits = [event.circuitLen, laps ? `${laps} 圈` : null].filter(Boolean);
   return (
     <div className="vd-dp-f1">
       <div className="vd-dp-f1-track-art" aria-hidden="true">
@@ -717,11 +849,16 @@ function DetailF1({ event, color }) {
       </div>
       <div className="vd-dp-f1-circuit">{event.circuit}</div>
       <div className="vd-dp-f1-stage">{event.stage}</div>
-      <div className="vd-dp-f1-meta">
-        <span>{event.circuitLen}</span>
-        <span>·</span>
-        <span>{event.laps || 66} 圈</span>
-      </div>
+      {metaBits.length > 0 && (
+        <div className="vd-dp-f1-meta">
+          {metaBits.map((bit, index) => (
+            <React.Fragment key={bit}>
+              {index > 0 && <span>·</span>}
+              <span>{bit}</span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

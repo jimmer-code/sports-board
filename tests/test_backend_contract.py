@@ -690,7 +690,12 @@ class EspnF1NormalizationTests(unittest.TestCase):
         }
         legacy_events = _normalize_f1_events(legacy_raw, date(2026, 11, 1), date(2026, 11, 10), TZ)
         self.assertTrue(legacy_events)
-        self.assertEqual(set(self.events[0]), set(legacy_events[0]))
+        # Legacy fields stay untouched; the ESPN path adds session/result metadata.
+        self.assertTrue(set(legacy_events[0]).issubset(set(self.events[0])))
+        self.assertTrue({
+            "f1EventId", "sessionKey", "sessionAbbr", "round",
+            "winner", "podium", "resultsAvailable",
+        }.issubset(set(self.events[0])))
 
     def test_sao_paulo_session_shape(self) -> None:
         fp1 = self.by_id["f1-600057448-fp1"]
