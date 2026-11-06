@@ -11,7 +11,6 @@ import {
   formatTeamSub,
   TeamLogo,
   cachedLogoUrl,
-  F1TrackVisual,
   formatTennisPlayerSub,
   tennisPlayerNamePair,
   FlagIcon,
@@ -170,6 +169,8 @@ function DetailPanel({ event, onClose }) {
               event={event}
               color={color}
               summaryLaps={matchDetail?.summary?.laps}
+              summary={matchDetail?.summary}
+              results={matchDetail?.results}
             />
           )
             : event.sport === 'tennis' ? <DetailTennis event={event} color={color} />
@@ -837,22 +838,34 @@ function DetailTennis({ event, color }) {
   );
 }
 
-function DetailF1({ event, color, summaryLaps }) {
+function DetailF1({ event, color, summaryLaps, summary, results }) {
   // Prefer the live session summary from /api/match-detail; fall back to the
   // schedule event. Never invent a lap count when neither is known.
   const laps = Number(summaryLaps) || Number(event.laps) || null;
-  const metaBits = [event.circuitLen, laps ? `${laps} 圈` : null].filter(Boolean);
+  const hasResults = Array.isArray(results) && results.length > 0;
+  const roundLabel = String(event.stage || '').split('·')[0].trim();
+  const winner = summary?.winner || null;
+  const winnerTeam = summary?.winnerTeam || null;
+  const metaBits = (
+    hasResults
+      ? [
+        event.circuit,
+        roundLabel || event.stage,
+        laps ? `${laps} 圈` : null,
+        winner ? `冠军 ${winner}` : null,
+        winnerTeam,
+      ]
+      : [event.circuit, event.stage, laps ? `${laps} 圈` : null]
+  ).filter(Boolean);
   return (
     <div className="vd-dp-f1">
-      <div className="vd-dp-f1-track-art" aria-hidden="true">
-        <F1TrackVisual color={color} />
-      </div>
-      <div className="vd-dp-f1-circuit">{event.circuit}</div>
-      <div className="vd-dp-f1-stage">{event.stage}</div>
+      {/* Keep the modal compact: the big track artwork is dropped once results
+          exist (and for pre-race/live states) so the classification table fits
+          in the first screen. */}
       {metaBits.length > 0 && (
         <div className="vd-dp-f1-meta">
           {metaBits.map((bit, index) => (
-            <React.Fragment key={bit}>
+            <React.Fragment key={`${index}-${bit}`}>
               {index > 0 && <span>·</span>}
               <span>{bit}</span>
             </React.Fragment>
