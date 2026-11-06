@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { displayTeamName, formatTime } from './shared-helpers.jsx';
+import { cachedLogoUrl, displayTeamName, formatTime } from './shared-helpers.jsx';
 import { PixelTennisBallIcon, ThemeSwitcher } from './variant-d.jsx';
 
 const POLL_INTERVAL_MS = 300_000;
@@ -156,7 +156,7 @@ function StandingsTable({ conference }) {
                     {team?.logo && (
                       <img
                         className="sb-standings-team-logo"
-                        src={team.logo}
+                        src={cachedLogoUrl(team.logo)}
                         alt=""
                         loading="lazy"
                         onError={(e) => { e.currentTarget.style.display = 'none'; }}

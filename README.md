@@ -96,6 +96,18 @@ differential and more), with the season detected automatically (e.g.
 `2026-27`) and a 10-minute cache. The frontend page lives at `/standings`
 (linked from the trophy icon in the schedule header).
 
+### Team logos
+
+```bash
+curl -I "http://127.0.0.1:4311/api/logo/nba/phi.png"
+```
+
+Team logos are proxied through the app and disk-cached under
+`cache/logos/{sport}/{abbr}.png` (NBA/MLB/NHL), served with
+`Cache-Control: public, max-age=31536000, immutable`. On startup a background
+thread warms the full logo set from ESPN and only downloads missing files, so
+the browser loads logos from the same origin instead of the (slow) ESPN CDN.
+
 ## Data Sources
 
 - NBA, MLB, NHL, tennis, and F1 use ESPN JSON scoreboard endpoints.

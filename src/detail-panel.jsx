@@ -10,6 +10,7 @@ import {
   displayTeamCode,
   formatTeamSub,
   TeamLogo,
+  cachedLogoUrl,
   F1TrackVisual,
   formatTennisPlayerSub,
   tennisPlayerNamePair,
@@ -312,7 +313,7 @@ function NbaDetailStats({ teams, leaders }) {
                 {team?.logo && (
                   <img
                     className="vd-dp-stats-team-logo"
-                    src={team.logo}
+                    src={cachedLogoUrl(team.logo)}
                     alt=""
                     onError={(e) => { e.currentTarget.style.display = 'none'; }}
                   />

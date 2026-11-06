@@ -221,6 +221,20 @@ function FlagIcon({ country, size = 14, className = '', style = {} }) {
   );
 }
 
+// ESPN team logos are served from a US CDN; route them through our own disk
+// cache proxy so pages don't re-download 20-30 icons per visit.
+// Matches /i/teamlogos/{sport}/500/{abbr}.png and the /500/scoreboard/{abbr}.png
+// variant used by the ESPN scoreboard feeds. Anything else is returned as-is.
+const ESPN_TEAM_LOGO_PATTERN = /^https?:\/\/a\.espncdn\.com\/i\/teamlogos\/(nba|mlb|nhl)\/500\/(?:scoreboard\/)?([a-z0-9]{2,5})\.png(?:\?.*)?$/i;
+
+function cachedLogoUrl(url) {
+  if (!url) return url;
+  const raw = String(url).trim();
+  const match = ESPN_TEAM_LOGO_PATTERN.exec(raw);
+  if (!match) return url;
+  return `/api/logo/${match[1].toLowerCase()}/${match[2].toLowerCase()}.png`;
+}
+
 function TeamLogo({ team, className, color, style: customStyle }) {
   const label = displayTeamName(team);
   const code = team?.code || '';
@@ -232,7 +246,7 @@ function TeamLogo({ team, className, color, style: customStyle }) {
     return (
       <span className={className} style={style}>
         <img
-          src={logo}
+          src={cachedLogoUrl(logo)}
           alt={`${label} 标志`}
           onError={() => setFailedLogo(logo)}
         />
@@ -1284,6 +1298,7 @@ export {
   ArrowIcon,
   F1TrackVisual,
   TeamLogo,
+  cachedLogoUrl,
   COUNTRY_CODE_ZH,
   COUNTRY_NAME_ZH,
   MONTH_LABELS,

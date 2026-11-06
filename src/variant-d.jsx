@@ -108,6 +108,9 @@ export default function VariantD() {
   const initialRef = useRef(readStoredState());
   const initial = initialRef.current;
   const dateFlowRef = useRef(null);
+  // Set once the first payload has picked the initial date tab; later polling
+  // refreshes must not override a day the user picked manually.
+  const initializedDayRef = useRef(false);
 
   const [scheduleData, setScheduleData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -156,6 +159,28 @@ export default function VariantD() {
         throw new Error(data.message || `HTTP ${resp.status}`);
       }
       setScheduleData(data);
+      // First successful load: choose the default tab in the same render batch
+      // as the data, so the first paint is already "today" (or the ?start=
+      // deep link) instead of flashing the first day of the 7-day window.
+      if (!initializedDayRef.current) {
+        const windowDays = Array.isArray(data?.days) ? data.days : [];
+        if (windowDays.length > 0) {
+          const linkedIdx = initialDayKey
+            ? windowDays.findIndex((d) => d && d.key === initialDayKey)
+            : -1;
+          const todayIdx = windowDays.findIndex((d) => d && d.today === true);
+          const labelIdx = todayIdx >= 0 ? -1 : windowDays.findIndex((d) => d && d.label === '今天');
+          const targetIdx = linkedIdx >= 0
+            ? linkedIdx
+            : todayIdx >= 0 ? todayIdx : labelIdx >= 0 ? labelIdx : 0;
+          const targetDay = windowDays[targetIdx];
+          if (targetDay) {
+            setActiveDay(targetIdx);
+            setActiveDayKey(targetDay.key || null);
+            initializedDayRef.current = true;
+          }
+        }
+      }
       setLastFetchAt(new Date().toISOString());
     } catch (err) {
       setError({
@@ -165,7 +190,7 @@ export default function VariantD() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [deepLinkStartKey]);
+  }, [deepLinkStartKey, initialDayKey]);
 
   useEffect(() => {
     fetchSchedule();

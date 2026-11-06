@@ -1,10 +1,11 @@
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, jsonify, redirect, request, send_from_directory
+from flask import Flask, jsonify, redirect, request, send_file, send_from_directory
 
 
 DEFAULT_SPORTS = ("nba", "mlb", "tennis", "f1")
@@ -36,6 +37,28 @@ def _load_local_env() -> None:
 _load_local_env()
 
 app = Flask(__name__, static_folder=None)
+
+
+def _logo_warmer_enabled() -> bool:
+    if os.environ.get("SPORTSBOARD_LOGO_WARM", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return False
+    # Tests import this module; never start background downloads from a test run.
+    if "unittest" in sys.modules or "pytest" in sys.modules:
+        return False
+    return True
+
+
+def _start_logo_warmer() -> None:
+    try:
+        from logo_cache import start_warm_thread
+
+        start_warm_thread()
+    except Exception as exc:  # warming is best-effort and must not break startup
+        print(f"[logo-cache] warm thread failed to start: {exc}", flush=True)
+
+
+if _logo_warmer_enabled():
+    _start_logo_warmer()
 
 
 @app.route("/")
@@ -141,6 +164,21 @@ def api_standings():
     return jsonify(result)
 
 
+@app.route("/api/logo/<sport>/<abbr>.png")
+def api_logo(sport: str, abbr: str):
+    from logo_cache import LOGO_CACHE_CONTROL, LOGO_MAX_AGE, LogoFetchError, get_logo_file
+
+    try:
+        path = get_logo_file(sport, abbr)
+    except ValueError as exc:
+        return _no_store_error(str(exc), 400)
+    except LogoFetchError as exc:
+        return _no_store_error(str(exc), 404)
+    response = send_file(str(path), mimetype="image/png", conditional=True, max_age=LOGO_MAX_AGE)
+    response.headers["Cache-Control"] = LOGO_CACHE_CONTROL
+    return response
+
+
 @app.route("/<path:filename>")
 def static_files(filename):
     response = send_from_directory(DIST_DIR, filename)
@@ -171,6 +209,12 @@ def _error(message: str, status: int):
         "httpStatus": status,
         "retryAfterMs": 30000,
     }), status
+
+
+def _no_store_error(message: str, status: int):
+    response, status_code = _error(message, status)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status_code
 
 
 if __name__ == "__main__":
