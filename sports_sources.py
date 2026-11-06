@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -22,9 +22,14 @@ CACHE_GRACE_PERIOD = 600
 CACHE_TTL = {
     "live": 30,
     "upcoming": 300,
+    "past": 1800,
+    "tennis_snapshot": 600,
     "f1_calendar": 3600 * 6,
 }
-ESPN_CACHE_VERSION = "espn_v10"
+ESPN_CACHE_VERSION = "espn_v11"
+ESPN_TIMEZONE = "America/New_York"
+MAX_PAST_DAYS = 6
+RETRY_SLEEP_SECONDS = 0.35
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "SportsBoard/1.0 (+local dashboard)"
@@ -50,6 +55,43 @@ WEEKDAYS_ZH = ["星期一", "星期二", "星期三", "星期四", "星期五", 
 STATUS_RANK = {"live": 0, "upcoming": 1, "final": 2}
 LIVE_STATUS_NAMES = {"STATUS_IN_PROGRESS", "STATUS_HALFTIME", "STATUS_END_OF_PERIOD"}
 FINAL_STATUS_NAMES = {"STATUS_FINAL", "STATUS_FULL_TIME", "STATUS_FINAL_PEN"}
+NON_TERMINAL_STATUS_NAMES = {
+    "STATUS_POSTPONED",
+    "STATUS_CANCELED",
+    "STATUS_CANCELLED",
+    "STATUS_SUSPENDED",
+    "STATUS_DELAYED",
+}
+OUTCOME_STATUS_NAMES = {
+    "STATUS_WALKOVER": "walkover",
+    "STATUS_RETIRED": "retired",
+    "STATUS_DEFAULTED": "defaulted",
+    "STATUS_POSTPONED": "postponed",
+    "STATUS_CANCELED": "canceled",
+    "STATUS_CANCELLED": "canceled",
+    "STATUS_SUSPENDED": "suspended",
+    "STATUS_DELAYED": "delayed",
+}
+OUTCOME_TEXT_MARKERS = (
+    ("walkover", "walkover"),
+    ("w/o", "walkover"),
+    ("retired", "retired"),
+    ("retire", "retired"),
+    ("default", "defaulted"),
+    ("postpon", "postponed"),
+    ("cancel", "canceled"),
+    ("suspend", "suspended"),
+    ("delay", "delayed"),
+)
+ESPN_F1_SESSION_KEYS = {
+    "FP1": ("fp1", "自由练习 1"),
+    "FP2": ("fp2", "自由练习 2"),
+    "FP3": ("fp3", "自由练习 3"),
+    "Qual": ("qualy", "排位赛"),
+    "Race": ("race", "正赛"),
+    "SR": ("sprintRace", "冲刺赛"),
+    "SS": ("sprintQualy", "冲刺排位"),
+}
 HERO_IMPORTANCE_THRESHOLD = 70
 
 
@@ -58,8 +100,9 @@ def fetch_schedule(
     days: int = 3,
     timezone_name: str = "Asia/Shanghai",
     sports: list[str] | None = None,
+    past: int = 0,
 ) -> dict[str, Any]:
-    normalized = normalize_schedule_request(start, days, timezone_name, sports)
+    normalized = normalize_schedule_request(start, days, timezone_name, sports, past)
     days = int(normalized["days"])
     timezone_name = normalized["timezone"]
     tz = ZoneInfo(timezone_name)
@@ -146,6 +189,7 @@ def fetch_schedule(
             "start": normalized["start"],
             "days": days,
             "tz": timezone_name,
+            "past": normalized["past"],
         },
         "dayCount": days,
         "days": day_meta,
@@ -162,10 +206,14 @@ def normalize_schedule_request(
     days: int = 3,
     timezone_name: str = "Asia/Shanghai",
     sports: list[str] | tuple[str, ...] | None = None,
+    past: int = 0,
 ) -> dict[str, Any]:
     tz = ZoneInfo(timezone_name)
     slate_today = _sports_slate_date(datetime.now(tz))
+    past_days = _parse_past_days(past)
     start_date = _parse_start_date(start, slate_today)
+    if not start and past_days:
+        start_date = slate_today - timedelta(days=past_days)
     normalized_sports = []
     seen: set[str] = set()
     for sport in sports or DEFAULT_SPORTS:
@@ -178,7 +226,18 @@ def normalize_schedule_request(
         "days": int(days),
         "timezone": timezone_name,
         "sports": normalized_sports,
+        "past": past_days,
     }
+
+
+def _parse_past_days(past: Any) -> int:
+    try:
+        past_days = int(past)
+    except (TypeError, ValueError):
+        raise ValueError("past must be an integer between 0 and 6") from None
+    if past_days < 0 or past_days > MAX_PAST_DAYS:
+        raise ValueError("past must be an integer between 0 and 6")
+    return past_days
 
 
 def _fetch_requested_sport(
@@ -214,15 +273,18 @@ def _fetch_espn_sport(
     stale_count = 0
     error_messages: list[str] = []
 
+    if sport == "tennis":
+        return _fetch_espn_tennis(sport, start_date, end_date, tz, client)
+
     queries: list[tuple[str, str, date]] = []
     for sport_name, league in ESPN_ENDPOINTS[sport]:
-        for query_date in _inclusive_dates(start_date - timedelta(days=1), end_date + timedelta(days=1)):
+        for query_date in _espn_query_dates(start_date, end_date, tz):
             queries.append((sport_name, league, query_date))
 
     day_results: dict[int, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(len(queries), ESPN_DAY_FETCH_WORKERS) or 1) as executor:
         futures = {
-            executor.submit(_fetch_espn_day_for_worker, sport, sport_name, league, query_date, tz): (index, league, query_date)
+            executor.submit(_fetch_espn_day, sport, sport_name, league, query_date, tz, client): (index, league, query_date)
             for index, (sport_name, league, query_date) in enumerate(queries)
         }
         for future in as_completed(futures):
@@ -268,17 +330,6 @@ def _fetch_espn_sport(
     }
 
 
-def _fetch_espn_day_for_worker(
-    sport: str,
-    sport_name: str,
-    league: str,
-    query_date: date,
-    tz: ZoneInfo,
-) -> dict[str, Any]:
-    with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
-        return _fetch_espn_day(sport, sport_name, league, query_date, tz, client)
-
-
 def _fetch_espn_day(
     sport: str,
     sport_name: str,
@@ -304,7 +355,7 @@ def _fetch_espn_day(
             events = _normalize_tennis_events(raw, league, tz)
         else:
             events = [_normalize_match_event(item, sport, raw, tz) for item in raw.get("events", [])]
-        ttl = CACHE_TTL["live"] if any(item["status"] == "live" for item in events) else CACHE_TTL["upcoming"]
+        ttl = _espn_day_ttl(query_date, events, datetime.now(tz).date())
         fetched_at = datetime.now(timezone.utc).isoformat()
         _cache_set(cache_key, events, ttl=ttl, fetched_at=fetched_at)
         status = "ok" if events else "empty"
@@ -330,7 +381,375 @@ def _fetch_espn_day(
         }
 
 
+def _fetch_espn_tennis(
+    sport: str,
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+    client: httpx.Client,
+) -> dict[str, Any]:
+    """ESPN tennis scoreboards ignore the dates parameter and return the whole
+    current tournament either way, so fetch each tour once as a snapshot and
+    cache the normalized result instead of re-downloading it per day."""
+    all_events: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    fetched_at: str | None = None
+    ok_count = 0
+    stale_count = 0
+    error_messages: list[str] = []
+
+    for sport_name, league in ESPN_ENDPOINTS[sport]:
+        result = _fetch_tennis_league(sport_name, league, start_date, end_date, tz, client)
+        source = result["source"]
+        if source["status"] in {"ok", "empty"}:
+            ok_count += 1
+            fetched_at = source.get("fetchedAt") or fetched_at
+        elif source["status"] == "stale":
+            stale_count += 1
+            fetched_at = source.get("fetchedAt") or fetched_at
+            warnings.append(f"tennis:{league} using stale snapshot: {source.get('message', '')}")
+        else:
+            error_messages.append(f"tennis {league}: {source.get('message', 'failed')}")
+        warnings.extend(result["warnings"])
+        all_events.extend(result["events"])
+
+    if ok_count:
+        status = "ok"
+        message = None
+    elif stale_count:
+        status = "stale"
+        message = "served from stale cache"
+    else:
+        status = "error"
+        message = "; ".join(error_messages) or "ESPN tennis source failed"
+
+    return {
+        "events": all_events,
+        "warnings": warnings,
+        "source": _source_info("espn-api", status, message, fetched_at=fetched_at),
+    }
+
+
+def _fetch_tennis_league(
+    sport_name: str,
+    league: str,
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+    client: httpx.Client,
+) -> dict[str, Any]:
+    cache_key = f"{ESPN_CACHE_VERSION}_tennis_{league}_snapshot_{tz.key}"
+    cached = _cache_get(cache_key)
+    if cached and _cache_age(cached) <= cached.get("ttl", CACHE_TTL["tennis_snapshot"]):
+        return {
+            "events": _tennis_window_events(cached.get("data") or [], start_date, end_date),
+            "warnings": [],
+            "source": _source_info("espn-api-cache", "ok", fetched_at=cached.get("fetchedAt")),
+        }
+
+    url = f"{ESPN_BASE_URL}/{sport_name}/{league}/scoreboard"
+    failure: Exception | None = None
+    try:
+        raw = _get_json(client, url)
+        if not raw.get("events"):
+            raise ValueError("empty events[] in ESPN tennis response")
+        events = _normalize_tennis_events(raw, league, tz)
+        ttl = CACHE_TTL["live"] if any(item["status"] == "live" for item in events) else CACHE_TTL["tennis_snapshot"]
+        fetched_at = datetime.now(timezone.utc).isoformat()
+        _cache_set(cache_key, events, ttl=ttl, fetched_at=fetched_at)
+        return {
+            "events": _tennis_window_events(events, start_date, end_date),
+            "warnings": [],
+            "source": _source_info("espn-api", "ok", fetched_at=fetched_at),
+        }
+    except Exception as exc:
+        failure = exc
+
+    # Snapshot failed or came back empty: fall back to the per-day endpoint so
+    # an ESPN quirk doesn't drop tennis from the board entirely.
+    fallback_events = _fetch_tennis_days(sport_name, league, start_date, end_date, tz, client)
+    if fallback_events:
+        warning = f"tennis:{league} snapshot fallback to per-day fetch"
+        if failure is not None:
+            warning = f"{warning} ({failure})"
+        return {
+            "events": fallback_events,
+            "warnings": [warning],
+            "source": _source_info("espn-api", "ok", fetched_at=datetime.now(timezone.utc).isoformat()),
+        }
+
+    stale = _cache_get(cache_key)
+    if stale and _cache_age(stale) <= CACHE_GRACE_PERIOD:
+        message = str(failure) if failure is not None else "empty snapshot"
+        return {
+            "events": _tennis_window_events(stale.get("data") or [], start_date, end_date),
+            "warnings": [],
+            "source": _source_info("espn-api-cache", "stale", message, fetched_at=stale.get("fetchedAt")),
+        }
+    if failure is not None:
+        return {
+            "events": [],
+            "warnings": [],
+            "source": _source_info("espn-api", "error", str(failure)),
+        }
+    return {
+        "events": [],
+        "warnings": [],
+        "source": _source_info("espn-api", "empty", fetched_at=datetime.now(timezone.utc).isoformat()),
+    }
+
+
+def _fetch_tennis_days(
+    sport_name: str,
+    league: str,
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+    client: httpx.Client,
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for query_date in _inclusive_dates(start_date, end_date):
+        result = _fetch_espn_day("tennis", sport_name, league, query_date, tz, client)
+        events.extend(result["events"])
+    return events
+
+
+def _tennis_window_events(
+    events: list[dict[str, Any]],
+    start_date: date,
+    end_date: date,
+) -> list[dict[str, Any]]:
+    lower = start_date - timedelta(days=1)
+    upper = end_date + timedelta(days=1)
+    result: list[dict[str, Any]] = []
+    for event in events:
+        try:
+            event_date = date.fromisoformat(str(event.get("dateKey")))
+        except (TypeError, ValueError):
+            continue
+        if lower <= event_date <= upper:
+            result.append(event)
+    return result
+
+
+def _espn_query_dates(start_date: date, end_date: date, tz: ZoneInfo) -> list[date]:
+    """Map the local day window onto the America/New_York dates that ESPN's
+    scoreboard endpoint uses, instead of padding both ends blindly."""
+    espn_tz = ZoneInfo(ESPN_TIMEZONE)
+    window_start = datetime.combine(start_date, dt_time(0, 0, 0), tzinfo=tz).astimezone(espn_tz)
+    window_end = datetime.combine(end_date, dt_time(23, 59, 59), tzinfo=tz).astimezone(espn_tz)
+    return _inclusive_dates(window_start.date(), window_end.date())
+
+
+def _espn_day_ttl(query_date: date, events: list[dict[str, Any]], today: date) -> int:
+    if any(event.get("status") == "live" for event in events):
+        return CACHE_TTL["live"]
+    if query_date < today:
+        return CACHE_TTL["past"]
+    return CACHE_TTL["upcoming"]
+
+
 def _fetch_f1_schedule(
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+    client: httpx.Client,
+) -> dict[str, Any]:
+    espn_result = _fetch_espn_f1_schedule(start_date, end_date, tz, client)
+    if espn_result["source"]["status"] != "error":
+        return espn_result
+
+    # The legacy f1api.dev chain is dead in practice (402/404), but keep it as a
+    # last-resort fallback so a transient ESPN outage doesn't blank the F1 block.
+    espn_message = espn_result["source"].get("message") or "ESPN F1 source failed"
+    legacy_result = _fetch_legacy_f1_schedule(start_date, end_date, tz, client)
+    if legacy_result["source"]["status"] in {"ok", "stale"}:
+        legacy_result["warnings"] = [
+            f"f1: ESPN F1 failed, fell back to legacy source: {espn_message}",
+            *legacy_result["warnings"],
+        ]
+        return legacy_result
+    legacy_message = legacy_result["source"].get("message") or "legacy F1 source failed"
+    return {
+        "events": espn_result["events"],
+        "warnings": [*espn_result["warnings"], *legacy_result["warnings"]],
+        "source": _source_info(
+            "espn-f1",
+            "error",
+            f"ESPN F1: {espn_message}; legacy: {legacy_message}",
+        ),
+    }
+
+
+def _fetch_espn_f1_schedule(
+    start_date: date,
+    end_date: date,
+    tz: ZoneInfo,
+    client: httpx.Client,
+) -> dict[str, Any]:
+    all_events: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    fetched_at: str | None = None
+    ok_count = 0
+    stale_count = 0
+    error_messages: list[str] = []
+
+    for year in range(start_date.year, end_date.year + 1):
+        result = _fetch_espn_f1_season(year, tz, client)
+        source = result["source"]
+        if source["status"] in {"ok", "empty"}:
+            ok_count += 1
+            fetched_at = source.get("fetchedAt") or fetched_at
+        elif source["status"] == "stale":
+            stale_count += 1
+            fetched_at = source.get("fetchedAt") or fetched_at
+            warnings.append(f"f1:{year} using stale ESPN season cache: {source.get('message', '')}")
+        else:
+            error_messages.append(f"{year}: {source.get('message', 'failed')}")
+        all_events.extend(_espn_f1_window_events(result["events"], start_date, end_date))
+
+    if ok_count:
+        status = "ok"
+        message = None
+    elif stale_count:
+        status = "stale"
+        message = "served from stale cache"
+    else:
+        status = "error"
+        message = "; ".join(error_messages) or "ESPN F1 source failed"
+
+    return {
+        "events": all_events,
+        "warnings": warnings,
+        "source": _source_info("espn-f1", status, message, fetched_at=fetched_at),
+    }
+
+
+def _fetch_espn_f1_season(year: int, tz: ZoneInfo, client: httpx.Client) -> dict[str, Any]:
+    cache_key = f"{ESPN_CACHE_VERSION}_f1_season_{year}_{tz.key}"
+    cached = _cache_get(cache_key)
+    if cached and _cache_age(cached) <= cached.get("ttl", CACHE_TTL["f1_calendar"]):
+        return {
+            "events": cached.get("data") or [],
+            "warnings": [],
+            "source": _source_info("espn-f1-cache", "ok", fetched_at=cached.get("fetchedAt")),
+        }
+
+    url = f"{ESPN_BASE_URL}/racing/f1/scoreboard"
+    try:
+        raw = _get_json(client, url, params={"dates": str(year)})
+        if "events" not in raw:
+            raise ValueError("missing events[] in ESPN F1 response")
+        events = _normalize_espn_f1_events(raw, tz)
+        fetched_at = datetime.now(timezone.utc).isoformat()
+        _cache_set(cache_key, events, ttl=CACHE_TTL["f1_calendar"], fetched_at=fetched_at)
+        return {
+            "events": events,
+            "warnings": [],
+            "source": _source_info("espn-f1", "ok" if events else "empty", fetched_at=fetched_at),
+        }
+    except Exception as exc:
+        stale = _cache_get(cache_key)
+        if stale and _cache_age(stale) <= CACHE_GRACE_PERIOD:
+            return {
+                "events": stale.get("data") or [],
+                "warnings": [],
+                "source": _source_info("espn-f1-cache", "stale", str(exc), fetched_at=stale.get("fetchedAt")),
+            }
+        return {
+            "events": [],
+            "warnings": [],
+            "source": _source_info("espn-f1", "error", str(exc)),
+        }
+
+
+def _espn_f1_window_events(
+    events: list[dict[str, Any]],
+    start_date: date,
+    end_date: date,
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for event in events:
+        try:
+            event_date = date.fromisoformat(str(event.get("dateKey")))
+        except (TypeError, ValueError):
+            continue
+        if start_date <= event_date <= end_date:
+            result.append(event)
+    return result
+
+
+def _normalize_espn_f1_events(raw: dict[str, Any], tz: ZoneInfo) -> list[dict[str, Any]]:
+    """Expand ESPN's season-level F1 payload (one event per Grand Prix, each
+    carrying its sessions as competitions) into the same flat session events
+    the legacy f1api.dev path produced, so the frontend keeps working unchanged."""
+    events: list[dict[str, Any]] = []
+    for index, race in enumerate(raw.get("events") or []):
+        circuit = race.get("circuit") or {}
+        circuit_name = circuit.get("fullName") or "Formula 1 Circuit"
+        address = circuit.get("address") or {}
+        venue_parts = [item for item in (circuit_name, address.get("city") or address.get("country")) if item]
+        venue = " · ".join(venue_parts)
+        round_number = index + 1
+        competitions = race.get("competitions") or []
+        winner_name = _espn_f1_race_winner(competitions)
+        for competition in competitions:
+            abbreviation = str((competition.get("type") or {}).get("abbreviation") or "").strip()
+            session = ESPN_F1_SESSION_KEYS.get(abbreviation)
+            if not session:
+                continue
+            session_key, label = session
+            status_source = competition.get("status") or race.get("status")
+            status = _normalize_status(status_source)
+            start_dt = _parse_espn_datetime(
+                competition.get("date") or competition.get("startDate") or race.get("date"),
+                tz,
+            )
+            events.append({
+                "id": f"f1-{race.get('id')}-{session_key}",
+                "sport": "f1",
+                "dateKey": start_dt.date().isoformat(),
+                "stage": f"Round {round_number} · {label}",
+                "status": status,
+                "statusDetail": _status_detail(status_source),
+                "outcome": _normalize_outcome(status_source),
+                "startTime": start_dt.isoformat(),
+                "time": start_dt.strftime("%H:%M"),
+                "circuit": circuit_name,
+                "circuitLen": None,
+                "laps": None,
+                "venue": venue,
+                "broadcast": _extract_broadcasts(competition) or ["F1 TV"],
+                "clock": "LIVE" if status == "live" else None,
+                "period": None,
+                "kicker": race.get("shortName") or race.get("name") or "Formula 1",
+                "headline": f"{race.get('name') or 'Formula 1'} · {label}",
+                "byline": "ESPN F1",
+                "story": _espn_f1_story(winner_name, label, round_number),
+                "importance": _f1_importance(session_key),
+            })
+    return events
+
+
+def _espn_f1_race_winner(competitions: list[dict[str, Any]]) -> str | None:
+    for competition in competitions:
+        if str((competition.get("type") or {}).get("abbreviation") or "").strip() != "Race":
+            continue
+        for competitor in competition.get("competitors") or []:
+            if competitor.get("winner"):
+                name = (competitor.get("athlete") or {}).get("displayName")
+                if name:
+                    return str(name)
+    return None
+
+
+def _espn_f1_story(winner_name: str | None, label: str, round_number: int) -> str:
+    if winner_name:
+        return f"最近一次正赛胜者: {winner_name}。"
+    return f"{label} session for round {round_number}."
+
+
+def _fetch_legacy_f1_schedule(
     start_date: date,
     end_date: date,
     tz: ZoneInfo,
@@ -413,8 +832,9 @@ def _fetch_f1_calendar(year: int, client: httpx.Client) -> dict[str, Any]:
 
 def _normalize_match_event(raw: dict[str, Any], sport: str, root: dict[str, Any], tz: ZoneInfo) -> dict[str, Any]:
     competition = _first(raw.get("competitions")) or {}
+    status_source = competition.get("status") or raw.get("status")
     start_dt = _parse_espn_datetime(raw.get("date") or competition.get("date"), tz)
-    status = _normalize_status(competition.get("status") or raw.get("status"))
+    status = _normalize_status(status_source)
     competitors = competition.get("competitors") or []
     home = _find_competitor(competitors, "home") or _first(competitors) or {}
     away = _find_competitor(competitors, "away") or (competitors[1] if len(competitors) > 1 else {})
@@ -436,6 +856,8 @@ def _normalize_match_event(raw: dict[str, Any], sport: str, root: dict[str, Any]
         "dateKey": start_dt.date().isoformat(),
         "stage": stage,
         "status": status,
+        "statusDetail": _status_detail(status_source),
+        "outcome": _normalize_outcome(status_source),
         "startTime": start_dt.isoformat(),
         "time": start_dt.strftime("%H:%M"),
         "homeTeam": home_team,
@@ -566,12 +988,19 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                     competition.get("startDate") or competition.get("date") or tournament.get("date"),
                     tz,
                 )
-                status = _normalize_status(competition.get("status") or tournament.get("status"))
+                status_source = competition.get("status") or tournament.get("status")
+                status = _normalize_status(status_source)
                 competitors = competition.get("competitors") or []
                 home = _find_competitor(competitors, "home") or _first(competitors) or {}
                 away = _find_competitor(competitors, "away") or (competitors[1] if len(competitors) > 1 else {})
                 home_player = _normalize_competitor(home, include_score=status != "upcoming", tennis=True)
                 away_player = _normalize_competitor(away, include_score=status != "upcoming", tennis=True)
+                # ESPN occasionally ships placeholder brackets (e.g. two semifinals
+                # whose players aren't decided yet) as a "TBD vs TBD" competition.
+                # Drop those while they are still upcoming; a single TBD side is
+                # a legitimate partial bracket and must stay visible.
+                if status == "upcoming" and home_player["name"] == "TBD" and away_player["name"] == "TBD":
+                    continue
                 # Trust the league first; if that says "atp" (men), still
                 # let the name roster flip it to women's if either side is on
                 # the WTA list.
@@ -604,6 +1033,8 @@ def _normalize_tennis_events(raw: dict[str, Any], league: str, tz: ZoneInfo) -> 
                     "dateKey": start_dt.date().isoformat(),
                     "stage": stage,
                     "status": status,
+                    "statusDetail": _status_detail(status_source),
+                    "outcome": _normalize_outcome(status_source),
                     "startTime": start_dt.isoformat(),
                     "time": start_dt.strftime("%H:%M") if competition.get("timeValid", True) else "TBD",
                     "homeTeam": home_player,
@@ -722,6 +1153,8 @@ def _normalize_f1_events(
                 "dateKey": start_dt.date().isoformat(),
                 "stage": f"Round {race.get('round', '')} · {label}".strip(),
                 "status": status,
+                "statusDetail": None,
+                "outcome": None,
                 "startTime": start_dt.isoformat(),
                 "time": start_dt.strftime("%H:%M"),
                 "circuit": circuit_name,
@@ -761,6 +1194,8 @@ def _normalize_competitor(raw: dict[str, Any], include_score: bool, tennis: bool
     rank = (raw.get("curatedRank") or {}).get("current")
     if rank:
         entity["rank"] = rank
+    winner = raw.get("winner")
+    entity["winner"] = bool(winner) if winner is not None else None
     if tennis:
         entity["country"] = _tennis_country(team)
         entity["tour"] = "wta" if "wta" in (raw.get("uid") or "").lower() else "atp"
@@ -802,8 +1237,10 @@ def _parse_f1_session(session: Any, tz: ZoneInfo) -> datetime | None:
 
 
 def _normalize_status(status: dict[str, Any] | None) -> str:
-    status_type = (status or {}).get("type") or {}
+    status_type = _status_type(status)
     name = status_type.get("name")
+    if name in NON_TERMINAL_STATUS_NAMES:
+        return "upcoming"
     state = status_type.get("state")
     completed = status_type.get("completed")
     if name in FINAL_STATUS_NAMES or state == "post" or completed:
@@ -811,6 +1248,36 @@ def _normalize_status(status: dict[str, Any] | None) -> str:
     if name in LIVE_STATUS_NAMES or state == "in":
         return "live"
     return "upcoming"
+
+
+def _status_type(status: dict[str, Any] | None) -> dict[str, Any]:
+    status_type = (status or {}).get("type")
+    return status_type if isinstance(status_type, dict) else {}
+
+
+def _normalize_outcome(status: dict[str, Any] | None) -> str | None:
+    status_type = _status_type(status)
+    outcome = OUTCOME_STATUS_NAMES.get(str(status_type.get("name") or ""))
+    if outcome:
+        return outcome
+    text = " ".join(
+        str(status_type.get(key) or "") for key in ("shortDetail", "description", "detail")
+    ).lower()
+    if not text.strip():
+        return None
+    for marker, mapped in OUTCOME_TEXT_MARKERS:
+        if marker in text:
+            return mapped
+    return None
+
+
+def _status_detail(status: dict[str, Any] | None) -> str | None:
+    status_type = _status_type(status)
+    for key in ("shortDetail", "description", "detail"):
+        value = status_type.get(key)
+        if value:
+            return str(value)
+    return None
 
 
 def _status_from_time(start_dt: datetime, now: datetime, duration: timedelta) -> str:
@@ -822,9 +1289,20 @@ def _status_from_time(start_dt: datetime, now: datetime, duration: timedelta) ->
 
 
 def _get_json(client: httpx.Client, url: str, params: dict[str, str] | None = None) -> dict[str, Any]:
-    response = client.get(url, params=params)
-    response.raise_for_status()
-    return response.json()
+    for attempt in range(2):
+        try:
+            response = client.get(url, params=params)
+        except httpx.TransportError:
+            if attempt == 0:
+                time.sleep(RETRY_SLEEP_SECONDS)
+                continue
+            raise
+        if attempt == 0 and (response.status_code == 429 or response.status_code >= 500):
+            time.sleep(RETRY_SLEEP_SECONDS)
+            continue
+        response.raise_for_status()
+        return response.json()
+    raise RuntimeError(f"request failed after retry: {url}")
 
 
 def _cache_path(key: str) -> Path:
@@ -886,7 +1364,7 @@ def _source_info(
     return info
 
 
-def _build_days(start_date: date, days: int, today: date) -> list[dict[str, str]]:
+def _build_days(start_date: date, days: int, today: date) -> list[dict[str, Any]]:
     result = []
     for offset in range(days):
         current = start_date + timedelta(days=offset)
@@ -904,6 +1382,7 @@ def _build_days(start_date: date, days: int, today: date) -> list[dict[str, str]
         result.append({
             "key": current.isoformat(),
             "label": label,
+            "today": current == today,
             "date": current.strftime("%a"),
             "dayNum": current.strftime("%d"),
             "month": current.strftime("%b").upper(),

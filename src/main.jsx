@@ -23,9 +23,9 @@ function readThemeCookie() {
       .slice(1)
       .join('=');
     const theme = value ? decodeURIComponent(value) : '';
-    return theme === 'dark' || theme === 'light' ? theme : 'dark';
+    return theme === 'dark' || theme === 'light' ? theme : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 

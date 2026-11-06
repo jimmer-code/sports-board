@@ -29,6 +29,12 @@ import {
   formatTime,
   formatTimezone,
   getSourceSummary,
+  formatOutcomeLabel,
+  eventHasScore,
+  eventSideWinner,
+  eventWinnerSide,
+  formatUpcomingLabel,
+  setScheduleTodayKey,
   TeamLogo,
   ArrowIcon,
   F1TrackVisual,
@@ -41,6 +47,42 @@ const DetailPanel = React.lazy(() => import('./detail-panel.jsx'));
 
 const SPORT_KEYS = ['nba', 'mlb', 'tennis', 'f1'];
 const VIEW_STATE_KEY = 'sportsBoard.viewState.v2';
+const WINDOW_DAYS = 7;
+const PAST_DAYS = 3;
+
+// 16x16 pixel tennis ball, centred in a 24x24 viewBox (4px margin).
+const PIXEL_TENNIS_BALL = [
+  '................',
+  '....##....##....',
+  '...##..##..##...',
+  '..##..####..##..',
+  '.###..####..###.',
+  '.###..####..###.',
+  '.##..######..##.',
+  '###..######..###',
+  '###..######..###',
+  '.##..######..##.',
+  '.###..####..###.',
+  '.###..####..###.',
+  '..##..####..##..',
+  '...##..##..##...',
+  '....##....##....',
+  '................',
+];
+
+function PixelTennisBallIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
+      {PIXEL_TENNIS_BALL.flatMap((row, y) =>
+        Array.from(row).map((cell, x) => (
+          cell === '#'
+            ? <rect key={`${x}-${y}`} x={4 + x} y={4 + y} width="1" height="1" />
+            : null
+        ))
+      )}
+    </svg>
+  );
+}
 
 function readStoredState() {
   try {
@@ -65,6 +107,7 @@ function saveStoredState(state) {
 export default function VariantD() {
   const initialRef = useRef(readStoredState());
   const initial = initialRef.current;
+  const dateFlowRef = useRef(null);
 
   const [scheduleData, setScheduleData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -77,7 +120,9 @@ export default function VariantD() {
   const initialMode = urlParams?.get('mode') || initial.viewMode || 'grid';
   const initialQuery = urlParams?.get('q') || '';
   const initialDetailId = urlParams?.get('detail') || null;
-  const initialDayKey = urlParams?.get('start') || urlParams?.get('day') || initial.dayKey || null;
+  // ?start=YYYY-MM-DD deep link drives the API window and the initial tab.
+  const deepLinkStartKey = urlParams?.get('start') || null;
+  const initialDayKey = deepLinkStartKey || urlParams?.get('day') || null;
 
   const [activeDay, setActiveDay] = useState(0);
   const [activeDayKey, setActiveDayKey] = useState(initialDayKey);
@@ -96,7 +141,15 @@ export default function VariantD() {
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const url = '/api/schedule?days=3&view=dashboard';
+      const params = new URLSearchParams();
+      params.set('days', String(WINDOW_DAYS));
+      if (deepLinkStartKey) {
+        params.set('start', deepLinkStartKey);
+      } else {
+        params.set('past', String(PAST_DAYS));
+      }
+      params.set('view', 'dashboard');
+      const url = `/api/schedule?${params.toString()}`;
       const resp = await fetch(url);
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -112,7 +165,7 @@ export default function VariantD() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [deepLinkStartKey]);
 
   useEffect(() => {
     fetchSchedule();
@@ -145,22 +198,48 @@ export default function VariantD() {
     });
   }, [activeDayKey, selectedSport, selectedStatus, tennisDivision, viewMode]);
 
-  const days = scheduleData?.days || [];
-  const eventsByDay = scheduleData?.eventsByDay || {};
+  const days = useMemo(() => scheduleData?.days || [], [scheduleData]);
+  const eventsByDay = useMemo(() => scheduleData?.eventsByDay || {}, [scheduleData]);
   const day = days[activeDay] || days[0];
   const allEvents = day ? eventsByDay[day.key] || [] : [];
 
-  // Match activeDay with activeDayKey
+  // Keep the shared date-label helper in sync with the API's "today" marker.
+  useEffect(() => {
+    setScheduleTodayKey(days);
+  }, [days]);
+
+  // Default tab = today; ?start= deep link wins when it exists in the window.
   useEffect(() => {
     if (days.length === 0) return;
-    if (activeDayKey) {
-      const idx = days.findIndex((d) => d.key === activeDayKey);
-      if (idx >= 0 && idx !== activeDay) {
-        setActiveDay(idx);
-        return;
-      }
+    const linkedIdx = activeDayKey ? days.findIndex((d) => d.key === activeDayKey) : -1;
+    if (linkedIdx >= 0) {
+      if (linkedIdx !== activeDay) setActiveDay(linkedIdx);
+      return;
     }
+    const todayIdx = days.findIndex((d) => d && d.today === true);
+    const labelIdx = todayIdx >= 0 ? -1 : days.findIndex((d) => d && d.label === '今天');
+    const nextIdx = todayIdx >= 0 ? todayIdx : labelIdx >= 0 ? labelIdx : 0;
+    if (nextIdx !== activeDay) setActiveDay(nextIdx);
+    if (days[nextIdx] && days[nextIdx].key !== activeDayKey) setActiveDayKey(days[nextIdx].key);
   }, [activeDay, activeDayKey, days]);
+
+  // Keep the active date tab inside the horizontally scrollable strip. On
+  // narrow screens the 7 tabs overflow and the default "today" tab (4th) would
+  // otherwise sit off-screen; on desktop nothing scrolls, so this is a no-op.
+  useEffect(() => {
+    const flow = dateFlowRef.current;
+    if (!flow || flow.scrollWidth <= flow.clientWidth + 1) return;
+    const activeTab = flow.querySelector('.sb-date-tab.active');
+    if (!activeTab) return;
+    const flowRect = flow.getBoundingClientRect();
+    const tabRect = activeTab.getBoundingClientRect();
+    const delta = (tabRect.left + tabRect.width / 2) - (flowRect.left + flowRect.width / 2);
+    const maxLeft = flow.scrollWidth - flow.clientWidth;
+    const nextLeft = Math.max(0, Math.min(flow.scrollLeft + delta, maxLeft));
+    if (Math.abs(nextLeft - flow.scrollLeft) > 1) {
+      flow.scrollLeft = nextLeft;
+    }
+  }, [activeDay, days]);
 
   // Counts
   const sportCounts = useMemo(() => {
@@ -321,11 +400,7 @@ export default function VariantD() {
           {/* Brand */}
           <div className="sb-brand">
             <div className="sb-brand-logo" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
-                <path d="M2 12h20" />
-              </svg>
+              <PixelTennisBallIcon />
             </div>
             <div className="sb-brand-text">
               <span className="sb-brand-name">看球啦</span>
@@ -334,15 +409,18 @@ export default function VariantD() {
           </div>
 
           {/* Date Slider Pills */}
-          <nav className="sb-date-flow" aria-label="选择日期">
+          <nav className="sb-date-flow" aria-label="选择日期" ref={dateFlowRef}>
             {days.map((d, idx) => {
               const count = (eventsByDay[d.key] || []).length;
               const isActive = activeDay === idx;
               return (
                 <button
                   key={d.key}
+                  type="button"
                   className={`sb-date-tab ${isActive ? 'active' : ''}`}
                   onClick={() => handleSelectDay(idx)}
+                  title={`${d.key}${d.weekday ? ` ${d.weekday}` : ''}`}
+                  aria-pressed={isActive}
                 >
                   <span>{d.label}</span>
                   <span style={{ opacity: 0.6 }}>·</span>
@@ -577,6 +655,13 @@ function HeroCard({ event, onSelect }) {
   const isTennis = event.sport === 'tennis';
   const isLive = event.status === 'live';
   const isFinal = event.status === 'final';
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
+  const awayWinner = eventSideWinner(event, 'away');
+  const homeWinner = eventSideWinner(event, 'home');
+  const awayResultClass = awayWinner === true ? 'winner' : awayWinner === false ? 'loser' : '';
+  const homeResultClass = homeWinner === true ? 'winner' : homeWinner === false ? 'loser' : '';
+  const pendingOutcome = !isLive && !isFinal && outcomeLabel;
 
   return (
     <article
@@ -605,14 +690,20 @@ function HeroCard({ event, onSelect }) {
                 <span>LIVE {event.clock ? `· ${event.clock}` : '进行中'}</span>
               </span>
             )}
-            {event.status === 'upcoming' && (
-              <span className="sb-hero-status-pill sb-hero-status-upcoming">
-                ⏳ {event.time ? `今日 ${event.time} 开赛` : '即将开赛'}
-              </span>
+            {!isLive && !isFinal && (
+              pendingOutcome ? (
+                <span className="sb-hero-status-pill" data-outcome={outcome}>
+                  {outcome === 'canceled' ? '✕' : '⏸'} {outcomeLabel}
+                </span>
+              ) : (
+                <span className="sb-hero-status-pill sb-hero-status-upcoming">
+                  ⏳ {formatUpcomingLabel(event)}
+                </span>
+              )
             )}
             {isFinal && (
-              <span className="sb-hero-status-pill sb-hero-status-final">
-                ✓ 比赛已结束
+              <span className="sb-hero-status-pill sb-hero-status-final" data-outcome={outcome || undefined}>
+                {outcomeLabel ? `✓ 已结束 · ${outcomeLabel}` : '✓ 已结束'}
               </span>
             )}
           </div>
@@ -627,7 +718,7 @@ function HeroCard({ event, onSelect }) {
             <div className="sb-hero-participant away">
               <ParticipantAvatar participant={event.away} sport={event.sport} size={56} />
               <div className="sb-hero-name-block">
-                <div className="sb-hero-name">
+                <div className={`sb-hero-name ${awayResultClass}`}>
                   <span>{displayEntityName(event.away, event.sport)}</span>
                   {renderSeedBadge(event.away, event.sport)}
                 </div>
@@ -655,7 +746,7 @@ function HeroCard({ event, onSelect }) {
             <div className="sb-hero-participant home">
               <ParticipantAvatar participant={event.home} sport={event.sport} size={56} />
               <div className="sb-hero-name-block">
-                <div className="sb-hero-name">
+                <div className={`sb-hero-name ${homeResultClass}`}>
                   <span>{displayEntityName(event.home, event.sport)}</span>
                   {renderSeedBadge(event.home, event.sport)}
                 </div>
@@ -703,11 +794,23 @@ function HeroCard({ event, onSelect }) {
 }
 
 function TennisHeroScoreboard({ event }) {
-  const sets = event.sets;
+  const sets = event.sets || { away: [], home: [] };
   const setsWon = event.setsWon || { away: 0, home: 0 };
-  const hasScores = Boolean(sets && sets.away && sets.away.length > 0);
+  const hasScores = eventHasScore(event);
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
 
   if (!hasScores) {
+    if (event.status === 'final' && outcomeLabel) {
+      const winnerSide = eventWinnerSide(event);
+      const winnerName = winnerSide ? displayEntityName(event[winnerSide], 'tennis') : '';
+      return (
+        <>
+          <div className="sb-hero-outcome-badge" data-outcome={outcome}>{outcomeLabel}</div>
+          {winnerName && <div className="sb-hero-outcome-note">{winnerName} 获胜</div>}
+        </>
+      );
+    }
     return (
       <>
         <div className="sb-hero-time-badge">{event.time}</div>
@@ -720,6 +823,9 @@ function TennisHeroScoreboard({ event }) {
 
   return (
     <>
+      {outcomeLabel && (
+        <span className="sb-hero-outcome-note" data-outcome={outcome}>{outcomeLabel}</span>
+      )}
       <div className="sb-hero-score-main">
         <span>{setsWon.away}</span>
         <span className="sb-hero-score-sep">–</span>
@@ -744,8 +850,15 @@ function TennisHeroScoreboard({ event }) {
 }
 
 function TeamHeroScoreboard({ event }) {
-  const hasScore = event.away?.score != null && event.home?.score != null;
+  const hasScore = eventHasScore(event);
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
   if (!hasScore) {
+    if (event.status === 'final' && outcomeLabel) {
+      return (
+        <div className="sb-hero-outcome-badge" data-outcome={outcome}>{outcomeLabel}</div>
+      );
+    }
     return (
       <>
         <div className="sb-hero-time-badge">{event.time}</div>
@@ -804,6 +917,8 @@ function MatchCard({ event, onSelect }) {
   const isTennis = event.sport === 'tennis';
   const isLive = event.status === 'live';
   const isFinal = event.status === 'final';
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
   const stage = isTennis ? formatTennisRound(event.stage) : event.stage || event.kicker;
 
   return (
@@ -829,14 +944,18 @@ function MatchCard({ event, onSelect }) {
               <span>{event.clock || 'LIVE'}</span>
             </span>
           )}
-          {event.status === 'upcoming' && (
-            <span className="sb-card-status sb-card-status-upcoming">
-              {event.time}
-            </span>
+          {!isLive && !isFinal && (
+            outcomeLabel ? (
+              <span className="sb-card-status" data-outcome={outcome}>{outcomeLabel}</span>
+            ) : (
+              <span className="sb-card-status sb-card-status-upcoming">
+                {event.time}
+              </span>
+            )
           )}
           {isFinal && (
-            <span className="sb-card-status sb-card-status-final">
-              终场
+            <span className="sb-card-status sb-card-status-final" data-outcome={outcome || undefined}>
+              {outcomeLabel ? `终场 · ${outcomeLabel}` : '终场'}
             </span>
           )}
         </div>
@@ -869,14 +988,28 @@ function MatchCard({ event, onSelect }) {
 
 // Golden Two-Row Tennis Scoreboard (SofaScore/Flashscore style)
 function TennisTwoRowBody({ event }) {
-  const sets = event.sets;
+  const sets = event.sets || { away: [], home: [] };
   const setsWon = event.setsWon || { away: 0, home: 0 };
-  const hasScores = Boolean(sets && sets.away && sets.away.length > 0);
+  const hasScores = eventHasScore(event);
   const setCount = hasScores ? Math.max(sets.away.length, sets.home.length) : 0;
   const isFinal = event.status === 'final';
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
 
-  const awayWonMatch = isFinal && setsWon.away > setsWon.home;
-  const homeWonMatch = isFinal && setsWon.home > setsWon.away;
+  // Prefer ESPN's winner flag; only fall back to sets won when it is absent.
+  const winnerSide = eventWinnerSide(event);
+  const awayWonMatch = winnerSide === 'away';
+  const homeWonMatch = winnerSide === 'home';
+  const showOutcomeResult = isFinal && !hasScores && Boolean(outcomeLabel);
+  const showRetiredNote = isFinal && hasScores && outcome === 'retired' && Boolean(outcomeLabel);
+  const outcomeBadgeText = outcome === 'walkover' ? 'W/O' : outcomeLabel;
+
+  const setCellClass = (cell, opp, i) => {
+    const isWon = cell?.winner === true
+      || (cell?.winner == null && cell?.value != null && opp?.value != null && cell.value > opp.value);
+    const isCurrent = event.currentSet && event.currentSet.setNumber === i + 1;
+    return `sb-card-set-cell ${isWon ? 'won' : ''} ${isCurrent ? 'current' : ''}`;
+  };
 
   return (
     <>
@@ -898,16 +1031,23 @@ function TennisTwoRowBody({ event }) {
             {Array.from({ length: setCount }, (_, i) => {
               const cell = sets.away[i];
               const opp = sets.home[i];
-              const isWon = cell?.winner === true || (cell?.value != null && opp?.value != null && cell.value > opp.value);
-              const isCurrent = event.currentSet && event.currentSet.setNumber === i + 1;
               return (
-                <span key={i} className={`sb-card-set-cell ${isWon ? 'won' : ''} ${isCurrent ? 'current' : ''}`}>
+                <span key={i} className={setCellClass(cell, opp, i)}>
                   {cell?.value ?? '-'}
                   {cell?.tiebreak != null && <span className="sb-card-tiebreak">{cell.tiebreak}</span>}
                 </span>
               );
             })}
+            {showRetiredNote && winnerSide !== 'home' && (
+              <span className="sb-card-outcome" data-outcome={outcome}>{outcomeLabel}</span>
+            )}
           </div>
+        ) : showOutcomeResult ? (
+          winnerSide !== 'home' ? (
+            <span className="sb-card-outcome" data-outcome={outcome}>{outcomeBadgeText}</span>
+          ) : (
+            <span className="sb-card-outcome">—</span>
+          )
         ) : (
           <span className="sb-card-country-badge">
             <FlagIcon country={event.away?.country} size={11} style={{ marginRight: 4 }} />
@@ -934,16 +1074,23 @@ function TennisTwoRowBody({ event }) {
             {Array.from({ length: setCount }, (_, i) => {
               const cell = sets.home[i];
               const opp = sets.away[i];
-              const isWon = cell?.winner === true || (cell?.value != null && opp?.value != null && cell.value > opp.value);
-              const isCurrent = event.currentSet && event.currentSet.setNumber === i + 1;
               return (
-                <span key={i} className={`sb-card-set-cell ${isWon ? 'won' : ''} ${isCurrent ? 'current' : ''}`}>
+                <span key={i} className={setCellClass(cell, opp, i)}>
                   {cell?.value ?? '-'}
                   {cell?.tiebreak != null && <span className="sb-card-tiebreak">{cell.tiebreak}</span>}
                 </span>
               );
             })}
+            {showRetiredNote && winnerSide === 'home' && (
+              <span className="sb-card-outcome" data-outcome={outcome}>{outcomeLabel}</span>
+            )}
           </div>
+        ) : showOutcomeResult ? (
+          winnerSide !== 'away' ? (
+            <span className="sb-card-outcome" data-outcome={outcome}>{outcomeBadgeText}</span>
+          ) : (
+            <span className="sb-card-outcome">—</span>
+          )
         ) : (
           <span className="sb-card-country-badge">
             <FlagIcon country={event.home?.country} size={11} style={{ marginRight: 4 }} />
@@ -957,13 +1104,15 @@ function TennisTwoRowBody({ event }) {
 
 // Golden Two-Row Team Sports Scoreboard (NBA / MLB)
 function TeamTwoRowBody({ event }) {
-  const hasScores = event.away?.score != null && event.home?.score != null;
+  const hasScores = eventHasScore(event);
   const isFinal = event.status === 'final';
-  const awayScore = Number(event.away?.score);
-  const homeScore = Number(event.home?.score);
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
+  const winnerSide = eventWinnerSide(event);
 
-  const awayWon = isFinal && awayScore > homeScore;
-  const homeWon = isFinal && homeScore > awayScore;
+  const awayWon = winnerSide === 'away';
+  const homeWon = winnerSide === 'home';
+  const showOutcomeResult = isFinal && !hasScores && Boolean(outcomeLabel);
 
   return (
     <>
@@ -980,6 +1129,12 @@ function TeamTwoRowBody({ event }) {
           <span className={`sb-card-total-score ${awayWon ? 'winner' : homeWon ? 'loser' : ''}`}>
             {event.away.score}
           </span>
+        ) : showOutcomeResult ? (
+          winnerSide !== 'home' ? (
+            <span className="sb-card-outcome" data-outcome={outcome}>{outcomeLabel}</span>
+          ) : (
+            <span className="sb-card-outcome">—</span>
+          )
         ) : (
           <span className="sb-card-country-badge">客队</span>
         )}
@@ -998,6 +1153,12 @@ function TeamTwoRowBody({ event }) {
           <span className={`sb-card-total-score ${homeWon ? 'winner' : awayWon ? 'loser' : ''}`}>
             {event.home.score}
           </span>
+        ) : showOutcomeResult ? (
+          winnerSide !== 'away' ? (
+            <span className="sb-card-outcome" data-outcome={outcome}>{outcomeLabel}</span>
+          ) : (
+            <span className="sb-card-outcome">—</span>
+          )
         ) : (
           <span className="sb-card-country-badge">主队</span>
         )}
@@ -1013,19 +1174,39 @@ function MatchRow({ event, onSelect }) {
   const sportColor = getSportColor(event);
   const isTennis = event.sport === 'tennis';
   const isLive = event.status === 'live';
+  const isFinal = event.status === 'final';
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
+  const pendingOutcome = !isLive && !isFinal && Boolean(outcomeLabel);
+  const hasScore = eventHasScore(event);
 
   const scoreText = useMemo(() => {
     if (event.status === 'upcoming') {
+      if (outcomeLabel) {
+        return <span className="sb-row-outcome" data-outcome={outcome}>{outcomeLabel}</span>;
+      }
       return <span style={{ color: 'var(--text-quaternary)', fontSize: 13 }}>VS</span>;
     }
-    if (isTennis && event.setsWon) {
-      return `${event.setsWon.away} - ${event.setsWon.home}`;
-    }
-    if (event.away?.score != null && event.home?.score != null) {
+    if (event.sport === 'f1') return 'VS';
+    if (isTennis) {
+      const setsWon = event.setsWon;
+      if (outcome === 'walkover' && !hasScore) {
+        return <span className="sb-row-outcome" data-outcome="walkover">W/O</span>;
+      }
+      if (outcome === 'retired' && hasScore && setsWon) {
+        return `${setsWon.away} - ${setsWon.home} RET`;
+      }
+      if (hasScore && setsWon) {
+        return `${setsWon.away} - ${setsWon.home}`;
+      }
+    } else if (hasScore) {
       return `${event.away.score} - ${event.home.score}`;
     }
-    return 'VS';
-  }, [event, isTennis]);
+    if (outcomeLabel) {
+      return <span className="sb-row-outcome" data-outcome={outcome}>{outcomeLabel}</span>;
+    }
+    return '—';
+  }, [event, isTennis, hasScore, outcome, outcomeLabel]);
 
   return (
     <div className="sb-row" onClick={onSelect}>
@@ -1036,8 +1217,10 @@ function MatchRow({ event, onSelect }) {
             <span className="sb-live-dot" />
             <span>LIVE</span>
           </span>
-        ) : event.status === 'final' ? (
+        ) : isFinal ? (
           <span style={{ color: 'var(--text-tertiary)' }}>终场</span>
+        ) : pendingOutcome ? (
+          <span style={{ color: 'var(--warning, var(--text-secondary))' }}>{outcomeLabel}</span>
         ) : (
           event.time
         )}

@@ -9,6 +9,7 @@ from flask import Flask, jsonify, redirect, request, send_from_directory
 
 DEFAULT_SPORTS = ("nba", "mlb", "tennis", "f1")
 MAX_DAYS = 7
+MAX_PAST_DAYS = 6
 ROOT_DIR = Path(__file__).resolve().parent
 DIST_DIR = ROOT_DIR / "dist"
 
@@ -76,17 +77,28 @@ def api_schedule():
         except ValueError:
             return _error("start must use YYYY-MM-DD format", 400)
 
+    try:
+        past = int(request.args.get("past", 0))
+    except ValueError:
+        return _error("past must be an integer between 0 and 6", 400)
+    if past < 0 or past > MAX_PAST_DAYS:
+        return _error("past must be an integer between 0 and 6", 400)
+
     sports_arg = request.args.get("sports", ",".join(DEFAULT_SPORTS))
     sports = [item.strip().lower() for item in sports_arg.split(",") if item.strip()]
     if not sports:
         return _error("sports must include at least one sport key", 400)
 
-    result = get_schedule_response(
-        start=start,
-        days=days,
-        timezone_name=timezone_name,
-        sports=sports,
-    )
+    try:
+        result = get_schedule_response(
+            start=start,
+            days=days,
+            timezone_name=timezone_name,
+            sports=sports,
+            past=past,
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
     if request.args.get("view") in {"dashboard", "compact"}:
         result = _dashboard_schedule_response(result)
     if result.get("error"):

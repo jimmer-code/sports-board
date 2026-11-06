@@ -15,10 +15,11 @@ from sports_sources import fetch_schedule, normalize_schedule_request
 
 
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
-SCHEDULE_CACHE_VERSION = "schedule_response_v11"
+SCHEDULE_CACHE_VERSION = "schedule_response_v12"
 SCHEDULE_FRESH_TTL = {
     "live": 30,
     "upcoming": 300,
+    "history": 1800,
 }
 REFRESH_WORKERS = 2
 
@@ -33,8 +34,9 @@ def get_schedule_response(
     days: int,
     timezone_name: str,
     sports: list[str],
+    past: int = 0,
 ) -> dict[str, Any]:
-    params = normalize_schedule_request(start, days, timezone_name, sports)
+    params = normalize_schedule_request(start, days, timezone_name, sports, past)
     key = _cache_key(params)
     cached = _cache_get(key)
     if cached:
@@ -49,8 +51,14 @@ def get_schedule_response(
     return _with_cache_meta(data, key, "miss", 0.0, refreshed_at, False)
 
 
-def refresh_is_inflight(start: str | None, days: int, timezone_name: str, sports: list[str]) -> bool:
-    params = normalize_schedule_request(start, days, timezone_name, sports)
+def refresh_is_inflight(
+    start: str | None,
+    days: int,
+    timezone_name: str,
+    sports: list[str],
+    past: int = 0,
+) -> bool:
+    params = normalize_schedule_request(start, days, timezone_name, sports, past)
     key = _cache_key(params)
     with _refresh_lock:
         future = _inflight_refreshes.get(key)
@@ -103,6 +111,7 @@ def _build_schedule(params: dict[str, Any]) -> tuple[dict[str, Any], str, int]:
         days=int(params["days"]),
         timezone_name=params["timezone"],
         sports=list(params["sports"]),
+        past=int(params.get("past", 0)),
     )
     refreshed_at = datetime.now(timezone.utc).isoformat()
     ttl = _schedule_ttl(data)
@@ -110,6 +119,14 @@ def _build_schedule(params: dict[str, Any]) -> tuple[dict[str, Any], str, int]:
 
 
 def _schedule_ttl(data: dict[str, Any]) -> int:
+    events = data.get("events") or []
+    if (
+        events
+        and not data.get("hasLive")
+        and all(event.get("status") == "final" for event in events)
+    ):
+        # A window made only of finished games will never change again.
+        return SCHEDULE_FRESH_TTL["history"]
     ttl = SCHEDULE_FRESH_TTL["live"] if data.get("hasLive") else SCHEDULE_FRESH_TTL["upcoming"]
     now = datetime.now(timezone.utc)
     for event in data.get("events", []):

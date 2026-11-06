@@ -1157,6 +1157,128 @@ function hexToRgba(hex, a) {
   return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})`;
 }
 
+// -------------------------------------------------------------
+// Outcome / schedule-window helpers (CONTRACT B2)
+// -------------------------------------------------------------
+const OUTCOME_LABELS = {
+  walkover: '不战而胜',
+  retired: '退赛',
+  defaulted: '判负',
+  postponed: '延期',
+  canceled: '取消',
+  suspended: '中断',
+  delayed: '延迟',
+};
+
+const SHANGHAI_TIME_ZONE = 'Asia/Shanghai';
+// Schedule-provided "today" key (from day.today). Falls back to the current
+// Asia/Shanghai date when the backend payload predates the `today` flag.
+let scheduleTodayKey = null;
+
+function parseDateKeyUtc(dateKey) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey || '').trim());
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+function formatShanghaiTodayKey() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: SHANGHAI_TIME_ZONE }).format(new Date());
+  } catch {
+    return null;
+  }
+}
+
+function setScheduleTodayKey(days) {
+  const list = Array.isArray(days) ? days : [];
+  const flagged = list.find((d) => d && d.today === true);
+  scheduleTodayKey = (flagged && flagged.key) || null;
+  return scheduleTodayKey;
+}
+
+function getScheduleTodayKey() {
+  return scheduleTodayKey || formatShanghaiTodayKey();
+}
+
+function formatOutcomeLabel(outcome) {
+  if (!outcome) return null;
+  const key = String(outcome).trim().toLowerCase();
+  return OUTCOME_LABELS[key] || null;
+}
+
+function eventHasScore(event) {
+  if (!event) return false;
+  if (event.sport === 'tennis') {
+    const sets = event.sets;
+    return Boolean(
+      sets
+      && ((Array.isArray(sets.away) && sets.away.length > 0)
+        || (Array.isArray(sets.home) && sets.home.length > 0))
+    );
+  }
+  return event.away?.score != null && event.home?.score != null;
+}
+
+function eventSideWinner(event, side) {
+  if (!event || (side !== 'away' && side !== 'home')) return null;
+  const own = side === 'away' ? event.away : event.home;
+  const opponent = side === 'away' ? event.home : event.away;
+  // Explicit ESPN competitor.winner always wins over derived scores.
+  if (own?.winner === true) return true;
+  if (own?.winner === false) return false;
+  if (opponent?.winner === true) return false;
+  if (opponent?.winner === false) return true;
+  // Fall back to scores, only for completed events.
+  if (event.status !== 'final') return null;
+  if (event.sport === 'tennis') {
+    const setsWon = event.setsWon || {};
+    const ownWon = Number(setsWon[side]);
+    const oppWon = Number(setsWon[side === 'away' ? 'home' : 'away']);
+    if (Number.isFinite(ownWon) && Number.isFinite(oppWon) && ownWon !== oppWon) {
+      return ownWon > oppWon;
+    }
+    return null;
+  }
+  const ownScore = Number(own?.score);
+  const oppScore = Number(opponent?.score);
+  if (own?.score != null && opponent?.score != null
+    && Number.isFinite(ownScore) && Number.isFinite(oppScore) && ownScore !== oppScore) {
+    return ownScore > oppScore;
+  }
+  return null;
+}
+
+function eventWinnerSide(event) {
+  if (eventSideWinner(event, 'away') === true) return 'away';
+  if (eventSideWinner(event, 'home') === true) return 'home';
+  return null;
+}
+
+function formatEventDayLabel(dateKey) {
+  const key = String(dateKey || '').trim();
+  if (!key) return '';
+  const todayKey = getScheduleTodayKey();
+  const keyUtc = parseDateKeyUtc(key);
+  const todayUtc = parseDateKeyUtc(todayKey);
+  if (keyUtc !== null && todayUtc !== null) {
+    const diffDays = Math.round((keyUtc - todayUtc) / 86400000);
+    if (diffDays === 0) return '今日';
+    if (diffDays === 1) return '明日';
+    if (diffDays === 2) return '后天';
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (m) return `${m[2]}/${m[3]}`;
+  return key;
+}
+
+function formatUpcomingLabel(event) {
+  if (!event) return '';
+  const time = String(event.time || '').trim();
+  const dayLabel = formatEventDayLabel(event.dateKey);
+  if (dayLabel && time) return `${dayLabel} ${time}`;
+  return dayLabel || time || '即将开赛';
+}
+
 
 export {
   ArrowIcon,
@@ -1214,4 +1336,13 @@ export {
   formatTimezone,
   getSourceSummary,
   hexToRgba,
+  OUTCOME_LABELS,
+  formatOutcomeLabel,
+  eventHasScore,
+  eventSideWinner,
+  eventWinnerSide,
+  formatEventDayLabel,
+  formatUpcomingLabel,
+  setScheduleTodayKey,
+  getScheduleTodayKey,
 };

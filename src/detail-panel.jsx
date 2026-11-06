@@ -14,10 +14,25 @@ import {
   formatTennisPlayerSub,
   tennisPlayerNamePair,
   FlagIcon,
+  formatOutcomeLabel,
+  eventHasScore,
+  eventWinnerSide,
+  formatUpcomingLabel,
 } from './shared-helpers.jsx';
 
 function DetailPanel({ event, onClose }) {
   const color = getSportColor(event);
+  const outcome = event.outcome || null;
+  const outcomeLabel = formatOutcomeLabel(outcome);
+  const isLive = event.status === 'live';
+  const isFinal = event.status === 'final';
+  const isUpcoming = event.status === 'upcoming';
+  const timeLabel = isFinal
+    ? [event.dateKey, event.time].filter(Boolean).join(' ')
+    : isUpcoming
+      ? formatUpcomingLabel(event)
+      : event.time;
+  const timeEyebrow = isLive ? '当前' : isFinal ? '完赛时间' : '开赛';
   React.useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', h);
@@ -64,21 +79,27 @@ function DetailPanel({ event, onClose }) {
           <div>
             <div className="vd-eyebrow">状态</div>
             <div className="vd-dp-status-val">
-              {event.status === 'live' && (
+              {isLive && (
                 <>
                   <span className="vd-live-dot" />
                   <span style={{ color: 'var(--live)' }}>直播</span>
                   <span style={{ marginLeft: 8, color: 'var(--text-primary)' }}>{event.clock}</span>
                 </>
               )}
-              {event.status === 'final' && <span>终场</span>}
-              {event.status === 'upcoming' && <span>即将开赛</span>}
+              {isFinal && (
+                <span data-outcome={outcome || undefined}>
+                  {outcomeLabel ? `终场 · ${outcomeLabel}` : '终场'}
+                </span>
+              )}
+              {isUpcoming && (
+                <span data-outcome={outcome || undefined}>{outcomeLabel || '即将开赛'}</span>
+              )}
             </div>
           </div>
-          {event.time && (
+          {timeLabel && (
             <div style={{ textAlign: 'right' }}>
-              <div className="vd-eyebrow">{event.status === 'live' ? '当前' : '开赛'}</div>
-              <div className="vd-dp-time">{event.time}</div>
+              <div className="vd-eyebrow">{timeEyebrow}</div>
+              <div className="vd-dp-time">{timeLabel}</div>
             </div>
           )}
         </div>
@@ -110,11 +131,51 @@ function DetailRow({ label, value }) {
   );
 }
 
+function eventSideName(event, side) {
+  if (!event || !side) return '';
+  return displayTeamName(side === 'away' ? event.away : event.home) || '';
+}
+
+function buildOutcomeNarrative(event, outcome) {
+  const label = formatOutcomeLabel(outcome);
+  const isTennis = event.sport === 'tennis';
+  const winnerSide = eventWinnerSide(event);
+  const winner = eventSideName(event, winnerSide);
+  const loserSide = winnerSide === 'away' ? 'home' : winnerSide === 'home' ? 'away' : null;
+  const loser = eventSideName(event, loserSide);
+  if (outcome === 'walkover') {
+    if (isTennis && winner && loser) return <><strong>{winner}</strong> 不战而胜（{loser} 退赛）</>;
+    if (winner) return <><strong>{winner}</strong> 不战而胜</>;
+    return label;
+  }
+  if (outcome === 'retired') {
+    if (isTennis && winner && loser) return <>{loser} 退赛，<strong>{winner}</strong> 获胜</>;
+    if (winner) return <><strong>{winner}</strong> 获胜</>;
+    return label;
+  }
+  if (outcome === 'defaulted') {
+    if (winner && loser) return <>{loser} 判负，<strong>{winner}</strong> 获胜</>;
+    return label;
+  }
+  return label;
+}
+
+function ResultBanner({ event, outcome }) {
+  const label = formatOutcomeLabel(outcome);
+  if (!label) return null;
+  return (
+    <div className="sb-result-banner" data-outcome={outcome}>
+      {buildOutcomeNarrative(event, outcome)}
+    </div>
+  );
+}
+
 function DetailMatchup({ event, color }) {
   const isLive = event.status === 'live';
   const isFinal = event.status === 'final';
-  const hasScore = event.away.score !== undefined && event.away.score !== null
-    && event.home.score !== undefined && event.home.score !== null;
+  const outcome = event.outcome || null;
+  const hasScore = eventHasScore(event);
+  const showOutcomeBanner = isFinal && !hasScore && Boolean(formatOutcomeLabel(outcome));
   const showLines = (isLive || isFinal) && event.linescores
     && event.linescores.away && event.linescores.away.length > 0;
   const awayLines = showLines ? event.linescores.away : [];
@@ -186,6 +247,7 @@ function DetailMatchup({ event, color }) {
           </div>
         </div>
       )}
+      {showOutcomeBanner && <ResultBanner event={event} outcome={outcome} />}
     </div>
   );
 }
@@ -205,7 +267,10 @@ function DetailTennis({ event, color }) {
   const sets = event.sets;
   const setsWon = event.setsWon || { away: 0, home: 0 };
   const currentSet = event.currentSet;
-  if (!sets || !sets.away || sets.away.length === 0) {
+  const isFinal = event.status === 'final';
+  const outcome = event.outcome || null;
+  const showOutcomeBanner = isFinal && Boolean(formatOutcomeLabel(outcome));
+  if (!eventHasScore(event)) {
     return (
       <div className="vd-dp-tennis">
         <div className="vd-dp-tennis-player">
@@ -217,6 +282,7 @@ function DetailTennis({ event, color }) {
           {renderDetailTennisName(event.home)}
           <div className="vd-dp-team-sub">{formatTennisPlayerSub(event.home)}</div>
         </div>
+        {showOutcomeBanner && <ResultBanner event={event} outcome={outcome} />}
       </div>
     );
   }
@@ -283,6 +349,7 @@ function DetailTennis({ event, color }) {
           <span className="vd-dp-tennis-cell vd-dp-tennis-cell-total">{setsWon.home}</span>
         </div>
       </div>
+      {showOutcomeBanner && <ResultBanner event={event} outcome={outcome} />}
       {event.status === 'live' && currentSet && (
         <div className="vd-dp-tennis-live">
           <span className="vd-dp-tennis-live-dot" />
