@@ -293,9 +293,11 @@ const WEEKDAY_SHORT_LABELS = {
 };
 
 const TEAM_NAME_ZH = {
+  'Atlanta Hawks': '亚特兰大老鹰',
   'Boston Celtics': '波士顿凯尔特人',
   'Brooklyn Nets': '布鲁克林篮网',
   'Canada': '加拿大',
+  'Charlotte Hornets': '夏洛特黄蜂',
   'Chicago Bulls': '芝加哥公牛',
   'Cleveland Cavaliers': '克利夫兰骑士',
   'Dallas Mavericks': '达拉斯独行侠',
@@ -307,6 +309,7 @@ const TEAM_NAME_ZH = {
   'Golden State Warriors': '金州勇士',
   'Houston Rockets': '休斯敦火箭',
   'Indiana Pacers': '印第安纳步行者',
+  'LA Clippers': '洛杉矶快船',
   'Los Angeles Clippers': '洛杉矶快船',
   'Los Angeles Lakers': '洛杉矶湖人',
   'Memphis Grizzlies': '孟菲斯灰熊',
@@ -316,9 +319,11 @@ const TEAM_NAME_ZH = {
   'New Orleans Pelicans': '新奥尔良鹈鹕',
   'New York Knicks': '纽约尼克斯',
   'Oklahoma City Thunder': '俄克拉荷马城雷霆',
+  'Orlando Magic': '奥兰多魔术',
   'Philadelphia 76ers': '费城76人',
   'Phoenix Suns': '菲尼克斯太阳',
   'Portland Trail Blazers': '波特兰开拓者',
+  'Sacramento Kings': '萨克拉门托国王',
   'San Antonio Spurs': '圣安东尼奥马刺',
   'Senegal': '塞内加尔',
   'South Africa': '南非',
@@ -328,12 +333,17 @@ const TEAM_NAME_ZH = {
   Argentina: '阿根廷',
   Brazil: '巴西',
   Celtics: '凯尔特人',
+  Clippers: '快船',
   'Czech Republic': '捷克',
   Czechia: '捷克',
+  Hawks: '老鹰',
+  Hornets: '黄蜂',
   Japan: '日本',
+  Kings: '国王',
   'Korea Republic': '韩国',
   'South Korea': '韩国',
   Korea: '韩国',
+  Magic: '魔术',
   Mexico: '墨西哥',
   Morocco: '摩洛哥',
   Knicks: '尼克斯',
@@ -701,6 +711,7 @@ const CITY_NAME_ZH = {
   Atlanta: '亚特兰大',
   Boston: '波士顿',
   Brooklyn: '布鲁克林',
+  Charlotte: '夏洛特',
   Chicago: '芝加哥',
   Cleveland: '克利夫兰',
   Dallas: '达拉斯',
@@ -709,8 +720,10 @@ const CITY_NAME_ZH = {
   Edmonton: '埃德蒙顿',
   Florida: '佛罗里达',
   Golden: '金州',
+  'Golden State': '金州',
   Houston: '休斯敦',
   Indiana: '印第安纳',
+  LA: '洛杉矶',
   'Los Angeles': '洛杉矶',
   Memphis: '孟菲斯',
   Miami: '迈阿密',
@@ -719,9 +732,11 @@ const CITY_NAME_ZH = {
   'New Orleans': '新奥尔良',
   'New York': '纽约',
   'Oklahoma City': '俄克拉荷马城',
+  Orlando: '奥兰多',
   Philadelphia: '费城',
   Phoenix: '菲尼克斯',
   Portland: '波特兰',
+  Sacramento: '萨克拉门托',
   'San Antonio': '圣安东尼奥',
   'San Francisco': '旧金山',
   'South Africa': '南非',
@@ -1082,6 +1097,19 @@ function getEventKicker(event) {
   if (event.kicker) return localizeText(event.kicker);
   return getSportName(event);
 }
+// Hero stage badge: the kicker usually already names the stage (e.g.
+// "NBA · 常规赛"), so only append the localized stage when it adds something.
+// Tennis stages carry the tournament name again, so use the short round label.
+function formatEventStageBadge(event) {
+  if (!event) return '';
+  const kicker = getEventKicker(event);
+  const stage = event.sport === 'tennis'
+    ? formatTennisRound(event.stage)
+    : localizeText(event.stage || '');
+  if (!stage) return kicker;
+  if (kicker.includes(stage)) return kicker;
+  return kicker ? `${kicker} · ${stage}` : stage;
+}
 function getEventTitle(event) {
   if (!event) return '';
   if (event.away && event.home && event.sport !== 'f1') {
@@ -1321,6 +1349,7 @@ export {
   formatTeamSub,
   formatRecord,
   getEventKicker,
+  formatEventStageBadge,
   getEventTitle,
   getEventStory,
   formatTime,

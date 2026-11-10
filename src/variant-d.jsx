@@ -3,6 +3,7 @@ import { SPORTS } from './metadata.jsx';
 import {
   getSportColor,
   getSportName,
+  localizeText,
   formatMonthLabel,
   formatShortWeekday,
   displayTennisPlayerName,
@@ -23,7 +24,7 @@ import {
   displayTeamCode,
   displayVenue,
   formatTeamSub,
-  getEventKicker,
+  formatEventStageBadge,
   getEventTitle,
   getEventStory,
   formatTime,
@@ -745,9 +746,7 @@ function HeroCard({ event, onSelect }) {
               <span className="sb-card-badge-dot" style={{ background: sportColor }} />
               <span>{getSportName(event)}</span>
             </span>
-            <span className="sb-hero-stage-badge">
-              {getEventKicker(event)} {event.stage ? `· ${event.stage}` : ''}
-            </span>
+            <span className="sb-hero-stage-badge">{formatEventStageBadge(event)}</span>
           </div>
 
           <div>
@@ -986,7 +985,7 @@ function MatchCard({ event, onSelect }) {
   const isFinal = event.status === 'final';
   const outcome = event.outcome || null;
   const outcomeLabel = formatOutcomeLabel(outcome);
-  const stage = isTennis ? formatTennisRound(event.stage) : event.stage || event.kicker;
+  const stage = isTennis ? formatTennisRound(event.stage) : localizeText(event.stage || event.kicker);
 
   return (
     <article
@@ -1295,7 +1294,7 @@ function MatchRow({ event, onSelect }) {
 
       {/* Stage */}
       <div className="sb-row-stage" style={{ color: sportColor }}>
-        {isTennis ? formatTennisRound(event.stage) : event.stage || getSportName(event)}
+        {isTennis ? formatTennisRound(event.stage) : localizeText(event.stage || getSportName(event))}
       </div>
 
       {/* Matchup */}
