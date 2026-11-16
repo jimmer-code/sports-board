@@ -207,13 +207,75 @@ export default function VariantD() {
     if (match) setSelectedEvent(match);
   }, [initialDetailId, scheduleData]);
 
-  // Live polling
-  const hasLive = scheduleData?.hasLive === true;
+  // Live score stream. The backend publishes only changed NBA snapshots, so
+  // the seven-day schedule does not need to be reloaded for every score tick.
   useEffect(() => {
-    const interval = hasLive ? 30_000 : 180_000;
-    const timer = setInterval(() => fetchSchedule({ silent: true }), interval);
-    return () => clearInterval(timer);
-  }, [fetchSchedule, hasLive]);
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      const timer = setInterval(() => fetchSchedule({ silent: true }), 30_000);
+      return () => clearInterval(timer);
+    }
+
+    let connected = false;
+    const source = new EventSource('/api/live-score-stream');
+    const fallbackTimer = setInterval(() => {
+      if (!connected) fetchSchedule({ silent: true });
+    }, 30_000);
+
+    source.onopen = () => {
+      connected = true;
+    };
+    source.onerror = () => {
+      connected = false;
+    };
+    source.onmessage = (message) => {
+      try {
+        const payload = JSON.parse(message.data || '{}');
+        const liveEvents = Array.isArray(payload.events) ? payload.events : [];
+        if (liveEvents.length === 0) return;
+        const updates = new Map(liveEvents.map((event) => [event.id, event]));
+        setScheduleData((current) => {
+          if (!current) return current;
+          const eventsByDay = Object.fromEntries(
+            Object.entries(current.eventsByDay || {}).map(([dayKey, events]) => {
+              const currentEvents = events || [];
+              const merged = currentEvents.map((event) => {
+                const update = updates.get(event.id);
+                if (!update) return event;
+                updates.delete(event.id);
+                return {
+                  ...event,
+                  ...update,
+                  away: { ...event.away, ...update.away },
+                  home: { ...event.home, ...update.home },
+                };
+              });
+              liveEvents.forEach((update) => {
+                if (update.dateKey === dayKey && updates.has(update.id)) {
+                  merged.push(update);
+                  updates.delete(update.id);
+                }
+              });
+              return [dayKey, merged];
+            })
+          );
+          const allEvents = Object.values(eventsByDay).flat();
+          return {
+            ...current,
+            eventsByDay,
+            hasLive: allEvents.some((event) => event.status === 'live'),
+            liveUpdatedAt: payload.updatedAt || null,
+          };
+        });
+      } catch {
+        // A malformed stream message should not interrupt the schedule view.
+      }
+    };
+
+    return () => {
+      clearInterval(fallbackTimer);
+      source.close();
+    };
+  }, [fetchSchedule]);
 
   // Sync state to local storage
   useEffect(() => {

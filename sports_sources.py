@@ -545,6 +545,27 @@ def _espn_day_ttl(query_date: date, events: list[dict[str, Any]], today: date) -
         return CACHE_TTL["live"]
     if query_date < today:
         return CACHE_TTL["past"]
+    # Do not let a pre-game snapshot remain cached across tip-off.  ESPN can
+    # keep an event in ``upcoming`` until the exact start time, so the cache
+    # window narrows as the nearest event approaches.
+    upcoming_starts = []
+    now = datetime.now(timezone.utc)
+    for event in events:
+        if event.get("status") != "upcoming" or not event.get("startTime"):
+            continue
+        try:
+            start_at = datetime.fromisoformat(str(event["startTime"])).astimezone(timezone.utc)
+        except ValueError:
+            continue
+        seconds_until_start = (start_at - now).total_seconds()
+        if seconds_until_start > 0:
+            upcoming_starts.append(seconds_until_start)
+    if upcoming_starts:
+        seconds_until_start = min(upcoming_starts)
+        if seconds_until_start <= 120:
+            return 10
+        if seconds_until_start <= 1800:
+            return 30
     return CACHE_TTL["upcoming"]
 
 

@@ -74,6 +74,15 @@ The response includes `days` (each with a `today` flag), `events`,
 stale-while-revalidate cache metadata (`cache`, `cacheAge`, `cacheStatus`,
 `refreshing`). Unsupported sport keys are reported as source errors.
 
+### `GET /api/live-score-stream`
+
+The schedule page opens an SSE connection for low-latency NBA updates. A
+background worker refreshes the current-day ESPN scoreboard every 10 seconds
+while games are live and every 30 seconds when idle. The stream sends normalized
+same-day events and the browser overlays those updates onto the cached schedule.
+If the stream is unavailable, the frontend falls back to a 30-second schedule
+request.
+
 Each event carries `status` (`live` / `upcoming` / `final`) plus:
 
 - `outcome`: `null` normally; for special results `walkover`, `retired`,
@@ -181,7 +190,7 @@ HTML pages; JSON payloads are normalized server-side and cached.
 
   | Data | TTL |
   | --- | --- |
-  | Provider day cache | live 30s / today+future 300s / past 1800s |
+  | Provider day cache | live 30s / within 30 min of tip-off 30s / within 2 min 10s / today+future 300s / past 1800s |
   | `/api/schedule` response | live 30s / upcoming 300s / all-final 1800s |
   | `/api/match-detail` | live 20s / final 6h / upcoming 10min |
   | `/api/standings` | 10min |

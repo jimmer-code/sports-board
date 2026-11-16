@@ -142,6 +142,13 @@ def _schedule_ttl(data: dict[str, Any]) -> int:
         seconds_until_start = (start_at - now).total_seconds()
         if 0 < seconds_until_start < ttl:
             ttl = max(1, int(seconds_until_start))
+        if event.get("sport") == "nba" and event.get("status") == "upcoming":
+            # Refresh shortly before tip-off so the response can observe the
+            # transition to live without waiting for the five-minute default.
+            if seconds_until_start <= 120:
+                ttl = min(ttl, 10)
+            elif seconds_until_start <= 1800:
+                ttl = min(ttl, 30)
     return ttl
 
 

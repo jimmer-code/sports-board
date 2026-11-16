@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, jsonify, redirect, request, send_file, send_from_directory
+from flask import Response, Flask, jsonify, redirect, request, send_file, send_from_directory, stream_with_context
 
 
 DEFAULT_SPORTS = ("nba", "tennis", "f1")
@@ -59,6 +59,20 @@ def _start_logo_warmer() -> None:
 
 if _logo_warmer_enabled():
     _start_logo_warmer()
+
+
+def _start_live_score_worker() -> None:
+    if "unittest" in sys.modules or "pytest" in sys.modules:
+        return
+    try:
+        from live_scores import start_worker
+
+        start_worker()
+    except Exception as exc:  # live updates are best-effort at startup
+        print(f"[live-scores] worker failed to start: {exc}", flush=True)
+
+
+_start_live_score_worker()
 
 
 @app.route("/")
@@ -137,6 +151,28 @@ def api_schedule():
     if result.get("error"):
         return jsonify(result), result.get("httpStatus", 502)
     return jsonify(result)
+
+
+@app.route("/api/live-score-stream")
+def api_live_score_stream():
+    from live_scores import current_revision, encode_sse, get_snapshot, wait_for_update
+
+    @stream_with_context
+    def stream():
+        revision = current_revision()
+        yield encode_sse(get_snapshot())
+        while True:
+            next_revision, snapshot = wait_for_update(revision)
+            if next_revision == revision:
+                yield ": heartbeat\n\n"
+                continue
+            revision = next_revision
+            yield encode_sse(snapshot)
+
+    response = Response(stream(), mimetype="text/event-stream")
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
 
 
 @app.route("/api/match-detail")
