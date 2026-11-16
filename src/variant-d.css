@@ -3522,8 +3522,8 @@
   }
 
   .sb-hero-avatar {
-    width: 44px !important;
-    height: 44px !important;
+    width: 50px !important;
+    height: 50px !important;
   }
 
   .sb-hero-score-main {
@@ -5674,5 +5674,1214 @@
 
   .vd-dp-f1-circuit-title {
     font-size: 15px;
+  }
+}
+
+/* ================================================================
+   16. LEGIBILITY PASS · 阅读性提升（2026-11）
+   目标：默认缩放就能看清，手机截图发给朋友不用放大。
+   只调整字号 / 行高 / 内边距 / 触控尺寸，不改像素工坊的
+   描边、直角、硬阴影语言。放在最后，覆盖前面各层的尺寸值。
+   ================================================================ */
+
+/* ----- page shells ----- */
+.sb-app-root,
+.sb-standings-page,
+.sb-f1-page {
+  min-height: 100dvh;
+}
+
+.sb-header-wrap {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.sb-foot {
+  padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ----- header ----- */
+.sb-brand-logo {
+  width: 38px;
+  height: 38px;
+}
+
+.sb-brand-logo svg {
+  width: 23px;
+  height: 23px;
+}
+
+.sb-brand-name {
+  font-size: 20px;
+}
+
+.sb-brand-sub {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+}
+
+.sb-date-tab {
+  padding: 7px 11px;
+  font-size: 14px;
+}
+
+.sb-date-tab.active {
+  color: #120d07;
+}
+
+.sb-date-tab-count {
+  min-width: 18px;
+  font-size: 11.5px;
+  line-height: 17px;
+}
+
+.sb-search-box {
+  flex: 0 1 220px;
+  width: 220px;
+}
+
+.sb-search-input {
+  height: 38px;
+  padding-left: 32px;
+  font-size: 14px;
+}
+
+.sb-search-icon {
+  left: 10px;
+  width: 14px;
+  height: 14px;
+}
+
+.sb-view-btn {
+  width: 30px;
+  height: 28px;
+}
+
+.sb-view-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sb-icon-btn {
+  width: 38px;
+  height: 38px;
+  font-size: 17px;
+}
+
+.sb-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* ----- filter bar ----- */
+.sb-filter-bar-wrap {
+  padding: 10px 0;
+}
+
+.sb-sport-pill {
+  padding: 6px 12px;
+  font-size: 13.5px;
+}
+
+.sb-sport-count {
+  font-size: 11.5px;
+}
+
+.sb-division-pill {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.sb-status-chip {
+  padding: 5px 12px;
+  font-size: 13.5px;
+}
+
+/* ----- hero spotlight ----- */
+.sb-hero-wrap {
+  margin: 26px 0 32px;
+}
+
+.sb-hero-inner {
+  padding: 30px 34px 24px;
+}
+
+.sb-hero-sport-badge {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.sb-hero-stage-badge {
+  font-size: 13.5px;
+}
+
+.sb-hero-status-pill {
+  padding: 4px 11px;
+  font-size: 13.5px;
+}
+
+.sb-hero-name {
+  font-size: 27px;
+}
+
+.sb-hero-seed {
+  font-size: 12px;
+}
+
+.sb-hero-sub {
+  margin-top: 5px;
+  font-size: 14px;
+}
+
+.sb-hero-score-main {
+  font-size: 46px;
+}
+
+.sb-hero-time-badge {
+  font-size: 30px;
+}
+
+.sb-hero-vs-badge {
+  font-size: 15px;
+}
+
+.sb-hero-set-box {
+  font-size: 13px;
+}
+
+.sb-hero-foot {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 13.5px;
+}
+
+.sb-hero-btn {
+  white-space: nowrap;
+}
+
+.sb-hero-meta-items {
+  gap: 18px;
+}
+
+.sb-hero-outcome-badge {
+  font-size: 26px;
+}
+
+.sb-hero-outcome-note {
+  font-size: 13px;
+}
+
+/* ----- section bar ----- */
+.sb-section-title {
+  font-size: 19px;
+}
+
+.sb-section-count {
+  padding: 2px 9px;
+  font-size: 12.5px;
+}
+
+.sb-section-sort {
+  font-size: 12.5px;
+}
+
+/* ----- match cards ----- */
+.sb-grid {
+  grid-template-columns: repeat(auto-fill, minmax(370px, 1fr));
+  gap: 20px;
+}
+
+.sb-card {
+  padding: 20px 20px 15px;
+  min-height: 194px;
+}
+
+.sb-card-head {
+  margin-bottom: 12px;
+}
+
+.sb-card-badge {
+  font-size: 12px;
+}
+
+.sb-card-stage {
+  font-size: 12px;
+}
+
+.sb-card-status {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.sb-card-body {
+  gap: 10px;
+  margin: 6px 0 12px;
+}
+
+.sb-card-entity {
+  gap: 10px;
+}
+
+.sb-card-entity-name {
+  font-size: 17px;
+}
+
+.sb-card-seed {
+  font-size: 12px;
+}
+
+.sb-card-country-badge {
+  padding: 2px 7px;
+  font-size: 11.5px;
+}
+
+.sb-card-total-score {
+  min-width: 26px;
+  font-size: 22px;
+}
+
+.sb-card-set-cell {
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+}
+
+.sb-card-tiebreak {
+  font-size: 9.5px;
+}
+
+.sb-card-upcoming-center {
+  font-size: 13px;
+}
+
+.sb-card-foot {
+  padding-top: 10px;
+  font-size: 12.5px;
+}
+
+.sb-card-venue {
+  max-width: 250px;
+}
+
+/* ----- compact list rows ----- */
+.sb-row {
+  grid-template-columns: 96px 150px minmax(0, 1fr) 120px 180px 32px;
+  gap: 16px;
+  padding: 14px 18px;
+}
+
+.sb-row-time {
+  font-size: 14px;
+}
+
+.sb-row-stage {
+  font-size: 13px;
+}
+
+.sb-row-team {
+  font-size: 15.5px;
+}
+
+.sb-row-vs {
+  font-size: 11.5px;
+}
+
+.sb-row-score {
+  font-size: 19px;
+}
+
+.sb-row-venue {
+  font-size: 12.5px;
+}
+
+/* ----- footer / empty / loading ----- */
+.sb-foot p {
+  font-size: 12.5px;
+  word-break: keep-all;
+}
+
+.sb-empty-title {
+  font-size: 19px;
+}
+
+.sb-empty-sub {
+  font-size: 14px;
+}
+
+.sb-empty-btn {
+  padding: 10px 18px;
+  font-size: 14px;
+}
+
+/* ----- match detail dialog ----- */
+.vd-dp {
+  max-width: 720px;
+  padding: 30px 34px 26px;
+}
+
+@media (min-width: 1000px) {
+  .vd-dp.vd-dp-wide {
+    max-width: 1000px;
+  }
+}
+
+.vd-eyebrow {
+  font-size: 11.5px;
+}
+
+.vd-dp-title {
+  font-size: 27px;
+  text-wrap: balance;
+}
+
+.vd-dp-headline {
+  padding: 13px 15px;
+  font-size: 14px;
+}
+
+.vd-dp-status-val {
+  font-size: 15.5px;
+}
+
+.vd-dp-time {
+  font-size: 16px;
+}
+
+.vd-dp-team-name {
+  font-size: 18px;
+}
+
+.vd-dp-team-code {
+  font-size: 11.5px;
+}
+
+.vd-dp-team-sub {
+  font-size: 13px;
+}
+
+.vd-dp-team-score {
+  font-size: 30px;
+}
+
+.vd-dp-matchup-lines-head {
+  font-size: 12px;
+}
+
+.vd-dp-matchup-lines-name {
+  font-size: 13px;
+}
+
+.vd-dp-tennis-cell {
+  font-size: 14px;
+}
+
+.vd-dp-tennis-live {
+  font-size: 13px;
+}
+
+.vd-dp-f1-meta {
+  font-size: 13px;
+}
+
+.vd-dp-row {
+  font-size: 13.5px;
+}
+
+.sb-result-banner {
+  font-size: 14px;
+}
+
+/* ----- detail stat blocks: NBA box score / leaders / tennis profile ----- */
+.vd-dp-stats-note {
+  font-size: 12px;
+}
+
+.vd-dp-stats-loading,
+.vd-dp-stats-error {
+  padding: 10px 13px;
+  font-size: 13px;
+}
+
+.vd-dp-stats-team {
+  padding: 12px 12px 10px;
+}
+
+.vd-dp-stats-team-logo {
+  width: 24px;
+  height: 24px;
+}
+
+.vd-dp-stats-team-name {
+  font-size: 15px;
+}
+
+.vd-dp-stats-team-side {
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.vd-dp-stats-team-score {
+  font-size: 24px;
+}
+
+.vd-dp-stat-chip {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.vd-dp-stat-chip-label {
+  font-size: 10.5px;
+}
+
+.vd-dp-stat-chip-value {
+  font-size: 13px;
+}
+
+.vd-dp-stats-table {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.vd-dp-stats-table th {
+  padding: 5px 7px;
+  font-size: 10.5px;
+}
+
+.vd-dp-stats-table td {
+  padding: 5px 7px;
+}
+
+.vd-dp-stat-jersey,
+.vd-dp-stat-pos {
+  font-size: 10px;
+}
+
+.vd-dp-stat-starter,
+.vd-dp-stat-dnp {
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.vd-dp-leaders-row {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.vd-dp-leaders-team {
+  font-size: 11.5px;
+}
+
+.vd-dp-leader-label {
+  font-size: 11px;
+}
+
+.vd-dp-leader-value {
+  font-size: 13px;
+}
+
+.vd-dp-profile-name {
+  font-size: 15px;
+}
+
+.vd-dp-profile-winner {
+  font-size: 10.5px;
+}
+
+.vd-dp-profile-grid dt {
+  font-size: 10.5px;
+}
+
+.vd-dp-profile-grid dd {
+  font-size: 13.5px;
+}
+
+/* ----- F1 detail: circuit map + session results ----- */
+.vd-dp-f1-circuit-title {
+  font-size: 18px;
+}
+
+.vd-dp-f1-circuit-stats {
+  font-size: 12.5px;
+}
+
+.vd-dp-f1-circuit-info > *:not(.vd-dp-f1-circuit-title):not(.vd-dp-f1-circuit-stats) {
+  font-size: 12.5px;
+}
+
+.vd-dp-f1-circuit-info .vd-dp-f1-meta {
+  font-size: 13px;
+}
+
+.vd-dp-f1-results-summary {
+  font-size: 12px;
+}
+
+.vd-dp-f1-results-note {
+  padding: 11px 13px;
+  font-size: 13px;
+}
+
+.vd-dp-f1-result-number {
+  font-size: 10.5px;
+}
+
+.vd-dp-f1-result-table {
+  font-size: 13px;
+}
+
+.vd-dp-f1-result-table thead th {
+  padding: 5px 8px;
+  font-size: 10.5px;
+}
+
+.vd-dp-f1-result-table tbody td {
+  padding: 5px 8px;
+}
+
+/* ----- NBA standings page ----- */
+.sb-standings-hero {
+  padding: 24px 26px 20px;
+}
+
+.sb-standings-eyebrow {
+  font-size: 12px;
+}
+
+.sb-standings-title {
+  font-size: 34px;
+}
+
+.sb-standings-meta {
+  gap: 8px 18px;
+  font-size: 13px;
+}
+
+.sb-standings-conf-head {
+  padding: 12px 16px;
+}
+
+.sb-standings-conf-name {
+  font-size: 18px;
+}
+
+.sb-standings-conf-sub {
+  font-size: 11.5px;
+}
+
+.sb-standings-table {
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.sb-standings-table thead th {
+  padding: 7px 9px;
+  font-size: 10.5px;
+}
+
+.sb-standings-table tbody td {
+  padding: 7px 9px;
+}
+
+.sb-standings-rank {
+  font-size: 14.5px;
+}
+
+.sb-standings-team-logo {
+  width: 20px;
+  height: 20px;
+}
+
+.sb-standings-team-name {
+  font-size: 14px;
+}
+
+.sb-standings-team-code {
+  font-size: 10.5px;
+}
+
+.sb-standings-wl,
+.sb-standings-pct {
+  font-size: 13px;
+}
+
+.sb-standings-gb,
+.sb-standings-l10,
+.sb-standings-diff,
+.sb-standings-table tbody td.sb-standings-streak {
+  font-size: 12.5px;
+}
+
+.sb-standings-legend {
+  padding: 10px 14px;
+  font-size: 11.5px;
+}
+
+.sb-standings-error-title {
+  font-size: 17px;
+}
+
+.sb-standings-error-sub {
+  font-size: 13px;
+}
+
+.sb-standings-empty {
+  font-size: 14px;
+}
+
+/* keep the two-conference layout only where both tables fit without
+   horizontal scrolling; below that, stack them full-width */
+@media (max-width: 1279px) {
+  .sb-standings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ----- F1 page ----- */
+.sb-f1-hero {
+  padding: 24px 26px 20px;
+}
+
+.sb-f1-eyebrow {
+  font-size: 12px;
+}
+
+.sb-f1-title {
+  font-size: 34px;
+}
+
+.sb-f1-meta {
+  gap: 8px 18px;
+  font-size: 13px;
+}
+
+.sb-f1-weekends {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+}
+
+.sb-f1-weekend {
+  padding: 15px 16px 13px;
+}
+
+.sb-f1-weekend-head {
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+}
+
+.sb-f1-round {
+  min-width: 48px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sb-f1-weekend-name {
+  font-size: 16.5px;
+  text-wrap: balance;
+}
+
+.sb-f1-weekend-meta {
+  gap: 3px 12px;
+  font-size: 12px;
+}
+
+.sb-f1-podium > * {
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sb-f1-podium-pos {
+  min-width: 16px;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.sb-f1-podium-country {
+  font-size: 10.5px;
+}
+
+.sb-f1-session {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 19px;
+}
+
+.sb-f1-session-time {
+  font-size: 10.5px;
+}
+
+.sb-f1-standings-panel-title {
+  padding: 10px 12px;
+  font-size: 13.5px;
+}
+
+.sb-f1-standings-empty {
+  font-size: 12.5px;
+}
+
+.sb-f1-standings-tabs > * {
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+
+.sb-f1-standings-table {
+  font-size: 13px;
+}
+
+.sb-f1-standings-table thead th {
+  padding: 6px 9px;
+  font-size: 10.5px;
+}
+
+.sb-f1-standings-table tbody td {
+  padding: 6px 9px;
+}
+
+.sb-f1-standings-code {
+  font-size: 10px;
+}
+
+/* ================================================================
+   16.1 Responsive — tablet / phone sizes for the reading layer
+   ================================================================ */
+
+@media (max-width: 900px) {
+  .sb-grid {
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  }
+
+  .sb-row {
+    grid-template-columns: 88px minmax(0, 1fr) 112px 28px;
+    gap: 12px;
+  }
+
+  .sb-f1-weekends {
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  }
+
+  /* 平板窄屏放不下「队伍 — 比分 — 队伍」三栏，改成上下堆叠 */
+  .sb-hero-matchup {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .sb-hero-participant.home {
+    flex-direction: row;
+    text-align: left;
+  }
+
+  .sb-hero-participant.home .sb-hero-name {
+    justify-content: flex-start;
+  }
+
+  .sb-hero-center {
+    padding: 2px 0;
+    flex-direction: row;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 720px) {
+  .sb-container {
+    padding: 0 16px;
+  }
+
+  .sb-header {
+    padding: 9px 0;
+    gap: 8px 10px;
+  }
+
+  .sb-brand-logo {
+    width: 34px;
+    height: 34px;
+  }
+
+  .sb-brand-logo svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .sb-brand-name {
+    font-size: 19px;
+  }
+
+  .sb-search-box {
+    flex: 1 1 120px;
+    width: auto;
+  }
+
+  .sb-search-input {
+    height: 38px;
+    padding-left: 30px;
+    font-size: 16px;
+  }
+
+  .sb-search-icon {
+    left: 9px;
+    width: 13px;
+    height: 13px;
+  }
+
+  .sb-view-btn {
+    width: 34px;
+    height: 32px;
+  }
+
+  .sb-icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sb-date-tab {
+    padding: 7px 10px;
+    font-size: 13.5px;
+  }
+
+  .sb-date-tab-count {
+    font-size: 11.5px;
+  }
+
+  .sb-filter-bar-wrap {
+    padding: 9px 0;
+  }
+
+  .sb-filter-bar {
+    gap: 8px;
+  }
+
+  .sb-sport-pill {
+    padding: 6px 11px;
+    font-size: 13px;
+  }
+
+  .sb-status-chip {
+    padding: 6px 11px;
+    font-size: 13px;
+  }
+
+  .sb-division-pill {
+    padding: 5px 10px;
+    font-size: 12.5px;
+  }
+
+  .sb-hero-wrap {
+    margin: 20px 0 24px;
+  }
+
+  .sb-hero-inner {
+    padding: 20px 16px 16px;
+  }
+
+  .sb-hero-head {
+    margin-bottom: 18px;
+  }
+
+  .sb-hero-name {
+    font-size: 23px;
+  }
+
+  .sb-hero-sub {
+    font-size: 13.5px;
+  }
+
+  .sb-hero-score-main {
+    font-size: 40px;
+  }
+
+  .sb-hero-time-badge {
+    font-size: 28px;
+  }
+
+  .sb-hero-foot {
+    font-size: 13px;
+  }
+
+  .sb-hero-meta-items {
+    gap: 8px 14px;
+  }
+
+  .sb-section-title {
+    font-size: 18px;
+  }
+
+  .sb-section-count {
+    font-size: 12px;
+  }
+
+  .sb-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .sb-card {
+    padding: 18px 16px 14px;
+    min-height: 184px;
+  }
+
+  .sb-card-entity-name {
+    font-size: 17px;
+  }
+
+  .sb-card-total-score {
+    font-size: 22px;
+  }
+
+  .sb-card-set-cell {
+    width: 24px;
+    height: 24px;
+    font-size: 12.5px;
+  }
+
+  .sb-card-foot {
+    font-size: 12.5px;
+  }
+
+  /* 紧凑列表在手机上改成两行：时间/比分一行，对阵另起一行 */
+  .sb-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'time score'
+      'matchup matchup';
+    gap: 4px 12px;
+    padding: 12px 14px;
+  }
+
+  .sb-row > div:last-child {
+    display: none;
+  }
+
+  .sb-row-time {
+    grid-area: time;
+    font-size: 13px;
+  }
+
+  .sb-row-matchup {
+    grid-area: matchup;
+  }
+
+  .sb-row-score {
+    grid-area: score;
+    justify-self: end;
+    font-size: 18px;
+  }
+
+  .sb-row {
+    padding: 13px 14px;
+  }
+
+  .sb-row-time {
+    font-size: 13.5px;
+  }
+
+  .sb-row-team {
+    font-size: 15px;
+  }
+
+  .sb-row-score {
+    font-size: 18px;
+  }
+
+  .vd-dp {
+    padding: 24px 18px 20px;
+    max-height: 94dvh;
+  }
+
+  .vd-dp-overlay {
+    padding: 10px;
+  }
+
+  .vd-dp-close {
+    width: 36px;
+    height: 36px;
+  }
+
+  .vd-dp-title {
+    font-size: 24px;
+  }
+
+  .vd-dp-team-name {
+    font-size: 17px;
+  }
+
+  .vd-dp-team-score {
+    font-size: 28px;
+  }
+
+  .vd-dp-headline {
+    font-size: 13.5px;
+  }
+
+  .vd-dp-stats-table {
+    font-size: 12.5px;
+  }
+
+  .sb-standings-hero {
+    margin: 18px 0 16px;
+    padding: 20px 16px 16px;
+  }
+
+  .sb-standings-title {
+    font-size: 28px;
+  }
+
+  .sb-standings-meta {
+    font-size: 12.5px;
+  }
+
+  .sb-standings-conf-name {
+    font-size: 17px;
+  }
+
+  .sb-standings-table {
+    font-size: 13px;
+  }
+
+  .sb-standings-table thead th {
+    padding: 6px 4px;
+    font-size: 10px;
+  }
+
+  .sb-standings-table tbody td {
+    padding: 7px 4px;
+  }
+
+  .sb-standings-team-name {
+    font-size: 13.5px;
+  }
+
+  .sb-standings-team-code {
+    font-size: 9.5px;
+  }
+
+  .sb-standings-rank {
+    font-size: 14px;
+  }
+
+  .sb-standings-table tbody td.sb-standings-streak {
+    font-size: 13px;
+  }
+
+  .sb-standings-legend {
+    font-size: 11px;
+  }
+
+  .sb-f1-hero {
+    margin: 18px 0 16px;
+    padding: 20px 16px 16px;
+  }
+
+  .sb-f1-title {
+    font-size: 28px;
+  }
+
+  .sb-f1-meta {
+    font-size: 12.5px;
+  }
+
+  .sb-f1-weekend-name {
+    font-size: 16px;
+  }
+
+  .sb-f1-weekend-meta {
+    font-size: 12.5px;
+  }
+
+  .sb-f1-session {
+    padding: 3px 8px;
+    font-size: 12px;
+    line-height: 21px;
+  }
+
+  .sb-f1-podium > * {
+    font-size: 12px;
+  }
+
+  .sb-f1-standings-table {
+    font-size: 12.5px;
+  }
+
+  .sb-f1-standings-tabs > * {
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+
+  .vd-dp-f1-circuit-title {
+    font-size: 17px;
+  }
+}
+
+/* 手机窄屏：把最外层的字再收一点，保证 320–430px 不横向溢出 */
+@media (max-width: 720px) {
+  /* 手机端隐藏「净胜」列（th 无 class，用列序定位），整表刚好放进屏幕 */
+  .sb-standings-table thead th:nth-child(8),
+  .sb-standings-table tbody td:nth-child(8) {
+    display: none;
+  }
+}
+
+/* 320px 级小屏：再收起「胜差」，避免表格被裁掉 */
+@media (max-width: 360px) {
+  .sb-standings-table thead th:nth-child(5),
+  .sb-standings-table tbody td:nth-child(5) {
+    display: none;
+  }
+
+  .sb-standings-team-code {
+    display: none;
+  }
+
+  .sb-standings-table thead th,
+  .sb-standings-table tbody td {
+    padding-right: 3px;
+    padding-left: 3px;
+  }
+}
+
+/* 让 LIVE / 终场徽标和赛事信息同一行，能放下就不另起一行 */
+@media (max-width: 520px) {
+  .sb-hero-head > div:not(.sb-hero-badge-group) {
+    flex: 0 1 auto;
+  }
+
+  /* 手机上「NBA 篮球」和「NBA · 常规赛」重复，收起前者，让状态徽标留在同一行 */
+  .sb-hero-sport-badge {
+    display: none;
+  }
+
+  .sb-hero-badge-group {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 430px) {
+  .sb-brand-name {
+    font-size: 18px;
+  }
+
+  .sb-date-tab {
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+
+  .sb-standings-table {
+    font-size: 12.5px;
+  }
+
+  .sb-standings-team-name {
+    font-size: 13px;
+  }
+
+  .sb-standings-team-code {
+    display: none;
+  }
+
+  .vd-dp-title {
+    font-size: 20px;
+  }
+}
+
+/* 手机输入框不低于 16px，避免 iOS 聚焦时整页缩放 */
+@media (pointer: coarse) {
+  .sb-search-input {
+    font-size: 16px;
   }
 }

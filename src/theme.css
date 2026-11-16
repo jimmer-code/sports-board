@@ -27,8 +27,8 @@
   --pf-surface: #fffaf0;
   --pf-ink: #241d12;
   --pf-ink-secondary: #5f5138;
-  --pf-ink-tertiary: #8a795d;
-  --pf-ink-quaternary: #a99878;
+  --pf-ink-tertiary: #6f5f45;
+  --pf-ink-quaternary: #7f6c4e;
   --pf-edge: #241d12;
   --pf-edge-soft: rgba(36, 29, 18, 0.32);
   --pf-shadow-color: rgba(36, 29, 18, 0.92);
@@ -57,8 +57,8 @@
   /* typography */
   --text-primary: #241d12;
   --text-secondary: #5f5138;
-  --text-tertiary: #8a795d;
-  --text-quaternary: #a99878;
+  --text-tertiary: #6f5f45;
+  --text-quaternary: #7f6c4e;
   --text-inverse: #fffaf0;
 
   /* accent & status */
@@ -67,7 +67,7 @@
   --accent-glow: rgba(217, 95, 43, 0.28);
   --accent-ink: #8f3610;
 
-  --live: #c8321f;
+  --live: #b32616;
   --live-soft: rgba(200, 50, 31, 0.14);
   --live-glow: rgba(200, 50, 31, 0.3);
 
@@ -127,8 +127,8 @@
   --pf-surface: #2a2216;
   --pf-ink: #f7f1de;
   --pf-ink-secondary: #c3b393;
-  --pf-ink-tertiary: #9a8a6e;
-  --pf-ink-quaternary: #7a6a52;
+  --pf-ink-tertiary: #b3a284;
+  --pf-ink-quaternary: #a4937a;
   --pf-edge: rgba(247, 241, 222, 0.55);
   --pf-edge-soft: rgba(247, 241, 222, 0.3);
   --pf-shadow-color: rgba(0, 0, 0, 0.95);
@@ -154,8 +154,8 @@
 
   --text-primary: #f7f1de;
   --text-secondary: #c3b393;
-  --text-tertiary: #9a8a6e;
-  --text-quaternary: #7a6a52;
+  --text-tertiary: #b3a284;
+  --text-quaternary: #a4937a;
   --text-inverse: #241d12;
 
   --accent: #e8763f;
@@ -214,8 +214,8 @@ body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.55;
   letter-spacing: 0;
   -webkit-font-smoothing: none;
   -moz-osx-font-smoothing: grayscale;
@@ -225,10 +225,49 @@ body {
 
 html {
   scrollbar-color: var(--border-strong) var(--bg-base);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
   overflow-x: hidden;
+}
+
+/* 触控目标：点按即时反馈，长按不选中控制类文字。 */
+button,
+a,
+[role="button"],
+input {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"],
+.sb-date-tab,
+.sb-sport-pill,
+.sb-status-chip,
+.sb-division-pill,
+.sb-view-btn,
+.sb-icon-btn,
+.sb-empty-btn,
+.sb-f1-session,
+.sb-f1-standings-tabs > *,
+.sb-card,
+.sb-hero,
+.sb-row,
+.vd-dp-close {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* iOS 聚焦输入框时若字号 < 16px 会自动放大页面；按能力查询放大到 16px。 */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -297,6 +336,7 @@ input {
    ------------------------------------------------------------------ */
 .sb-app-root {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--bg-canvas);

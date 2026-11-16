@@ -42,6 +42,7 @@ import {
   FlagIcon,
   getCountryIso,
   getCountryFlagEmoji,
+  syncThemeColor,
 } from './shared-helpers.jsx';
 
 const DetailPanel = React.lazy(() => import('./detail-panel.jsx'));
@@ -503,6 +504,12 @@ export default function VariantD() {
             {days.map((d, idx) => {
               const count = (eventsByDay[d.key] || []).length;
               const isActive = activeDay === idx;
+              // 今天/明天…这类相对标签配「11月10日」；更远的日期标签已是
+              // 11/14，第二行改显示星期，避免同一个日期出现两次。
+              const isRelativeDay = ['今天', '明天', '后天', '昨天'].includes(d.label);
+              const secondaryLabel = isRelativeDay
+                ? `${formatMonthLabel(d.month)}${Number(d.dayNum)}日`
+                : formatShortWeekday(d);
               return (
                 <button
                   key={d.key}
@@ -514,7 +521,7 @@ export default function VariantD() {
                 >
                   <span>{d.label}</span>
                   <span style={{ opacity: 0.6 }}>·</span>
-                  <span>{d.dayNum} {formatMonthLabel(d.month)}</span>
+                  <span>{secondaryLabel}</span>
                   <span className="sb-date-tab-count">{count}</span>
                 </button>
               );
@@ -1144,7 +1151,7 @@ function TennisTwoRowBody({ event }) {
       {/* Row 1: Away Player */}
       <div className="sb-card-row">
         <div className="sb-card-entity">
-          <ParticipantAvatar participant={event.away} sport="tennis" size={22} />
+          <ParticipantAvatar participant={event.away} sport="tennis" size={26} />
           <div className={`sb-card-entity-name ${awayWonMatch ? 'winner' : homeWonMatch ? 'loser' : ''}`}>
             <span>{displayEntityName(event.away, 'tennis')}</span>
             {renderSeedBadge(event.away, 'tennis')}
@@ -1187,7 +1194,7 @@ function TennisTwoRowBody({ event }) {
       {/* Row 2: Home Player */}
       <div className="sb-card-row">
         <div className="sb-card-entity">
-          <ParticipantAvatar participant={event.home} sport="tennis" size={22} />
+          <ParticipantAvatar participant={event.home} sport="tennis" size={26} />
           <div className={`sb-card-entity-name ${homeWonMatch ? 'winner' : awayWonMatch ? 'loser' : ''}`}>
             <span>{displayEntityName(event.home, 'tennis')}</span>
             {renderSeedBadge(event.home, 'tennis')}
@@ -1247,7 +1254,7 @@ function TeamTwoRowBody({ event }) {
       {/* Row 1: Away Team */}
       <div className="sb-card-row">
         <div className="sb-card-entity">
-          <ParticipantAvatar participant={event.away} sport={event.sport} size={22} />
+          <ParticipantAvatar participant={event.away} sport={event.sport} size={26} />
           <div className={`sb-card-entity-name ${awayWon ? 'winner' : homeWon ? 'loser' : ''}`}>
             <span>{displayEntityName(event.away, event.sport)}</span>
             {event.away?.record && <span className="sb-card-seed">({event.away.record})</span>}
@@ -1271,7 +1278,7 @@ function TeamTwoRowBody({ event }) {
       {/* Row 2: Home Team */}
       <div className="sb-card-row">
         <div className="sb-card-entity">
-          <ParticipantAvatar participant={event.home} sport={event.sport} size={22} />
+          <ParticipantAvatar participant={event.home} sport={event.sport} size={26} />
           <div className={`sb-card-entity-name ${homeWon ? 'winner' : awayWon ? 'loser' : ''}`}>
             <span>{displayEntityName(event.home, event.sport)}</span>
             {event.home?.record && <span className="sb-card-seed">({event.home.record})</span>}
@@ -1313,7 +1320,7 @@ function MatchRow({ event, onSelect }) {
       if (outcomeLabel) {
         return <span className="sb-row-outcome" data-outcome={outcome}>{outcomeLabel}</span>;
       }
-      return <span style={{ color: 'var(--text-quaternary)', fontSize: 13 }}>VS</span>;
+      return <span style={{ color: 'var(--text-quaternary)' }}>—</span>;
     }
     if (event.sport === 'f1') return 'VS';
     if (isTennis) {
@@ -1508,6 +1515,7 @@ export function ThemeSwitcher() {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
     document.documentElement.setAttribute('data-theme', next);
+    syncThemeColor();
     document.cookie = `sk-theme-d=${next}; Max-Age=31536000; Path=/; SameSite=Lax`;
   };
 

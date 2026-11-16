@@ -6,6 +6,7 @@ import './variant-d.css';
 import VariantD from './variant-d.jsx';
 import StandingsPage from './standings.jsx';
 import F1Page from './f1.jsx';
+import { syncThemeColor } from './shared-helpers.jsx';
 
 
 const THEME_COOKIE = 'sk-theme-d';
@@ -34,6 +35,7 @@ function readThemeCookie() {
 
 function initTheme() {
   document.documentElement.setAttribute('data-theme', readThemeCookie());
+  syncThemeColor();
 }
 
 

@@ -1297,6 +1297,17 @@ function formatUpcomingLabel(event) {
   return dayLabel || time || '即将开赛';
 }
 
+/* 让手机状态栏颜色跟随当前主题（主题由 cookie 控制，不跟随系统）。 */
+function syncThemeColor() {
+  if (typeof document === 'undefined') return;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta) return;
+  const canvas = getComputedStyle(document.documentElement)
+    .getPropertyValue('--bg-canvas')
+    .trim();
+  if (canvas) meta.setAttribute('content', canvas);
+}
+
 
 export {
   ArrowIcon,
@@ -1363,6 +1374,7 @@ export {
   eventWinnerSide,
   formatEventDayLabel,
   formatUpcomingLabel,
+  syncThemeColor,
   setScheduleTodayKey,
   getScheduleTodayKey,
 };

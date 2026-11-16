@@ -8,13 +8,15 @@
 
 - `server.py` — Flask 入口与全部路由：`/`（赛程页）、`/standings`（排名页）、
   `/f1`（F1 赛季页）、`/sports-kanban/`（302 → `/`）、`/health`、
-  `/api/schedule`、`/api/match-detail`、`/api/standings`、`/api/f1/season`、
+  `/api/schedule`、`/api/live-score-stream`、`/api/match-detail`、`/api/standings`、`/api/f1/season`、
   `/api/logo/<sport>/<abbr>.png`、`dist/` 静态文件。启动时拉起队标预热线程
   （测试进程自动跳过）。
 - `sports_sources.py` — ESPN/F1 赛程抓取与归一化（`outcome`/`winner`/`past`/
   `today`）、按天缓存、查询日期窗口、重试等。
 - `schedule_response_cache.py` — `/api/schedule` 整包响应缓存（stale-while-
   revalidate）与 TTL 策略。
+- `live_scores.py` — NBA 当日低延迟 scoreboard worker、按比赛状态发布和
+  `/api/live-score-stream` 的 SSE 数据源。
 - `match_details.py` — `/api/match-detail`：NBA 球员 boxscore/球队 totals/
   leaders（ESPN summary），网球球员资料与生涯数据（ESPN core）。
 - `standings.py` — `/api/standings`：NBA 东西部排名，赛季年份自动判定 + 上赛季
@@ -38,6 +40,8 @@
   - `shared-helpers.jsx` 展示/格式化 helper 与 `cachedLogoUrl`（队标转
     `/api/logo/...`）。
   - `theme.css` / `variant-d.css` 像素工坊设计令牌与全部组件样式。
+    `variant-d.css` 末尾第 16 节是「阅读性提升」覆盖层（字号 / 行距 / 触控
+    尺寸 / 手机断点），调整默认字号和移动端排版先改这里。
   - `assets/fonts/` Fusion Pixel 字体（含 OFL 许可证，必须随仓库保留）。
 - `tests/` — 离线 unittest（140+ 个，合成 payload，不触网）。
 - `data/`、`cache/`、`instance/`、`dist/`、`.venv/` 等均在 `.gitignore`。
@@ -63,7 +67,7 @@
 ```bash
 cd ~/workspace/sports-board
 .venv/bin/python -m py_compile server.py sports_sources.py schedule_response_cache.py \
-  cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py f1_results.py
+  live_scores.py cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py f1_results.py
 .venv/bin/python -m unittest discover -s tests   # 140+ tests
 npm run build
 
