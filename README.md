@@ -25,6 +25,9 @@ with a bundled Fusion Pixel font.
   constructor championship standings. Every completed session's classification
   is kept readable anytime (results are cached on disk for 30 days); clicking a
   session opens the same detail modal as the schedule page.
+- `/f1/pitwall` — OpenF1-backed F1 Pit Wall for live sessions and historical
+  replay. It includes the 20-car timing tower, location map, dual-driver
+  telemetry, deterministic pit-rejoin simulation and the VP398 focus link.
 
 ## Setup
 
@@ -153,6 +156,31 @@ cache + ETag/304. The F1 session detail response includes `event.circuitId`,
 `circuitLength`, `circuitTurns`, `circuitLaps`, `circuitDirection`,
 `circuitType` and `circuitMapUrl` so the modal can show the track map.
 
+### F1 Pit Wall APIs
+
+The Pit Wall uses the public OpenF1 JSON API and keeps normalized responses in
+`cache/f1_pitwall/`. Historical sessions use a 30-day TTL. Live feeds use an
+8-second TTL for race data and a 5-second TTL for car telemetry, with stale
+cache fallback during upstream errors.
+
+```bash
+curl "http://127.0.0.1:4311/api/f1/pitwall/sessions"
+SESSION_KEY=11420  # replace with a key returned by /sessions
+curl "http://127.0.0.1:4311/api/f1/pitwall/replay?session_key=${SESSION_KEY}"
+curl "http://127.0.0.1:4311/api/f1/pitwall/strategy?session_key=${SESSION_KEY}&driver=1"
+curl "http://127.0.0.1:4311/api/f1/pitwall/telemetry?session_key=${SESSION_KEY}&driver_a=1&driver_b=11&lap=42"
+curl -X POST http://127.0.0.1:4311/api/f1/pitwall/focus \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"'"${SESSION_KEY}"'","lap":42,"focus_driver":1,"mode":"replay"}'
+```
+
+`GET /api/f1/pitwall/strategy` returns the VP398 contract with `ok`, source
+(`openf1-live`, `openf1-replay` or `cache`), session state, pit loss estimate,
+focused driver, pit-rejoin simulation, top-ten leaderboard and `updated_at`.
+`POST /api/f1/pitwall/focus` stores the current session, lap, focused driver,
+mode and optional pit-loss override in process memory so the strategy endpoint
+and the web console share the same focus.
+
 ### `GET /api/logo/<sport>/<abbr>.png`
 
 ```bash
@@ -172,11 +200,13 @@ All schedule, detail, standings, F1 results and logo data comes from public ESPN
 **JSON APIs** (scoreboard / summary / core / standings). Nothing is scraped from
 HTML pages; JSON payloads are normalized server-side and cached.
 
-- NBA, NHL and tennis use ESPN JSON scoreboard endpoints; F1 uses the ESPN
+- NBA, NHL and tennis use ESPN JSON scoreboard endpoints; the season F1 page uses the ESPN
   season scoreboard (`racing/f1/scoreboard?dates=<year>`) plus the F1 core event
   API for session classifications and the F1 standings feed for championships;
   match detail uses the ESPN summary/core APIs; NBA standings use the ESPN
   standings feed.
+- F1 Pit Wall uses the free OpenF1 JSON feeds for sessions, drivers, laps,
+  stints, pit stops, intervals, positions, race control, car data and location.
 - Tennis is limited to Grand Slam singles and ATP 1000 singles matches. ATP and
   WTA scoreboards ignore `dates`, so each refresh fetches one snapshot per tour
   and filters it by the requested window; TBD-vs-TBD bracket placeholders are
@@ -197,6 +227,8 @@ HTML pages; JSON payloads are normalized server-side and cached.
   | F1 season calendar | 6h |
   | `/api/f1/season` view | 30min |
   | F1 session results | final 30 days / live 30s / upcoming 10min |
+  | F1 Pit Wall historical bundle | 30 days |
+  | F1 Pit Wall live bundle | 8s / telemetry 5s |
   | Team logos | disk cache + browser immutable 1 year |
 
 - Cache versions (`ESPN_CACHE_VERSION`, `SCHEDULE_CACHE_VERSION`,
@@ -217,7 +249,8 @@ HTML pages; JSON payloads are normalized server-side and cached.
 
 ```bash
 python3 -m py_compile server.py sports_sources.py schedule_response_cache.py \
-  cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py
+  cache_maintenance.py cache_store.py match_details.py standings.py logo_cache.py \
+  f1_results.py f1_pitwall.py
 python3 -m unittest discover -s tests    # 110 offline tests (synthetic payloads)
 npm run build
 curl http://127.0.0.1:4311/health

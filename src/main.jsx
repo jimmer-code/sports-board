@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 
 import './theme.css';
 import './variant-d.css';
+import './pitwall.css';
 import VariantD from './variant-d.jsx';
 import StandingsPage from './standings.jsx';
 import F1Page from './f1.jsx';
+import F1PitwallPage from './f1-pitwall.jsx';
 import { syncThemeColor } from './shared-helpers.jsx';
 
 
@@ -42,6 +44,7 @@ function initTheme() {
 function getRoute() {
   const path = window.location.pathname.replace(/\/+$/, '');
   if (path === '/standings') return 'standings';
+  if (path === '/f1/pitwall') return 'f1-pitwall';
   if (path === '/f1') return 'f1';
   return 'schedule';
 }
@@ -54,6 +57,7 @@ const root = createRoot(rootEl);
 const route = getRoute();
 root.render(
   route === 'standings' ? <StandingsPage />
-    : route === 'f1' ? <F1Page />
+    : route === 'f1-pitwall' ? <F1PitwallPage />
+      : route === 'f1' ? <F1Page />
       : <VariantD />
 );

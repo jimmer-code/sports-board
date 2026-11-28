@@ -90,6 +90,11 @@ def f1_page():
     return send_from_directory(DIST_DIR, "index.html")
 
 
+@app.route("/f1/pitwall", strict_slashes=False)
+def f1_pitwall_page():
+    return send_from_directory(DIST_DIR, "index.html")
+
+
 @app.route("/sports-kanban/")
 def legacy_redirect():
     return redirect("/", code=302)
@@ -249,6 +254,79 @@ def api_f1_circuit(circuit_id: str):
     response = send_file(str(path), mimetype="image/svg+xml", conditional=True, max_age=CIRCUIT_SVG_MAX_AGE)
     response.headers["Cache-Control"] = CIRCUIT_SVG_CACHE_CONTROL
     return response
+
+
+@app.route("/api/f1/pitwall/sessions")
+def api_f1_pitwall_sessions():
+    from f1_pitwall import PitwallError, get_sessions
+
+    try:
+        result = get_sessions(year=request.args.get("year"))
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except PitwallError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
+
+
+@app.route("/api/f1/pitwall/replay")
+def api_f1_pitwall_replay():
+    from f1_pitwall import PitwallError, get_replay
+
+    try:
+        result = get_replay(session_key=request.args.get("session_key"))
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except PitwallError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
+
+
+@app.route("/api/f1/pitwall/telemetry")
+def api_f1_pitwall_telemetry():
+    from f1_pitwall import PitwallError, get_telemetry
+
+    try:
+        result = get_telemetry(
+            session_key=request.args.get("session_key"),
+            driver_a=request.args.get("driver_a"),
+            driver_b=request.args.get("driver_b"),
+            lap=request.args.get("lap"),
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except PitwallError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
+
+
+@app.post("/api/f1/pitwall/focus")
+def api_f1_pitwall_focus():
+    from f1_pitwall import set_focus
+
+    try:
+        result = set_focus(request.get_json(silent=True) or {})
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    return jsonify({"ok": True, **result})
+
+
+@app.route("/api/f1/pitwall/strategy")
+def api_f1_pitwall_strategy():
+    from f1_pitwall import PitwallError, get_strategy
+
+    try:
+        result = get_strategy(
+            session_key=request.args.get("session_key"),
+            driver=request.args.get("driver"),
+            lap=request.args.get("lap"),
+            pit_loss_seconds=request.args.get("pit_loss_seconds"),
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except PitwallError as exc:
+        return _error(str(exc), 502)
+    return jsonify(result)
 
 
 @app.route("/<path:filename>")
