@@ -286,6 +286,7 @@ export default function F1Page() {
             <span>已完赛 {completedCount} / 共 {weekends.length || '—'} 站</span>
             <span>更新于 {formatTime(seasonData?.fetchedAt)}</span>
             <span>每 10 分钟自动刷新</span>
+            <a className="sb-f1-pitwall-link" href="/f1/pitwall">打开 Pit Wall →</a>
           </div>
         </section>
 

@@ -4871,6 +4871,22 @@
   font-weight: 700;
 }
 
+.sb-f1-pitwall-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 30px;
+  padding: 0 9px;
+  border: 2px solid var(--sport-f1);
+  color: var(--sport-f1);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.sb-f1-pitwall-link:hover {
+  background: var(--sport-f1);
+  color: #fffaf0;
+}
+
 /* ----- two-column layout: weekends + standings rail ----- */
 .sb-f1-layout {
   display: grid;
