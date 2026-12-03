@@ -38,7 +38,7 @@ MAX_YEAR = 2100
 WORKERS = 10
 
 CORE_F1_BASE = "https://sports.core.api.espn.com/v2/sports/racing/leagues/f1"
-STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/racing/f1/standings"
+STANDINGS_URL = "https://site.web.api.espn.com/apis/v2/sports/racing/f1/standings"
 F1_DETAIL_ID_PATTERN = re.compile(
     r"^f1-(\d+)-(fp1|fp2|fp3|sprintQualy|sprintRace|qualy|race)$"
 )

@@ -37,7 +37,7 @@ SOURCE_FETCH_WORKERS = 6
 ESPN_DAY_FETCH_WORKERS = 8
 DEFAULT_SPORTS = ("nba", "tennis", "f1")
 
-ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
+ESPN_BASE_URL = "https://site.web.api.espn.com/apis/site/v2/sports"
 ESPN_ENDPOINTS = {
     "nba": [("basketball", "nba")],
     "nhl": [("hockey", "nhl")],

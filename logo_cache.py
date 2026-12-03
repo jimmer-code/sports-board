@@ -24,7 +24,7 @@ SPORT_ENDPOINTS = {
     "nba": "basketball/nba",
     "nhl": "hockey/nhl",
 }
-ESPN_TEAMS_URL = "https://site.api.espn.com/apis/site/v2/sports/{endpoint}/teams"
+ESPN_TEAMS_URL = "https://site.web.api.espn.com/apis/site/v2/sports/{endpoint}/teams"
 ESPN_LOGO_BASE_URL = "https://a.espncdn.com/i/teamlogos"
 LOGO_TIMEOUT = 8.0
 LOGO_MAX_AGE = 31536000

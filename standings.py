@@ -12,7 +12,7 @@ import cache_store
 from sports_sources import HTTP_TIMEOUT, USER_AGENT, _get_json
 
 
-ESPN_NBA_STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/basketball/nba/standings"
+ESPN_NBA_STANDINGS_URL = "https://site.web.api.espn.com/apis/v2/sports/basketball/nba/standings"
 STANDINGS_CACHE_VERSION = "standings_v1"
 STANDINGS_TTL = 600
 SUPPORTED_SPORTS = ("nba",)

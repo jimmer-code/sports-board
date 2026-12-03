@@ -12,7 +12,7 @@ import cache_store
 from sports_sources import HTTP_TIMEOUT, USER_AGENT, _get_json, _normalize_status
 
 
-ESPN_NBA_SUMMARY_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary"
+ESPN_NBA_SUMMARY_URL = "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/summary"
 ESPN_CORE_TENNIS_BASE = "https://sports.core.api.espn.com/v2/sports/tennis"
 MATCH_DETAIL_CACHE_VERSION = "match_detail_v1"
 DETAIL_TTL = {
