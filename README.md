@@ -1,4 +1,20 @@
-# SportsBoard
+# 看球啦 · SportsBoard
+
+[![Live](https://img.shields.io/badge/live-sport.lemonation.cloud-d9622b)](https://sport.lemonation.cloud) [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
+[![看球啦](.github/assets/screenshot.jpg)](https://sport.lemonation.cloud)
+
+像素风的体育看板：NBA、网球、F1 的赛程、直播比分和赛果放在一页里。点开每场比赛能看 NBA 技术统计、网球选手档案、F1 各节成绩；另有 NBA 东西部排名、F1 赛季档案，以及基于 OpenF1 的 F1 实时 Pit Wall（计时塔、赛道位置、双车遥测、进站回场模拟）。
+
+**线上：<https://sport.lemonation.cloud>**
+
+- Flask 后端统一整理 ESPN、OpenF1 等数据源，带磁盘缓存和失败降级；NBA 直播比分用 SSE 推送。
+- React + Vite 前端，手绘「像素工坊」8-bit 风格，内置 Fusion Pixel 字体。
+- 详细的页面说明、API 和部署方式见下方英文文档。
+
+---
+
+## English
 
 SportsBoard is a Flask + React dashboard for live, upcoming and recent NBA,
 tennis and F1 schedules. It also shows per-game detail stats (NBA box scores,
@@ -274,3 +290,7 @@ private `ops-hub` repository. Run
 logo warmer logs `[logo-cache] warmed 92/92 ...` within a few seconds. See
 `AGENTS.md` for repository rules and `~/ops-hub/deploy/sports-board/SOURCE.md`
 for the operational details.
+
+## License
+
+Code: [MIT](LICENSE). The bundled Fusion Pixel font is under the SIL Open Font License.
